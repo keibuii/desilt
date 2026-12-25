@@ -328,7 +328,7 @@ impl Tools {
 pub struct MacLocator { pub home: PathBuf, pub tools: Tools }                               // impl CacheLocator
 ```
 
-- [ ] **Bước 1: Viết test**, công cụ giả là script shell trong thư mục tạm:
+- [x] **Bước 1: Viết test**, công cụ giả là script shell trong thư mục tạm:
   - `expands_one_star_level`: `Firefox/Profiles/*/cache2` với hai profile, một profile không có `cache2`. Nhận đúng một đường dẫn.
   - `returns_nothing_when_the_folder_is_absent`
   - `takes_the_path_from_noisy_output`: script in `npm warn something`, rồi đường dẫn, rồi dòng trống. Nhận đúng đường dẫn.
@@ -341,7 +341,7 @@ pub struct MacLocator { pub home: PathBuf, pub tools: Tools }                   
   - `rejects_an_ambiguous_answer`: hai dòng bắt đầu bằng `/` thì trả `Other`, không đoán.
   - `ignores_relative_entries_in_path`: `PATH` chứa `.` thì không tìm ở đó.
   - `stops_a_tool_that_hangs`: script `sleep 30`, giới hạn 300 ms, trả `TimedOut` trong dưới 2 giây, và cả nhóm tiến trình đã bị dừng, vì `npm` chạy tiếp `node`.
-- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. Câu trả lời phải có đúng một dòng bắt đầu bằng `/`, là dòng không trống cuối cùng, và mã thoát là 0. Giới hạn khi hỏi vị trí là 10 giây. `stdin` là null. **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(platform): locate caches from paths or their owner tool`.
+- [x] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. Câu trả lời phải có đúng một dòng bắt đầu bằng `/`, là dòng không trống cuối cùng, và mã thoát là 0. Giới hạn khi hỏi vị trí là 10 giây. `stdin` là null. **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(platform): locate caches from paths or their owner tool`.
 
 ### Task 8: Quét song song và các cổng đọc còn lại
 
@@ -366,10 +366,14 @@ impl MacPlatform {
 
 Thứ tự thuộc tính trong bộ đệm: độ dài (u32), `attribute_set_t` trả về, `ERROR` nếu có, `NAME`, `DEVID`, `OBJTYPE`, `FILEID`, rồi của file: `LINKCOUNT` (u32), `ALLOCSIZE` (i64), rồi mở rộng: `PRIVATESIZE` (i64), `CLONEID` (u64), `CLONE_REFCNT` (u32). Các trường xếp liền nhau, không căn 8 byte. Trường nào không có trong tập trả về thì không có trong bộ đệm. `libc` 0.2 thiếu `ATTR_CMNEXT_CLONEID = 0x100` và `ATTR_CMNEXT_CLONE_REFCNT = 0x1000` thì tự khai báo, kèm nguồn `man 2 getattrlist`.
 
+Làm thành hai lượt, mỗi lượt có commit và review riêng: **8a** gồm `bulk.rs`, `meter.rs` và test trên ổ ảo; **8b** gồm `apps.rs`, `space.rs`, `prechecks.rs` và `MacPlatform`.
+
 - [ ] **Bước 1: Viết test đơn vị:**
   - `inode_links_and_size_match_metadata`: so với `std::fs::metadata` cho 50 file.
   - `reads_a_folder_with_5000_files`: đủ 5000, không trùng.
   - `does_not_follow_symlinks`, `counts_unreadable_folders` (`chmod 000`), `finds_a_git_folder`.
+  - `finds_a_worktree_and_a_bare_repository`: `.git` là file (worktree, submodule), `.GIT`, và thư mục chứa cả `HEAD`, `objects`, `refs` đều được coi là repo.
+  - `does_not_enter_another_volume`: ổ khác gắn bên trong thì không đi vào và tính vào `unreadable`, vì trong đó có thể có repo.
   - `survives_files_vanishing_during_the_scan`: một luồng xoá file trong lúc quét, kết quả là `Ok`.
   - `detects_a_running_program`: tên file chạy của chính test là đúng, `NoSuch.app` là sai.
   - `detects_a_script_behind_its_interpreter`: chạy `python3 <tạm>/npm` và `python3 -m fakepip` (script ngủ vài giây), hỏi `npm` và `fakepip` đều đúng. Lý do: `npm`, `pnpm`, `pip3` chạy bên trong `node` hoặc `python`, nên tên file chạy không cho biết gì.
@@ -385,9 +389,10 @@ if !has_edited_clone { assert!(freed.abs_diff(predicted.likely.0) <= max(4 * MIB
 
 - [ ] **Bước 3:** Thấy lỗi. **Bước 4: Viết code.**
   - `meter`: hàng đợi thư mục dùng chung (`Mutex` và `Condvar`), `min(6, số nhân)` luồng, bộ đệm 256 KB mỗi luồng. Mỗi luồng có `Usage` riêng, gộp ở cuối. Mở thư mục với `O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC`. Khác `device` thì không đi vào. Gặp `ERANGE` thì gấp đôi bộ đệm rồi đọc lại thư mục đó từ đầu, xoá các `entries` đã gom dở. `FileRecord.clone` chỉ là `Some` khi số bản lớn hơn 1: trên APFS mọi file đều có clone id, nên nếu giữ cả số bản bằng 1 thì `Usage` có thể phải nhớ từng file một.
+  - `survey` trong `core`: `NotFound` từ `measure` thì bỏ qua đường dẫn đó như `NotFound` từ `facts`, vì cache có thể biến mất giữa lúc quét.
   - `apps`: `proc_listallpids` và `proc_pidpath`. Tên có đuôi `.app` khớp với một thành phần bất kỳ của đường dẫn. Tên khác khớp với tên file chạy, hoặc với tên script (bỏ phần mở rộng) lấy từ tham số thứ hai của tiến trình qua `sysctl KERN_PROCARGS2`; nếu tham số đó là `-m` thì lấy tham số kế tiếp. Tiến trình của người dùng khác không đọc được thì bỏ qua.
   - `space`: `statfs`, `f_bavail * f_bsize`. Snapshot: `/usr/bin/tmutil listlocalsnapshots /System/Volumes/Data`, có dòng bắt đầu bằng `com.apple.` là có. Không hỏi được thì coi như có, để không hiện "likely".
-- [ ] **Bước 5:** Test qua, bộ kiểm tra. Commit `feat(platform): scan folders in parallel with clone data`.
+- [ ] **Bước 5:** Test qua, bộ kiểm tra. Commit 8a: `fix(core): skip a cache that vanishes before it is measured`, `feat(platform): scan folders in parallel with clone data`. Commit 8b: `feat(platform): see running apps, snapshots and prechecks`.
 
 ### Task 9: Lệnh `scan` và `explain`
 
