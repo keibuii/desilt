@@ -140,13 +140,72 @@ pub(crate) fn arguments(pid: i32, buffer: &mut Vec<u8>) -> io::Result<()> {
     if result != 0 {
         return Err(io::Error::last_os_error());
     }
+    // What does not fit is cut off at the front, and a buffer that is full is the only sign.
+    // Test: refuses_arguments_that_may_be_cut.
+    if size >= ARGUMENTS_LIMIT {
+        return Err(io::Error::other("its arguments may be cut"));
+    }
     buffer.truncate(size);
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+    use std::path::Path;
+    use std::process::{Child, Command, Stdio};
+
     use super::*;
+
+    /// A process of the test's own, stopped by its handle.
+    struct Started(Child);
+
+    impl Drop for Started {
+        fn drop(&mut self) {
+            // Both fail only when it is gone already.
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// A link to `bash` under a long path. The system keeps the path that was run beside the
+    /// arguments, and does not count it against their limit.
+    fn shell_under_a_long_path(folder: &Path) -> PathBuf {
+        let deep: PathBuf = std::iter::repeat_n("d".repeat(200), 4).collect();
+        let shell = folder.join(deep).join("shell");
+        fs::create_dir_all(shell.parent().unwrap()).unwrap();
+        symlink("/bin/bash", &shell).unwrap();
+        shell
+    }
+
+    /// Starts `shell` to wait for input, with an argument of `length` bytes. `None` when that
+    /// is too much to start.
+    #[expect(clippy::disallowed_methods, reason = "a test starts what it reads")]
+    fn with_argument(shell: &Path, length: usize) -> Option<Started> {
+        let child = Command::new(shell)
+            .args(["-c", "read line", &"x".repeat(length)])
+            .env_clear()
+            .stdin(Stdio::piped())
+            .spawn();
+        child.ok().map(Started)
+    }
+
+    // Close to the limit the system returns only the end of the area, without saying so.
+    #[test]
+    fn refuses_arguments_that_may_be_cut() {
+        let folder = tempfile::tempdir().unwrap();
+        let shell = shell_under_a_long_path(folder.path());
+        let mut lengths = (0..256).map(|step| ARGUMENTS_LIMIT - step * 128);
+        let largest = lengths
+            .find_map(|length| with_argument(&shell, length))
+            .unwrap();
+
+        let read = arguments(largest.0.id() as i32, &mut Vec::new());
+
+        let error = read.unwrap_err().to_string();
+        assert!(error.contains("may be cut"), "{error}");
+    }
 
     #[test]
     fn asks_again_with_more_room_until_the_list_fits() {

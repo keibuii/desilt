@@ -50,18 +50,19 @@ impl ApfsImage {
             .join("image.sparseimage");
         // A test that failed while holding it leaves nothing behind that matters here.
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        // Made before the image, so that whatever fails from here on, a `create` that ran out of
+        // time too, detaches what is attached or keeps the folder.
+        let attached = ApfsImage {
+            image: image.clone(),
+            mount: fs::canonicalize(mount).unwrap(),
+            temp: Some(temp),
+        };
         let create = ["create", "-size", "1g", "-type", "SPARSE", "-fs", "APFS"];
         let file = image.to_str().unwrap();
         run(
             "/usr/bin/hdiutil",
             &[&create[..], &["-volname", name, file]].concat(),
         );
-        // Made before attaching, so that whatever fails from here on still detaches.
-        let attached = ApfsImage {
-            image: image.clone(),
-            mount: fs::canonicalize(mount).unwrap(),
-            temp: Some(temp),
-        };
         let mount = attached.mount.to_str().unwrap();
         run(
             "/usr/bin/hdiutil",

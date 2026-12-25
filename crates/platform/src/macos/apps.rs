@@ -25,10 +25,15 @@ const INTERPRETERS: [&str; 3] = ["node", "bun", "deno"];
 
 /// The processes of this Mac.
 ///
-/// A name ending in `.app` matches any part of the path of a running executable. Any other name
-/// matches the file name, also when that goes on after a `-`, as in `rust-analyzer-2026-12-21`.
-/// Behind an interpreter the arguments are matched in the same way. Names compare without ASCII
-/// case.
+/// A name ending in `.app` matches any part of the path of a running executable, or else the
+/// process name without the `.app`. Any other name matches the file name or the process name,
+/// also when that goes on after a `-`, as in `rust-analyzer-2026-12-21`. Behind an interpreter
+/// the arguments are matched in the same way. Names compare without ASCII case.
+///
+/// The system keeps 31 bytes of a process name. A longer name, and the bundle of a longer one,
+/// is therefore found by the path alone, and not once the file is removed. Nor is it when the
+/// path is that of another hard link. A longer name that begins with a wanted one and a `-`
+/// still matches.
 ///
 /// An application built on Electron can run a script as `node` does. It is not seen as an
 /// interpreter.
@@ -92,38 +97,44 @@ fn any_running_in(
     Ok(false)
 }
 
-/// What a process runs.
-enum Program {
-    File(PathBuf),
-    /// Its file has been removed, as an update does, so only the process name is left.
-    Removed(Vec<u8>),
+/// The names of what a process runs. Both count, as neither is always there or right: the system
+/// gives the path of whichever hard link was looked up last, and none once the file is removed.
+struct Program {
+    /// `None` when its file has been removed, as an update does.
+    path: Option<PathBuf>,
+    /// The name it was started under, cut after 31 bytes. `None` for another user's process.
+    process: Option<Vec<u8>>,
 }
 
 impl Program {
-    fn file_name(&self) -> &[u8] {
-        match self {
-            Program::File(path) => path.file_name().map_or(b"", OsStr::as_bytes),
-            Program::Removed(name) => name,
-        }
+    fn names(&self) -> impl Iterator<Item = &[u8]> {
+        let file = self.path.as_deref().and_then(Path::file_name);
+        file.map(OsStr::as_bytes)
+            .into_iter()
+            .chain(self.process.as_deref())
     }
 
     fn is_called(&self, name: &str) -> bool {
-        let stem = app_stem(name);
-        match (self, stem) {
-            (Program::File(path), Some(_)) => path
-                .components()
-                .any(|part| same(part.as_os_str().as_bytes(), name)),
-            (Program::File(_), None) => is_named(self.file_name(), name),
-            (Program::Removed(process), Some(stem)) => same(process, stem),
-            (Program::Removed(process), None) => is_named(process, name),
-        }
+        let Some(stem) = app_stem(name) else {
+            return self.names().any(|found| is_named(found, name));
+        };
+        let mut parts = self.path.iter().flat_map(|path| path.components());
+        parts.any(|part| same(part.as_os_str().as_bytes(), name))
+            || self
+                .process
+                .as_deref()
+                .is_some_and(|process| same(process, stem))
     }
 
     fn is_interpreter(&self) -> bool {
-        let name = self.file_name().to_ascii_lowercase();
-        let is_one = INTERPRETERS.iter().any(|one| name == one.as_bytes());
-        is_one || name.starts_with(b"python") || name.starts_with(b"pypy")
+        self.names().any(is_interpreter_name)
     }
+}
+
+fn is_interpreter_name(name: &[u8]) -> bool {
+    let name = name.to_ascii_lowercase();
+    let is_one = INTERPRETERS.iter().any(|one| name == one.as_bytes());
+    is_one || name.starts_with(b"python") || name.starts_with(b"pypy")
 }
 
 /// `name` without its `.app`, when it ends in that.
@@ -174,18 +185,26 @@ impl Search<'_> {
     }
 
     fn program(&self, pid: i32) -> io::Result<Program> {
-        match self.table.path(pid) {
-            Ok(path) => Ok(Program::File(path)),
-            Err(error) if error.raw_os_error() == Some(libc::ENOENT) => {
-                let info = self.table.info(pid)?;
-                Ok(Program::Removed(info.name))
-            }
-            Err(error) => Err(error),
-        }
+        let path = match self.table.path(pid) {
+            Ok(path) => Some(path),
+            Err(error) if error.raw_os_error() == Some(libc::ENOENT) => None,
+            Err(error) => return Err(error),
+        };
+        let process = match self.table.info(pid) {
+            Ok(info) => Some(info.name),
+            // It has ended, or is another user's, and then the path is what there is to go by.
+            Err(error) if matches!(error.raw_os_error(), Some(libc::ESRCH | libc::EPERM)) => None,
+            Err(error) => return Err(error),
+        };
+        Ok(Program { path, process })
     }
 
     /// What `read` gives for `pid`. `None` when the process can be passed over: it has ended,
     /// or it cannot be read and is another user's.
+    ///
+    /// `EPERM` is always an error here. It does not tell whose the process is, as a sandbox that
+    /// hides other processes answers so for those of this user too.
+    /// Test: a_sandbox_that_hides_processes_is_an_error.
     fn settled<T>(
         &self,
         pid: i32,
@@ -197,6 +216,9 @@ impl Search<'_> {
                 Ok(value) => return Ok(Some(value)),
                 Err(error) => error,
             };
+            if error.raw_os_error() == Some(libc::EPERM) {
+                return Err(error);
+            }
             if !self.is_own_and_alive(pid)? {
                 return Ok(None);
             }
@@ -340,15 +362,17 @@ mod tests {
 
     #[test]
     fn detects_a_script_behind_its_interpreter() {
-        let npm = folder_with("npm", PYTHON_SLEEPER);
-        let script = npm.path().join("npm");
+        // Names of its own, so that a real `npm` cannot make this pass.
+        let (tool, module) = (unique("npm"), unique("fakepip"));
+        let npm = folder_with(&tool, PYTHON_SLEEPER);
+        let script = npm.path().join(&tool);
         let _npm = python(&npm, &[script.to_str().unwrap()]);
-        let pip = folder_with("fakepip.py", PYTHON_SLEEPER);
-        let _pip = python(&pip, &["-m", "fakepip"]);
+        let pip = folder_with(&format!("{module}.py"), PYTHON_SLEEPER);
+        let _pip = python(&pip, &["-m", &module]);
 
-        assert!(running("npm"));
-        assert!(running("fakepip"));
-        assert!(running("FakePip"));
+        assert!(running(&tool));
+        assert!(running(&module));
+        assert!(running(&module.to_ascii_uppercase()));
     }
 
     #[test]
@@ -402,14 +426,7 @@ mod tests {
         copy_of_cat(&file);
         // Removed while macOS still checks a new program, it would be killed. It has passed
         // once it echoes.
-        let mut echo = Started::new(&file, &[], folder.path());
-        echo.0
-            .stdin
-            .as_mut()
-            .unwrap()
-            .write_all(b"ready\n")
-            .unwrap();
-        let echo = echo.ready();
+        let echo = echoing(&file);
 
         remove_own(&file);
 
@@ -417,6 +434,60 @@ mod tests {
         assert_eq!(error.raw_os_error(), Some(libc::ENOENT));
         assert!(running(&name));
         assert!(running(&format!("{}.app", name.to_ascii_lowercase())));
+    }
+
+    /// Starts a copy of `cat` and waits until it echoes.
+    fn echoing(file: &Path) -> Started {
+        let folder = file.parent().unwrap();
+        let mut echo = Started::new(file, &[], folder);
+        let stdin = echo.0.stdin.as_mut().unwrap();
+        stdin.write_all(b"ready\n").unwrap();
+        echo.ready()
+    }
+
+    /// A signed copy of `cat` at `first`, under `folder`, that is also named `second`.
+    fn linked(folder: &Path, first: &str, second: &str) -> (PathBuf, PathBuf) {
+        let (first, second) = (folder.join(first), folder.join(second));
+        fs::create_dir_all(first.parent().unwrap()).unwrap();
+        fs::create_dir_all(second.parent().unwrap()).unwrap();
+        copy_of_cat(&first);
+        // After signing, which writes a new file.
+        fs::hard_link(&first, &second).unwrap();
+        (first, second)
+    }
+
+    /// The system gives the path of the name it looked up last, so a mere `stat` of the other
+    /// name changes what a running program seems to be. pnpm 12 is one file named `pnpm`, `pn`,
+    /// `pnpx` and `pnx`.
+    #[test]
+    fn a_program_is_seen_after_its_other_name_was_looked_at() {
+        let folder = tempfile::tempdir().unwrap();
+        let (name, other) = (unique("dcpnpm"), unique("dcpnpx"));
+        let (first, second) = linked(folder.path(), &name, &other);
+        let _own = echoing(&first);
+
+        fs::metadata(&first).unwrap();
+        assert!(running(&name));
+        fs::metadata(&second).unwrap();
+        assert!(running(&name), "after a stat of the other name");
+    }
+
+    /// Chromium links its main executable into `X.app.bundle`, in a `code_sign_clone` folder.
+    #[test]
+    fn a_bundle_is_seen_after_its_clone_was_looked_at() {
+        let folder = tempfile::tempdir().unwrap();
+        let app = unique("Dc Browser");
+        let (first, second) = linked(
+            folder.path(),
+            &format!("{app}.app/Contents/MacOS/{app}"),
+            &format!("clone/{app}.app.bundle/Contents/MacOS/{app}"),
+        );
+        let _own = echoing(&first);
+
+        fs::metadata(&first).unwrap();
+        assert!(running(&format!("{app}.app")));
+        fs::metadata(&second).unwrap();
+        assert!(running(&format!("{app}.app")), "after a stat of the clone");
     }
 
     /// What a fake process answers: `Err` holds an error number.
@@ -589,6 +660,29 @@ mod tests {
     }
 
     #[test]
+    fn matches_the_process_name_as_well_as_the_path() {
+        let called = |path, process| Fake {
+            info: Ok((ME, process)),
+            ..Fake::program(path)
+        };
+        assert_eq!(seen(&[called("/x/pnpx", "pnpm")], "pnpm"), Ok(true));
+        let clone = [called("/x/Edge.app.bundle/y", "Edge")];
+        assert_eq!(seen(&clone, "edge.app"), Ok(true));
+        assert_eq!(seen(&clone, "Edg.app"), Ok(false));
+        let interpreter = Fake {
+            arguments: Ok(vec!["x", "/x/npm"]),
+            ..called("/x/other", "node")
+        };
+        assert_eq!(seen(&[interpreter], "npm"), Ok(true));
+        // Another user's process still shows its path.
+        let foreign = Fake {
+            info: Err(libc::EPERM),
+            ..Fake::program("/x/uv")
+        };
+        assert_eq!(seen(&[foreign], "uv"), Ok(true));
+    }
+
+    #[test]
     fn matches_a_deleted_name_that_goes_on_after_a_dash() {
         let gone = |process| Fake {
             path: Err(libc::ENOENT),
@@ -630,9 +724,7 @@ mod tests {
         };
         let fakes = [
             unreadable(libc::ESRCH, Err(libc::ESRCH)),
-            unreadable(libc::EPERM, Err(libc::EPERM)),
             unreadable(libc::ENOENT, Err(libc::EPERM)),
-            unreadable(libc::EPERM, Ok((ME + 1, "uv"))),
             // Another user's interpreter, and one that ended before its arguments were read.
             Fake {
                 info: Err(libc::EPERM),
@@ -664,9 +756,47 @@ mod tests {
             info: Err(libc::EIO),
             arguments: Ok(Vec::new()),
         };
-        for fake in [hidden, silent, odd] {
+        // A sandbox that hides other processes answers so for those of this user too.
+        let sandboxed = Fake {
+            path: Err(libc::EPERM),
+            info: Err(libc::EPERM),
+            arguments: Ok(Vec::new()),
+        };
+        let unnamed = Fake {
+            info: Err(libc::EIO),
+            ..Fake::program("/x/cat")
+        };
+        for fake in [hidden, silent, odd, sandboxed, unnamed] {
             assert!(matches!(seen(&[fake], "uv"), Err(PortError::Other(_))));
         }
+    }
+
+    /// Set for the run of this test that looks from inside a sandbox.
+    const SANDBOXED: &str = "DC_TEST_SANDBOXED";
+
+    #[test]
+    #[expect(clippy::disallowed_methods, reason = "runs this test again, sandboxed")]
+    fn a_sandbox_that_hides_processes_is_an_error() {
+        if std::env::var_os(SANDBOXED).is_some() {
+            let looked = MacApps.any_running(&[unique("nosuch")]);
+            let Err(PortError::Other(text)) = &looked else {
+                panic!("{looked:?}");
+            };
+            assert!(text.contains("cannot see what process"), "{text}");
+            return;
+        }
+        let name = "macos::apps::tests::a_sandbox_that_hides_processes_is_an_error";
+        let profile = "(version 1)(allow default)(deny process-info* (target others))";
+        let ran = Command::new("/usr/bin/sandbox-exec")
+            .args(["-p", profile])
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", name])
+            .env(SANDBOXED, "1")
+            .output()
+            .unwrap();
+        let printed = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success(), "{printed}");
+        assert!(printed.contains("1 passed"), "{printed}");
     }
 
     #[test]

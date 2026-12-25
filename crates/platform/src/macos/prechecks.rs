@@ -92,20 +92,22 @@ pub(crate) fn uv_config_files(
     uv_config_file: Option<&OsStr>,
 ) -> Vec<PathBuf> {
     let dirs = non_empty(xdg_config_dirs).unwrap_or(OsStr::new("/etc/xdg"));
-    // A relative folder is ignored, as the XDG specification says.
-    let folders = non_empty(xdg_config_home)
+    // uv ignores a relative XDG_CONFIG_HOME, as the XDG specification says, but not a relative
+    // folder of XDG_CONFIG_DIRS. It is run from home, so that is where a relative name leads.
+    let config_home = non_empty(xdg_config_home)
         .map(PathBuf::from)
-        .into_iter()
-        .chain(std::env::split_paths(dirs))
         .filter(|folder| folder.is_absolute());
+    let config_dirs = std::env::split_paths(dirs)
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .map(|folder| home.join(folder));
     let mut files = vec![
         home.join(".config/uv/uv.toml"),
         home.join("uv.toml"),
         home.join("pyproject.toml"),
         PathBuf::from("/etc/uv/uv.toml"),
     ];
+    let folders = config_home.into_iter().chain(config_dirs);
     files.extend(folders.map(|folder| folder.join("uv/uv.toml")));
-    // uv is run from home, so that is where a relative name leads.
     files.extend(non_empty(uv_config_file).map(|file| home.join(file)));
     files
 }
@@ -257,7 +259,10 @@ mod tests {
     #[test]
     fn takes_a_relative_config_file_from_home() {
         assert!(listed([None, None, Some("u.toml")]).contains(&PathBuf::from("/h/u.toml")));
-        let relative = listed([Some("x"), Some("a"), None]);
+        // uv uses a relative folder of XDG_CONFIG_DIRS, but not a relative XDG_CONFIG_HOME.
+        let relative = listed([Some("x"), Some("a:"), None]);
+        assert!(relative.contains(&PathBuf::from("/h/a/uv/uv.toml")));
+        assert!(!relative.contains(&PathBuf::from("/h/x/uv/uv.toml")));
         assert!(
             relative.iter().all(|file| file.is_absolute()),
             "{relative:?}"
