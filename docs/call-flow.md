@@ -1,0 +1,155 @@
+# Luồng gọi hàm
+
+Tài liệu này nói hàm nào gọi hàm nào, và quy tắc để luồng gọi luôn dễ đọc. Các phần của mã xem ở [architecture.md](architecture.md).
+
+## Năm tầng
+
+```mermaid
+flowchart TD
+    main["<b>1. main</b><br/>nối các phần lại"]
+    command["<b>2. command</b> (cli/commands)<br/>một lệnh của người dùng"]
+    usecase["<b>3. use case</b> (core)<br/>survey, plan::build, execute"]
+    step["<b>4. bước</b> (core, hàm private)<br/>một việc nhỏ, có tên rõ"]
+    port["<b>5. cổng</b> (platform)<br/>chạm vào hệ điều hành"]
+    main --> command --> usecase --> step --> port
+```
+
+Lời gọi chỉ đi xuống. Kết quả đi lên bằng giá trị trả về.
+
+## `scan`
+
+```mermaid
+sequenceDiagram
+    participant C as commands::scan
+    participant S as core::survey
+    participant G as core::guard
+    participant R as ReadPorts
+    C->>S: survey(rules, policy, read, on_item)
+    loop từng luật: inspect
+        S->>R: locator.locate
+        R-->>S: các đường dẫn cache
+        loop từng đường dẫn: approve_and_measure
+            S->>R: paths.facts
+            R-->>S: PathFacts
+            S->>G: approve(facts, policy)
+            alt được duyệt
+                G-->>S: ApprovedPath
+                S->>R: meter.measure
+                R-->>S: Usage
+            else bị từ chối
+                G-->>S: Refusal, item bị giữ lại
+            end
+        end
+        S->>R: apps.any_running
+        S->>C: on_item(item)
+    end
+    S-->>C: Survey
+    C->>C: render::survey
+```
+
+`on_item` được gọi sau mỗi luật để in kết quả dần, không phải chờ quét xong hết.
+
+## `clean`
+
+```mermaid
+sequenceDiagram
+    actor U as Người dùng
+    participant C as commands::clean
+    participant K as core
+    participant G as core::guard
+    participant R as ReadPorts
+    participant W as WritePorts
+    C->>K: survey::survey, giống hệt scan
+    K-->>C: Survey
+    C->>U: prompt::choose
+    U-->>C: các mục đã chọn
+    C->>K: plan::build(survey, chosen, removal)
+    K-->>C: Plan, chưa chạm ổ đĩa
+    C->>U: render::plan
+    alt có --dry-run
+        Note over U,W: Dừng ở đây. WritePorts chưa được tạo ra.
+    else chạy thật
+        C->>U: prompt::confirm
+        U-->>C: đồng ý
+        C->>W: platform.open_writers, giờ mới có quyền ghi
+        C->>R: space.available, trước khi xoá
+        C->>K: clean::execute(plan, policy, read, write)
+        loop từng bước: run_step
+            K->>R: apps.any_running, kiểm tra lại
+            K->>W: journal.started, không ghi được thì không xoá
+            K->>R: paths.facts, đọc lại từ ổ đĩa
+            K->>G: clear(approved, fresh, policy)
+            alt được duyệt
+                G-->>K: ClearedPath
+                K->>W: perform: Trash, xoá thẳng hoặc lệnh chính chủ
+            else bị từ chối
+                G-->>K: Refusal, bỏ qua bước này
+            end
+            K->>W: journal.finished
+        end
+        K-->>C: danh sách Outcome
+        C->>R: space.available, sau khi xoá
+        C->>U: render::outcomes
+    end
+```
+
+Ba điểm quan trọng:
+
+- **Dry-run và chạy thật dùng chung một `Plan`** và cùng hàm in. Vì thế thứ được xem trước chính là thứ sẽ được làm.
+- **Kiểm tra lại nằm sát lúc xoá.** Giữa `guard::clear` và `perform` không được chen thêm việc gì.
+- **`clean::execute` là hàm duy nhất dẫn tới việc xoá.** Muốn rà soát an toàn thì bắt đầu đọc từ đây.
+
+## `explain`
+
+```mermaid
+flowchart LR
+    main --> run["commands::explain::run"]
+    run --> find["rule::find(rules, id)"]
+    run --> render["render::rule"]
+```
+
+## Khi có lỗi
+
+| Chuyện xảy ra | Xử lý |
+|---|---|
+| Một mục bị từ chối hoặc không đọc được | Là dữ liệu: `Item.hold`. Các mục khác vẫn chạy. |
+| Đường dẫn bị thay bằng thứ khác sau khi quét | `Skipped(ChangedSinceScan)`, không xoá |
+| Ứng dụng vừa được mở | `Skipped(AppRunning)`, không xoá |
+| Không ghi được log | `Failed`, không xoá |
+| Một bước xoá lỗi | `Failed`, các bước sau vẫn chạy |
+| Lỗi khiến cả lệnh không chạy được | `Err` đi thẳng lên `main` |
+
+Chỉ `main` đổi lỗi thành mã thoát: `0` là xong, `1` là cả lệnh thất bại, `2` là sai tham số, `3` là có mục bị bỏ qua hoặc lỗi.
+
+## Quy tắc gọi hàm
+
+**1. Một hàm hoặc điều phối, hoặc làm việc.** Hàm điều phối đọc như mục lục, không tự tính toán.
+
+```rust
+// Good: reads like a list of steps
+fn approve_and_measure(path: &Path, policy: &Policy, read: &ReadPorts<'_>) -> Result<Target, Hold> {
+    let facts = read.paths.facts(path).map_err(Hold::Unreadable)?;
+    let path = guard::approve(facts, policy).map_err(Hold::Refused)?;
+    let usage = read.meter.measure(&path).map_err(Hold::Unreadable)?;
+    Ok(Target { path, usage })
+}
+```
+
+**2. Tách phần quyết định khỏi phần hành động.** `guard::approve` nhận `PathFacts` đã đọc sẵn chứ không tự đọc ổ đĩa. Nhờ vậy mọi trường hợp đều thử được mà không cần tạo file thật.
+
+**3. Không gọi ngược và không gọi ngang giữa các use case.** `survey` không gọi `clean`, và ngược lại. `command` là nơi nối chúng lại.
+
+**4. Truyền đúng thứ cần dùng.** Hàm chỉ cần luật thì nhận `&Rule`, không nhận cả `&Survey`. Hàm chỉ đọc thì không bao giờ nhận `WritePorts`.
+
+**5. Không có trạng thái ngầm.** Không biến toàn cục thay đổi được, không singleton. Mọi thứ hàm cần đều nằm trong tham số.
+
+**6. Tác dụng phụ phải lộ ra ở tên.** `measure`, `build`, `approve` không thay đổi gì. `execute`, `perform`, `trash_contents`, `delete_contents` thì có.
+
+**7. Thoát sớm thay vì lồng nhau.** Trường hợp bị từ chối trả về trước, đường đi chính nằm sát lề trái.
+
+## Khi thêm một chức năng
+
+1. Viết tên các bước ra trước, thành một hàm điều phối.
+2. Bước nào chạm vào hệ điều hành thì gọi qua cổng. Chưa có cổng thì khai báo trong `core::ports`.
+3. Phần quyết định viết thành hàm thuần, có test riêng.
+4. Cập nhật sơ đồ trong tài liệu này nếu thứ tự gọi thay đổi.

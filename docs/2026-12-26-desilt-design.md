@@ -1,0 +1,246 @@
+# Thiết kế: desilt
+
+Ngày: 2026-12-26 · Trạng thái: đã duyệt 2026-12-26
+
+Tài liệu liên quan: [kế hoạch triển khai](2026-12-26-desilt-plan.md) · [kiến trúc](architecture.md) · [luồng gọi hàm](call-flow.md) · [quy ước code](code-conventions.md) · [quy trình Git](git-workflow.md)
+
+## 1. Làm gì và vì sao
+
+Một CLI mã nguồn mở, chạy trên macOS rồi tới Windows, tìm rác và cache trong ổ đĩa rồi gợi ý xoá mà không đụng tới dữ liệu quan trọng. Yêu cầu gốc: nhanh, nhẹ, phân tích chính xác.
+
+Mole đã làm gần giống vậy và miễn phí. Tool này chỉ đáng tồn tại nếu hơn ở hai điểm:
+
+1. **Không báo khống số GB lấy lại được**, kể cả khi file dùng chung dữ liệu (APFS clone, hard link).
+2. **Nói rõ vì sao xoá được**: ai tạo ra, tạo lại bằng cách nào, mất gì.
+
+Người dùng đầu tiên: người quen dùng terminal, nhất là lập trình viên.
+
+### Số liệu đã đo (MacBook 8 nhân, macOS 27.3, cache ấm)
+
+| Phép đo | Kết quả |
+|---|---|
+| Quét `~/Library`, 337.000 file | 3,1 giây với 6 luồng, so với 13,3 giây của `du` |
+| Cache `uv`, 862.000 file | `du` báo 26,3 GiB. Lấy lại được ít nhất 1,5 GiB, nhiều khả năng 2,6 GiB (tính toán, chưa xoá) |
+
+Thử công thức trên một ổ APFS ảo, file 100 MB, so với dung lượng trống thật sau khi xoá:
+
+| Tình huống | Ít nhất | Nhiều khả năng | Thực tế |
+|---|---|---|---|
+| Chọn cả hai bản clone | 0 | 100 | 100 |
+| Chọn hai bản clone, còn một bản **đã sửa 10 MB** ở ngoài | 0 | **100 (sai)** | 10 |
+| Chọn một file, còn một bản đã sửa ở ngoài | 10 | 10 | 10 |
+| Chọn cả bản gốc và bản đã sửa | 20 | 20 | 110 |
+| Còn một hard link ở ngoài | 0 | 0 | 0 |
+
+Vì vậy chỉ mức "ít nhất" được dùng làm con số chính: nó có thể thấp hơn thực tế, nhưng không ca nào vượt thực tế.
+
+## 2. Phạm vi
+
+**Bản 1 (macOS):** các lệnh `scan`, `clean`, `explain` và bộ luật ở mục 6.
+
+**Không làm trong bản 1:** giao diện đồ hoạ, gỡ ứng dụng, tìm file trùng, "tăng tốc máy", dọn registry, tiến trình chạy nền, thu thập dữ liệu người dùng, tự cập nhật, chạy bằng `sudo`, tìm `node_modules` hay `target` trong các dự án, Docker image.
+
+**Coi là thất bại dù chạy được:**
+- Xoá mất một file người dùng cần.
+- Báo số GB cao hơn thực tế.
+- Gợi ý xoá thứ mà tool không nhận ra, chỉ vì tên có chữ "cache".
+- Dùng lời lẽ doạ người dùng ("máy bạn đang gặp nguy hiểm").
+
+## 3. Các hướng đã cân nhắc
+
+| Hướng | Được | Mất |
+|---|---|---|
+| **Viết mới bằng Rust (đã chọn)** | Một bộ code cho hai OS, tự chọn giấy phép, luật là dữ liệu dễ đóng góp | Tốn công nhất, ban đầu ít luật hơn Mole |
+| Fork Mole | Có sẵn nhiều luật | Khoảng 85.000 dòng Shell và Go chỉ riêng macOS, buộc theo GPL-3.0 |
+| Gửi bản sửa cho Mole | Ít việc nhất | Không có tool riêng |
+
+Không chép code của Mole (GPL-3.0) hay luật của winapp2 (CC-BY-SA-4.0). Luật được viết lại từ tài liệu chính thức của từng ứng dụng.
+
+## 4. Người dùng thấy gì
+
+```
+$ desilt scan
+
+SAFE: comes back by itself                    at least
+  [x] Microsoft Edge cache    1.6 GB
+  [x] Cargo registry          1.0 GB
+  [ ] Firefox cache           1.1 GB   Firefox is running, skipped
+
+REBUILD: you may have to download or build again
+  [ ] uv cache                1.5 GB   likely 2.6 GB (du says 26.3 GB, mostly shared copies)
+  [ ] Playwright browsers     572 MB   run `npx playwright install` afterwards
+
+NOT RECOGNIZED: shown only, never deleted
+      ~/Library/Caches/colima 317 MB
+
+Selected: at least 2.6 GB        Next: desilt clean
+```
+
+Các con số trên là ví dụ. Dung lượng hiển thị theo hệ thập phân giống Finder (1 GB = 1.000.000.000 byte), nên cao hơn khoảng 7% so với số GiB của `du -h`.
+
+| Lệnh | Hành vi |
+|---|---|
+| `scan` | Chỉ đọc. In kết quả dần theo từng luật. Có `--json`. |
+| `scan --personal` | Thêm dung lượng Downloads và Trash, chỉ để xem. Tách riêng vì macOS có thể hỏi quyền. |
+| `clean` | Quét, cho chọn mục, hỏi xác nhận một lần, xoá, rồi báo kết quả. |
+| `clean --dry-run` | In đúng những gì sẽ làm, không thay đổi gì. |
+| `clean --only <id,...>` | Chỉ làm với các luật được nêu tên. |
+| `clean --yes` | Bỏ qua câu hỏi. Chỉ áp dụng cho nhóm SAFE, trừ khi nêu tên bằng `--only`. |
+| `clean --permanent` | Xoá thẳng thay vì đưa vào Trash. |
+| `explain <id>` | In toàn bộ nội dung luật, kèm link nguồn. |
+
+### Ba nhóm
+
+- **SAFE:** ứng dụng tự tạo lại, người dùng không phải làm gì, chỉ chậm hơn ở lần đầu. Chọn sẵn.
+- **REBUILD:** người dùng có thể phải tự chạy lệnh, chờ tải hay build lâu, hoặc có cấu hình khiến việc xoá gây hỏng mà tool không phát hiện chắc chắn được. Không chọn sẵn, luôn ghi rõ việc phải làm.
+- **NOT RECOGNIZED:** thư mục trên 100 MB nằm ngay dưới `~/Library/Caches` và `~/.cache` mà không luật nào nhận. Chỉ hiển thị, không có cách nào chọn để xoá.
+
+## 5. Cách hoạt động
+
+```mermaid
+flowchart TD
+    subgraph scan["scan: chỉ đọc"]
+        direction LR
+        rules["Luật (TOML)<br/>đóng gói trong binary"] --> find["Tìm<br/>đường dẫn"] --> guard["Chốt chặn<br/>an toàn"] --> walk["Quét<br/>song song"] --> size["Tính dung lượng<br/>lấy lại được"]
+    end
+    subgraph clean["clean: thay đổi ổ đĩa"]
+        direction LR
+        choose["Người dùng<br/>chọn"] --> log["Ghi log<br/>việc sắp làm"] --> again["Kiểm tra lại<br/>chốt chặn"] --> remove["Xoá, hoặc gọi<br/>lệnh chính chủ"] --> measure["Ghi kết quả,<br/>đo lại dung lượng"]
+    end
+    scan --> clean
+```
+
+Mã chia làm ba phần: lõi (luật, chốt chặn, tính toán), phần riêng cho từng OS, và CLI. Mọi lời gọi hệ thống không an toàn chỉ nằm trong phần OS.
+
+### 5.1 Luật
+
+```toml
+id = "edge-cache"
+os = "macos"
+tier = "safe"
+action = "trash"
+location.paths = ["{user_caches}/Microsoft Edge"]
+
+[safety]
+running = ["Microsoft Edge.app"]
+
+[text]
+name = "Microsoft Edge cache"
+recreated_by = "Edge refills it as you browse"
+cost = "Pages load slower the first time"
+
+[evidence]
+source = "https://..."
+verified = "Edge <version>, macOS <version>, <date>"
+```
+
+- Mọi trường trên đều bắt buộc. Thiếu trường hoặc gõ sai tên trường thì build thất bại. Nguồn phải là tài liệu chính thức của ứng dụng hoặc của OS.
+- `verified` ghi lại một lần thử thật trên máy ảo dùng một lần: xoá, mở lại ứng dụng, xác nhận dữ liệu người dùng còn nguyên. Quy định chung của Apple về thư mục Caches **chưa đủ** làm căn cứ nếu thiếu lần thử này, vì Playwright và Colima cũng nằm ở đó mà không tự tạo lại. Luật chưa thử ghi `verified = "pending"`: vẫn hiển thị trong `scan` nhưng không chọn để xoá được.
+- `action` là `trash` hoặc `command`. Với `command`, luật khai báo chương trình và tham số cố định. Danh sách chương trình được phép nằm trong code, không nằm trong file luật.
+- Luật `command` dùng `location.ask` thay cho `location.paths`: lệnh hỏi chính công cụ đó xem cache đang ở đâu (ví dụ `uv cache dir`). Chốt chặn và phép tính dung lượng chạy trên đường dẫn trả về, không chạy trên đường dẫn đoán. Không hỏi được, hoặc chốt chặn từ chối, thì mục đó chỉ hiển thị.
+- Luật có thể khai báo `precheck`, tên của một phép kiểm tra viết sẵn trong code. Không đạt thì mục đó chỉ hiển thị.
+- `paths` chỉ cho `*` trong một cấp thư mục, không cho `**`.
+- Luật được đóng gói lúc build. Bản 1 không tải luật từ mạng và không đọc luật do người dùng tự viết, vì một luật xấu tương đương với một lệnh xoá từ xa.
+
+### 5.2 Chốt chặn an toàn
+
+Nằm trong code, chạy sau khi luật đã khớp. Luật không thể vượt qua. Từ chối một đường dẫn nếu:
+
+- Nó trùng, nằm trong, hoặc **chứa** một vị trí được bảo vệ: Documents, Desktop, Downloads, Pictures, Movies, Music, iCloud Drive, `Library/CloudStorage`, Keychains, Mail, Messages, `.ssh`, `.gnupg`, và `Library/Application Support`.
+- Nó là thư mục home, hoặc nằm ngoài home.
+- Nó hoặc một thư mục cha bên dưới home là symlink.
+- Nó nằm ở ổ đĩa khác hoặc thuộc về người dùng khác.
+- Bên trong có thư mục `.git`, trừ khi luật khai báo rõ kèm lý do. Trường hợp này chỉ áp dụng cho `action = "trash"`.
+
+### 5.3 Quét
+
+- macOS: `getattrlistbulk`, nhiều luồng, không đi theo symlink, không sang ổ khác.
+- Chỉ quét vị trí có luật và hai thư mục cache ở mục 4, không quét cả ổ.
+- Thư mục không đọc được thì đếm và báo số lượng. Không xin quyền cao hơn.
+
+### 5.4 Tính dung lượng lấy lại được
+
+Tính trên **tập đang được chọn**, vì hai mục có thể dùng chung dữ liệu. Mỗi mục có hai con số:
+
+- **At least (con số chính):** tổng `ATTR_CMNEXT_PRIVATESIZE` của các file. File có hard link chỉ tính khi mọi link đều nằm trong tập chọn, và tính một lần. Dòng "Selected" chỉ cộng con số này.
+- **Likely (chỉ hiện khi cao hơn đáng kể):** cộng thêm các nhóm clone nằm trọn trong tập chọn, tức số bản cùng `ATTR_CMNEXT_CLONEID` bằng `ATTR_CMNEXT_CLONE_REFCNT`, mỗi nhóm tính một lần. Con số này có thể sai theo cả hai chiều khi có bản clone đã bị sửa, xem bảng ở mục 1.
+
+Trường hợp đặc biệt:
+
+- **OS hoặc ổ đĩa không trả các thuộc tính này:** dùng dung lượng cấp phát, ghi nhãn "estimate", và không cộng vào "at least".
+- **Có snapshot Time Machine:** "at least" vẫn dùng được, vì theo tài liệu `PRIVATESIZE` đã loại phần bị snapshot giữ. Không hiện "likely", và nhắc rằng phần còn lại chỉ trả về khi snapshot hết hạn. Trường hợp này chưa được thử.
+- **Lệnh chỉ dọn một phần** (như `pnpm store prune`): không biết trước được, nên hiện "unknown until run" và không cộng vào tổng.
+
+### 5.5 Xoá
+
+1. Kiểm tra ứng dụng có đang chạy không. Đang chạy thì bỏ qua.
+2. Ghi vào log việc sắp làm (không ghi được thì không xoá). Sau đó kiểm tra lại toàn bộ chốt chặn, và đối chiếu mã ổ đĩa cùng inode với lúc quét. Khác thì bỏ qua mục đó.
+3. Thực hiện:
+   - `trash`: đưa **nội dung bên trong** thư mục cache vào Trash và giữ lại thư mục gốc. Với `--permanent` thì xoá thẳng, đi theo file descriptor và không theo symlink.
+   - `command`: tìm chương trình trong `PATH`, hiện đường dẫn đầy đủ ở bước xác nhận, gọi trực tiếp không qua shell, có giới hạn thời gian. Các lệnh này luôn xoá thẳng, và giao diện phải ghi rõ điều đó. Nếu chương trình không được cài thì mục đó chuyển thành chỉ hiển thị.
+4. Một mục lỗi không làm dừng các mục khác. Cuối cùng liệt kê mục nào xong, mục nào bị bỏ qua và lý do.
+5. Báo dung lượng trống trước và sau, đặt cạnh con số dự đoán. Với mục vào Trash, ghi rõ dung lượng chỉ trả lại sau khi dọn Trash.
+6. Ghi kết quả vào log. Log có dạng JSON theo dòng, nằm tại `~/Library/Logs/desilt/`: thời gian, luật, đường dẫn, hành động, dự đoán, kết quả.
+
+## 6. Bộ luật đầu tiên
+
+**Đã đối chiếu tài liệu chính thức** (còn phải thử trên máy ảo để điền `verified` trước khi phát hành):
+
+| Luật | Nhóm | Cách xoá | Căn cứ |
+|---|---|---|---|
+| uv | REBUILD | `uv cache clean` | [uv](https://docs.astral.sh/uv/concepts/cache/): không bao giờ tự sửa cache trực tiếp. Nếu `link-mode` là `symlink`, xoá sẽ làm hỏng các gói đã cài. `precheck` chặn khi thấy cấu hình này ở cấp người dùng hoặc biến môi trường. Cấu hình riêng trong từng dự án thì không thấy được, nên không xếp vào SAFE. |
+| npm | SAFE | `npm cache clean --force` | [npm](https://docs.npmjs.com/cli/v11/commands/npm-cache) |
+| pip | SAFE | `pip cache purge` | [pip](https://pip.pypa.io/en/stable/topics/caching/) |
+| pnpm | SAFE | `pnpm store prune` | [pnpm](https://pnpm.io/cli/store): không ảnh hưởng dự án |
+| Cargo | SAFE | Trash, chỉ `registry/cache` và `registry/src` | [Cargo](https://doc.rust-lang.org/cargo/guide/cargo-home.html): có thể xoá bất kỳ phần nào của cache |
+| Playwright | REBUILD | Trash | [Playwright](https://playwright.dev/docs/browsers): cài lại bằng `npx playwright install` |
+| Chrome, Edge, Brave, Firefox | SAFE | Trash, chỉ phần trong `~/Library/Caches` | [Apple](https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/FileSystemOverview/FileSystemOverview.html): ứng dụng phải tạo lại được nội dung trong Caches |
+
+**Ứng viên, chỉ thêm khi tìm được nguồn chính thức:** Homebrew, Gradle, node-gyp, Xcode DerivedData, Bun, log cũ trong `~/Library/Logs`.
+
+Hồ sơ trình duyệt (bookmark, mật khẩu, cookie, extension) nằm trong `Application Support` và luôn bị chốt chặn từ chối.
+
+## 7. Kiểm thử và tiêu chí đạt
+
+- **Mỗi luật có một thư mục home giả** gồm file phải bị xoá và file phải còn nguyên. Ví dụ với pnpm: `~/Library/pnpm/global` và `bin` phải còn. Luật thiếu bộ thử thì CI không cho qua. Luật kiểu `command` được thử bằng chương trình giả để kiểm tra tham số.
+- **Chốt chặn** được thử với đường dẫn sinh ngẫu nhiên, symlink, `..`, chữ hoa thường và Unicode.
+- **Dung lượng** được thử trên một ổ APFS ảo tạo riêng cho test, gồm clone, clone đã sửa và hard link. Snapshot không tạo tự động được vì cần quyền hệ thống, nên phải thử tay. Hai điều kiện: dung lượng thật không bao giờ thấp hơn "at least" quá 4 MB, trong mọi tình huống; và khi không có bản clone đã sửa, "likely" lệch tối đa 1% hoặc 4 MB, lấy số lớn hơn.
+- Test không bao giờ chạy trên home thật. Mọi lần thử xoá thật chạy trên máy ảo dùng một lần của GitHub Actions, không chạy trên máy của người phát triển.
+
+Bản 1 đạt khi:
+1. Toàn bộ test trên qua, không mất file nào trong nhóm phải còn nguyên.
+2. `scan` xong trong 15 giây trên máy đã đo ở mục 1.
+3. Dùng tối đa 150 MB RAM khi quét, và binary tối đa 10 MB.
+
+## 8. Thứ tự làm
+
+1. **Lõi và `scan`** trên macOS. Chỉ đọc nên dùng thử được ngay mà không có rủi ro.
+2. **`clean`** với chốt chặn, Trash, lệnh chính chủ và log.
+3. **Phát hành trên GitHub:** README tiếng Anh và tiếng Việt, hướng dẫn viết luật, CI, bản cài qua Homebrew và `cargo install`.
+4. **Windows:** cùng lõi và định dạng luật, thêm luật riêng, Recycle Bin, không đi theo junction, hard link. Phần hệ thống chỉ dùng lệnh của Microsoft. Cần một máy Windows thật để thử trước khi phát hành. Có tài liệu thiết kế riêng.
+5. **Sau đó, cân nhắc từng mục:** chỉ quét lại chỗ thay đổi (FSEvents, USN Journal), rác trong dự án, Docker, giao diện đồ hoạ.
+
+Kế hoạch triển khai kế tiếp chỉ gồm bước 1 đến 3.
+
+## 9. Các lựa chọn đã chốt cùng bản thiết kế
+
+- Giấy phép được chọn khi phát hành. **Mọi thư viện đều phải là mã nguồn mở**, kiểm tra tự động trong CI.
+- Giao diện CLI bằng **tiếng Anh**, vì phát hành trên GitHub. README có thêm bản tiếng Việt.
+- Mặc định **đưa vào Trash**. An toàn hơn, đổi lại phải dọn Trash mới có thêm dung lượng.
+- **Chưa làm quét lại nhanh** ở bản 1, vì chưa đo được lợi ích và dễ báo số cũ.
+- Bản 1 **chưa gồm** `node_modules` và Docker.
+- Con số chính là **mức tối thiểu chắc chắn**, nên đôi khi thấp hơn thực tế.
+- **uv không được chọn sẵn**, dù đây có thể là mục lớn nhất trên máy lập trình viên.
+- Phát hành qua **Homebrew tap và `cargo install`**, chưa mua tài khoản Apple Developer để ký binary. Tải binary trực tiếp từ trình duyệt vì thế chưa được hỗ trợ.
+
+**Bạn cần chốt trước bước 3:** tài khoản GitHub để phát hành.
+
+## 10. Để người triển khai quyết định
+
+Thư viện CLI và chọn mục, số luồng, cách nhận biết ứng dụng đang chạy, tên gói Rust, mã thoát, cấu trúc JSON, thời gian chờ của lệnh, phiên bản macOS tối thiểu (miễn là có đường lui "estimate" ở mục 5.4).
+
+## 11. Rủi ro
+
+- **Ứng dụng đổi vị trí hoặc ý nghĩa thư mục.** Mỗi luật có nguồn và bộ thử, và thứ không khớp thì không bị xoá.
+- **Thuộc tính clone mới chỉ được thử trên macOS 27.3.** Có đường lui "estimate".
+- **Không tool nào an toàn tuyệt đối.** README phải nói rõ điều này và khuyên có bản sao lưu.
