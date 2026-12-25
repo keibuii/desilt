@@ -245,4 +245,5 @@ Thư viện CLI và chọn mục, số luồng, cách nhận biết ứng dụng
 - **Ứng dụng đổi vị trí hoặc ý nghĩa thư mục.** Mỗi luật có nguồn và bộ thử, và thứ không khớp thì không bị xoá.
 - **Thuộc tính clone mới chỉ được thử trên macOS 27.3.** Có đường lui "estimate".
 - **`sandbox-exec` bị Apple đánh dấu là lỗi thời**, dù vẫn còn trên macOS 27.3. Nếu nó mất đi, bốn mục `uv`, `npm`, `pip3`, `pnpm` sẽ bị giữ lại kèm lý do, chứ tool không chạy chúng ngoài sandbox.
+- **Chỉ hỗ trợ pnpm 12 trở lên.** Các bản cũ hơn phải ghi một file tạm rồi mới cho biết vị trí store, mà sandbox không cho ghi, nên mục này bị giữ lại.
 - **Không tool nào an toàn tuyệt đối.** README phải nói rõ điều này và khuyên có bản sao lưu.
