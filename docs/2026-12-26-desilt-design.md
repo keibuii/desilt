@@ -80,7 +80,7 @@ Các con số trên là ví dụ. Dung lượng hiển thị theo hệ thập ph
 
 | Lệnh | Hành vi |
 |---|---|
-| `scan` | Chỉ đọc. In kết quả dần theo từng luật. Có `--json`. |
+| `scan` | Chỉ đọc. In kết quả dần theo từng luật. Có `--json`. Khi hỏi `uv`, `npm`, `pip3`, `pnpm` vị trí cache, tool chạy chúng trong sandbox của macOS, bị cấm ghi và cấm mạng. |
 | `scan --personal` | Thêm dung lượng Downloads và Trash, chỉ để xem. Tách riêng vì macOS có thể hỏi quyền. |
 | `clean` | Quét, cho chọn mục, hỏi xác nhận một lần, xoá, rồi báo kết quả. |
 | `clean --dry-run` | In đúng những gì sẽ làm, không thay đổi gì. |
@@ -244,4 +244,5 @@ Thư viện CLI và chọn mục, số luồng, cách nhận biết ứng dụng
 
 - **Ứng dụng đổi vị trí hoặc ý nghĩa thư mục.** Mỗi luật có nguồn và bộ thử, và thứ không khớp thì không bị xoá.
 - **Thuộc tính clone mới chỉ được thử trên macOS 27.3.** Có đường lui "estimate".
+- **`sandbox-exec` bị Apple đánh dấu là lỗi thời**, dù vẫn còn trên macOS 27.3. Nếu nó mất đi, bốn mục `uv`, `npm`, `pip3`, `pnpm` sẽ bị giữ lại kèm lý do, chứ tool không chạy chúng ngoài sandbox.
 - **Không tool nào an toàn tuyệt đối.** README phải nói rõ điều này và khuyên có bản sao lưu.

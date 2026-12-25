@@ -335,12 +335,13 @@ pub struct MacLocator { pub home: PathBuf, pub tools: Tools }                   
   - `rejects_output_without_an_absolute_path`: trả `Other`, không trả đường dẫn.
   - `appends_the_subdir`: `_cacache`.
   - `runs_tools_from_home`: script in `$PWD`, nhận home. Lý do: `.npmrc` hay `uv.toml` ở thư mục hiện tại có thể đổi câu trả lời.
-  - `asks_tools_without_letting_them_write`: script in biến môi trường, phải thấy `npm_config_logs_dir=/dev/null`, `npm_config_update_notifier=false`, `PYTHONDONTWRITEBYTECODE=1`. Để `pnpm` không tự tải phiên bản khác của nó: `COREPACK_ENABLE_NETWORK=0`, `pnpm_config_pm_on_fail=ignore`, và cho pnpm 10 trở về trước `npm_config_manage_package_manager_versions=false`.
+  - `asks_tools_without_letting_them_write`: script in biến môi trường, phải thấy `npm_config_logs_dir=/dev/null`, `npm_config_update_notifier=false`, `PYTHONDONTWRITEBYTECODE=1`. Để `pnpm` không tự tải phiên bản khác của nó: `COREPACK_ENABLE_NETWORK=0`, `pnpm_config_pm_on_fail=ignore`, và riêng khi chạy `pnpm` thì thêm `npm_config_manage_package_manager_versions=false` cho bản 10 trở về trước.
+  - `a_tool_that_is_asked_cannot_change_files`, `a_tool_that_is_asked_has_no_network`, `does_not_run_a_tool_without_the_sandbox`: mọi câu hỏi chạy qua `/usr/bin/sandbox-exec`, macOS từ chối mọi thao tác ghi và kết nối mạng. Lý do: `pnpm store path` tạo rồi xoá file tạm, `npm config get cache` tạo thư mục cache, và không có biến môi trường nào tắt được. Không có `sandbox-exec` thì báo lỗi, không chạy trực tiếp.
   - `does_not_open_the_developer_tools_dialog`: `/usr/bin/pip3` là chương trình chuyển tiếp của Xcode. Máy chưa cài công cụ lập trình (`/usr/bin/xcode-select -p` báo lỗi) thì chạy nó sẽ mở hộp thoại cài đặt, nên coi như `ToolMissing`.
   - `rejects_an_ambiguous_answer`: hai dòng bắt đầu bằng `/` thì trả `Other`, không đoán.
   - `ignores_relative_entries_in_path`: `PATH` chứa `.` thì không tìm ở đó.
   - `stops_a_tool_that_hangs`: script `sleep 30`, giới hạn 300 ms, trả `TimedOut` trong dưới 2 giây, và cả nhóm tiến trình đã bị dừng, vì `npm` chạy tiếp `node`.
-- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. Câu trả lời phải có đúng một dòng bắt đầu bằng `/`, và mã thoát là 0. Giới hạn khi hỏi vị trí là 10 giây. `stdin` là null. **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(platform): locate caches from paths or their owner tool`.
+- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. Câu trả lời phải có đúng một dòng bắt đầu bằng `/`, là dòng không trống cuối cùng, và mã thoát là 0. Giới hạn khi hỏi vị trí là 10 giây. `stdin` là null. **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(platform): locate caches from paths or their owner tool`.
 
 ### Task 8: Quét song song và các cổng đọc còn lại
 
@@ -408,7 +409,7 @@ if !has_edited_clone { assert!(freed.abs_diff(predicted.likely.0) <= max(4 * MIB
   - `explain_prints_source_and_cost`. `explain_unknown_id_lists_known_ids`, mã 2.
   - `scan_changes_nothing`: so danh sách file, kích thước và `mtime` của home giả trước và sau.
 - [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. Mọi chữ in qua `writeln!(out, ...)?`, không dùng `println!`. `main` đổi `BrokenPipe` thành mã 0. Không có lệnh con thì chạy `scan`. **Bước 4:** Test qua, bộ kiểm tra.
-- [ ] **Bước 5: Chứng minh `scan` chỉ đọc với công cụ thật.** Chạy binary với `HOME` là một thư mục tạm rỗng và `PATH` thật: sau khi chạy, thư mục đó không có file nào.
+- [ ] **Bước 5: Chứng minh `scan` chỉ đọc với công cụ thật.** Chạy binary với `HOME` là một thư mục tạm rỗng và `PATH` thật: sau khi chạy, thư mục đó không có file hay thư mục nào, và thời gian sửa đổi của nó không đổi.
 - [ ] **Bước 6: Đo trên máy thật** (chỉ chạy sau khi bước 5 đạt, chỉ đọc): `cargo build --release`, rồi `/usr/bin/time -l target/release/desilt scan`. Đạt khi dưới 15 giây, `maximum resident set size` dưới 150 MB, binary dưới 10 MB. Ghi số vào nội dung commit. Không đạt thì dừng và báo, không nới giới hạn.
 - [ ] **Bước 7:** Commit `feat(cli): add scan and explain`.
 
