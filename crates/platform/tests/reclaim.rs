@@ -12,14 +12,17 @@ mod tests {
     use std::io::{Seek, SeekFrom, Write};
     use std::os::unix::fs::MetadataExt;
     use std::path::{Path, PathBuf};
+    use std::thread;
+    use std::time::{Duration, Instant};
 
-    use super::support::ApfsImage;
+    use super::support::{ApfsImage, output_within};
     use desilt_core::guard::approve;
     use desilt_core::ports::{Measurement, PathInspector, UsageMeter};
     use desilt_core::usage::Reclaimable;
     use desilt_platform::macos::meter::MacMeter;
     use desilt_platform::macos::paths::{MacPaths, policy_for};
 
+    const LIMIT: Duration = Duration::from_secs(60);
     const MIB: u64 = 1 << 20;
     const SIZE: u64 = 100 * MIB;
 
@@ -185,6 +188,42 @@ mod tests {
         drop(image);
 
         assert!(!temp.exists(), "the image was left behind");
+    }
+
+    #[test]
+    fn an_image_that_is_still_attached_is_not_done() {
+        let image = ApfsImage::new("dc-attached");
+        let unmount = ["unmount", image.path().to_str().unwrap()];
+        let unmounted = output_within("/usr/sbin/diskutil", &unmount, LIMIT).unwrap();
+        assert!(unmounted.status.success(), "{unmounted:?}");
+
+        assert!(!image.detach(), "its disk is still attached");
+
+        // Looked up just now, by the path of this test's own image.
+        let disk = image.disk().unwrap();
+        let detached = output_within("/usr/bin/hdiutil", &["detach", &disk], LIMIT).unwrap();
+        assert!(detached.status.success(), "{detached:?}");
+        assert!(image.detach());
+    }
+
+    #[test]
+    fn a_program_that_hangs_is_stopped_with_its_group() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("pid");
+        let script = format!("sleep 30 & echo $! > '{}'; wait", file.display());
+        let start = Instant::now();
+
+        let ran = output_within("/bin/sh", &["-c", &script], Duration::from_millis(500));
+
+        assert!(ran.unwrap_err().contains("did not finish"));
+        assert!(start.elapsed() < Duration::from_secs(5));
+        let child = fs::read_to_string(file).unwrap();
+        let stopped = (0..100).any(|_| {
+            thread::sleep(Duration::from_millis(10));
+            let listed = output_within("/bin/ps", &["-p", child.trim()], LIMIT);
+            !listed.unwrap().status.success()
+        });
+        assert!(stopped, "{child} still runs");
     }
 
     #[test]
