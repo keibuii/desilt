@@ -1,0 +1,17 @@
+id = "chrome-cache"
+os = "macos"
+tier = "safe"
+action = "trash"
+location.paths = ["{user_caches}/Google/Chrome"]
+
+[safety]
+running = ["Google Chrome.app"]
+
+[text]
+name = "Google Chrome cache"
+recreated_by = "Chrome fills it again as you browse"
+cost = "Pages load slower the first time"
+
+[evidence]
+source = "https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/FileSystemOverview/FileSystemOverview.html"
+verified = "pending"

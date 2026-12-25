@@ -1,0 +1,11 @@
+must_go = ["Library/Caches/Google/Chrome/Default/Cache/Cache_Data/data_0"]
+must_stay = [
+    "Library/Application Support/Google/Chrome/Default/Bookmarks",
+    "Library/Application Support/Google/Chrome/Default/Login Data",
+    "Library/Application Support/Google/Chrome/Default/Cookies",
+    "Library/Caches/Google/Chrome Beta/Default/Cache/data_0",
+    "Library/Caches/Google/Chrome Canary/Default/Cache/data_0",
+    "Library/Caches/Google/Chrome Dev/Default/Cache/data_0",
+    "Library/Caches/Google/Chrome for Testing/Default/Cache/data_0",
+    "Library/Caches/Google/GoogleUpdater/x",
+]
