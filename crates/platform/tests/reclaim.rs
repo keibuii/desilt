@@ -1,0 +1,201 @@
+//! What the meter predicts against what removing really frees, on APFS volumes of its own.
+
+#![cfg(target_os = "macos")]
+
+// Clippy allows `unwrap` in test helpers only inside an item marked like this.
+#[cfg(test)]
+mod support;
+
+#[cfg(test)]
+mod tests {
+    use std::fs::{self, File};
+    use std::io::{Seek, SeekFrom, Write};
+    use std::os::unix::fs::MetadataExt;
+    use std::path::{Path, PathBuf};
+
+    use super::support::ApfsImage;
+    use desilt_core::guard::approve;
+    use desilt_core::ports::{Measurement, PathInspector, UsageMeter};
+    use desilt_core::usage::Reclaimable;
+    use desilt_platform::macos::meter::MacMeter;
+    use desilt_platform::macos::paths::{MacPaths, policy_for};
+
+    const MIB: u64 = 1 << 20;
+    const SIZE: u64 = 100 * MIB;
+
+    /// A volume with a home on it: a cache folder to remove, and a folder that stays.
+    struct Volume {
+        image: ApfsImage,
+        selected: PathBuf,
+        kept: PathBuf,
+    }
+
+    impl Volume {
+        fn new(name: &str) -> Volume {
+            let image = ApfsImage::new(name);
+            let selected = image.path().join("home/Library/Caches/selected");
+            let kept = image.path().join("home/kept");
+            fs::create_dir_all(&selected).unwrap();
+            fs::create_dir_all(&kept).unwrap();
+            Volume {
+                image,
+                selected,
+                kept,
+            }
+        }
+
+        fn measure(&self) -> Measurement {
+            measure(&self.image.path().join("home"), &self.selected)
+        }
+
+        /// Removes the cache and holds what was predicted against what that freed. `expected`
+        /// is `at_least` and `likely` in MiB.
+        fn check(&self, expected: (u64, u64), freed_mib: u64, has_edited_clone: bool) {
+            let predicted = self.measure().usage.reclaimable();
+            let freed = self.image.freed_by(&self.selected);
+            report(predicted, freed);
+            assert!(
+                freed + 4 * MIB >= predicted.at_least.0,
+                "at_least must never exceed what is freed"
+            );
+            if !has_edited_clone {
+                assert!(freed.abs_diff(predicted.likely.0) <= (4 * MIB).max(freed / 100));
+            }
+            assert!(predicted.at_least.0.abs_diff(expected.0 * MIB) <= MIB);
+            assert!(predicted.likely.0.abs_diff(expected.1 * MIB) <= MIB);
+            assert!(freed.abs_diff(freed_mib * MIB) <= 4 * MIB);
+            assert_eq!(predicted.unmeasured.0, 0);
+        }
+    }
+
+    fn measure(home: &Path, selected: &Path) -> Measurement {
+        let paths = MacPaths {
+            home: home.to_owned(),
+        };
+        let facts = paths.facts(selected).unwrap();
+        let approved = approve(facts, &policy_for(home).unwrap()).unwrap();
+        MacMeter::default().measure(&approved).unwrap()
+    }
+
+    #[expect(
+        clippy::print_stderr,
+        reason = "the measured numbers, with --nocapture"
+    )]
+    fn report(predicted: Reclaimable, freed: u64) {
+        let (at_least, likely) = (predicted.at_least.0, predicted.likely.0);
+        eprintln!("at_least {at_least} likely {likely} freed {freed}");
+    }
+
+    /// Bytes that no other call with another `seed` produces, so that nothing is shared by chance.
+    fn noise(length: u64, seed: u64) -> Vec<u8> {
+        let mut state = seed * 2_654_435_761 + 1;
+        let mut bytes = Vec::with_capacity(length as usize);
+        while (bytes.len() as u64) < length {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            bytes.extend(state.to_le_bytes());
+        }
+        bytes
+    }
+
+    fn write(file: &Path) {
+        fs::write(file, noise(SIZE, 1)).unwrap();
+    }
+
+    #[expect(clippy::disallowed_methods, reason = "`cp -c` asks for a clone")]
+    fn clone(from: &Path, to: &Path) {
+        let mut command = std::process::Command::new("/bin/cp");
+        assert!(
+            command
+                .arg("-c")
+                .args([from, to])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+
+    /// Overwrites 10 MiB in the middle of a file.
+    fn edit(file: &Path) {
+        let mut file = File::options().write(true).open(file).unwrap();
+        file.seek(SeekFrom::Start(40 * MIB)).unwrap();
+        file.write_all(&noise(10 * MIB, 2)).unwrap();
+        file.sync_all().unwrap();
+    }
+
+    #[test]
+    fn both_clones_selected() {
+        let volume = Volume::new("dc-both");
+        let original = volume.selected.join("a");
+        write(&original);
+        clone(&original, &volume.selected.join("b"));
+
+        volume.check((0, 100), 100, false);
+    }
+
+    #[test]
+    fn two_clones_selected_and_an_edited_one_kept() {
+        let volume = Volume::new("dc-edited-outside");
+        let original = volume.selected.join("a");
+        write(&original);
+        clone(&original, &volume.selected.join("b"));
+        clone(&original, &volume.kept.join("c"));
+        edit(&volume.kept.join("c"));
+
+        // `likely` is wrong here, which is why only `at_least` is promised.
+        volume.check((0, 100), 10, true);
+    }
+
+    #[test]
+    fn one_clone_selected_and_an_edited_one_kept() {
+        let volume = Volume::new("dc-one-of-two");
+        let original = volume.selected.join("a");
+        write(&original);
+        clone(&original, &volume.kept.join("c"));
+        edit(&volume.kept.join("c"));
+
+        volume.check((10, 10), 10, true);
+    }
+
+    #[test]
+    fn an_original_and_its_edited_clone_selected() {
+        let volume = Volume::new("dc-both-edited");
+        let original = volume.selected.join("a");
+        write(&original);
+        clone(&original, &volume.selected.join("b"));
+        edit(&volume.selected.join("b"));
+
+        volume.check((20, 20), 110, true);
+    }
+
+    #[test]
+    fn a_hard_link_kept() {
+        let volume = Volume::new("dc-hard-link");
+        let original = volume.selected.join("a");
+        write(&original);
+        fs::hard_link(&original, volume.kept.join("a")).unwrap();
+
+        volume.check((0, 0), 0, false);
+    }
+
+    #[test]
+    fn does_not_enter_another_volume() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let selected = home.join("Library/Caches/selected");
+        let mount = selected.join("sub/mounted");
+        fs::create_dir_all(&mount).unwrap();
+        let image = ApfsImage::mounted_in("dc-inner", temp, &mount);
+        fs::create_dir(image.path().join(".git")).unwrap();
+        fs::write(image.path().join("big"), noise(SIZE, 3)).unwrap();
+        let device = |path: &Path| fs::metadata(path).unwrap().dev();
+        assert_ne!(device(&mount), device(&selected));
+
+        let found = measure(&home, &selected);
+
+        assert_eq!(found.unreadable, 1);
+        assert!(!found.contains_git);
+        assert_eq!(found.usage.allocated().0, 0);
+    }
+}

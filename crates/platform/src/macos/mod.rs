@@ -1,6 +1,8 @@
 //! The ports, as macOS answers them.
 
+pub mod bulk;
 pub mod locator;
+pub mod meter;
 pub mod paths;
 pub(crate) mod process;
 

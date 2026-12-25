@@ -1,0 +1,603 @@
+//! Reads all entries of a folder, and what is known about each, in few system calls.
+//!
+//! The only file with `unsafe` for scanning. The layout of the records is that of
+//! `man 2 getattrlist` and `man 2 getattrlistbulk`.
+
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::{self, Seek};
+use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStringExt;
+
+use desilt_core::ports::PortError;
+use desilt_core::usage::{Bytes, CloneInfo, FileRecord};
+
+use super::port_error;
+
+// What `libc` lacks, from `<sys/attr.h>`; see `man 2 getattrlist`.
+const ATTR_CMN_ERROR: u32 = 0x2000_0000;
+const ATTR_CMNEXT_CLONE_REFCNT: u32 = 0x0000_1000;
+/// `VDIR` of `enum vtype` in `<sys/vnode.h>`.
+const FOLDER_TYPE: u32 = 2;
+
+const FIRST_BUFFER: usize = 256 * 1024;
+/// No record comes near this, so a system that still asks for more is not believed.
+const LARGEST_BUFFER: usize = 64 * 1024 * 1024;
+
+/// One name in a folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub name: OsString,
+    pub kind: EntryKind,
+    /// Zero when the system did not say. For a mount point it is the device below it.
+    pub device: u64,
+    /// `None` when the entry is not a file, or the system did not say enough about it.
+    pub record: Option<FileRecord>,
+}
+
+/// What an entry is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryKind {
+    Folder,
+    /// Also a symlink, a socket and anything else that holds no entries.
+    File,
+    /// What it is could not be read.
+    Unreadable,
+}
+
+/// Replaces `entries` with all entries of `folder`, which must not have been read from yet.
+/// `buffer` is scratch space, reused between calls, that grows as needed.
+pub fn read_folder(
+    folder: &File,
+    buffer: &mut Vec<u8>,
+    entries: &mut Vec<Entry>,
+) -> Result<(), PortError> {
+    if buffer.is_empty() {
+        buffer.resize(FIRST_BUFFER, 0);
+    }
+    entries.clear();
+    loop {
+        match read_some(folder, buffer) {
+            Ok(0) => return Ok(()),
+            Ok(count) => parse(buffer, count, entries)?,
+            Err(error) if error.raw_os_error() == Some(libc::ERANGE) => {
+                grow(buffer)?;
+                // Going on from here could give a name twice, so all of it is read again.
+                start_over(folder, entries)?;
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {
+                start_over(folder, entries)?;
+            }
+            Err(error) => return Err(port_error(error)),
+        }
+    }
+}
+
+fn grow(buffer: &mut Vec<u8>) -> Result<(), PortError> {
+    let larger = buffer.len().saturating_mul(2);
+    if larger > LARGEST_BUFFER {
+        return Err(broken("asks for an endless buffer"));
+    }
+    buffer.resize(larger, 0);
+    Ok(())
+}
+
+fn start_over(mut folder: &File, entries: &mut Vec<Entry>) -> Result<(), PortError> {
+    entries.clear();
+    folder.rewind().map_err(port_error)
+}
+
+/// Fills `buffer` with the next records and returns how many there are, zero at the end.
+fn read_some(folder: &File, buffer: &mut [u8]) -> io::Result<usize> {
+    let mut wanted = libc::attrlist {
+        bitmapcount: libc::ATTR_BIT_MAP_COUNT,
+        reserved: 0,
+        commonattr: libc::ATTR_CMN_RETURNED_ATTRS
+            | ATTR_CMN_ERROR
+            | libc::ATTR_CMN_NAME
+            | libc::ATTR_CMN_DEVID
+            | libc::ATTR_CMN_OBJTYPE
+            | libc::ATTR_CMN_FILEID,
+        volattr: 0,
+        dirattr: 0,
+        fileattr: libc::ATTR_FILE_LINKCOUNT | libc::ATTR_FILE_ALLOCSIZE,
+        forkattr: libc::ATTR_CMNEXT_PRIVATESIZE
+            | libc::ATTR_CMNEXT_CLONEID
+            | ATTR_CMNEXT_CLONE_REFCNT,
+    };
+    // SAFETY: the descriptor is open while `folder` is borrowed, `wanted` is a whole
+    // `attrlist` that outlives the call, and the system writes no more than the length of
+    // `buffer`, which is the one passed.
+    let count = unsafe {
+        libc::getattrlistbulk(
+            folder.as_raw_fd(),
+            (&raw mut wanted).cast(),
+            buffer.as_mut_ptr().cast(),
+            buffer.len(),
+            u64::from(libc::FSOPT_ATTR_CMN_EXTENDED),
+        )
+    };
+    // Only -1 does not fit, and it means that `errno` says why.
+    usize::try_from(count).map_err(|_| io::Error::last_os_error())
+}
+
+fn broken(what: &str) -> PortError {
+    PortError::Other(format!("the system {what} while listing a folder"))
+}
+
+/// Takes `count` records from the start of `bytes`.
+fn parse(bytes: &[u8], count: usize, entries: &mut Vec<Entry>) -> Result<(), PortError> {
+    let mut rest = bytes;
+    for _ in 0..count {
+        let length = Fields::new(rest).u32()? as usize;
+        let split = rest.split_at_checked(length);
+        let (record, after) = split.ok_or_else(|| broken("cut a record short"))?;
+        entries.push(parse_record(record)?);
+        rest = after;
+    }
+    Ok(())
+}
+
+/// The attributes that the system says one record holds.
+struct Returned {
+    common: u32,
+    file: u32,
+    extended: u32,
+}
+
+/// The fields of one record, read in the order they are packed, without padding.
+struct Fields<'a> {
+    record: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Fields<'a> {
+    fn new(record: &'a [u8]) -> Self {
+        Fields { record, at: 0 }
+    }
+
+    fn take<const N: usize>(&mut self) -> Result<[u8; N], PortError> {
+        let rest = self.record.get(self.at..);
+        let taken = rest.and_then(|rest| rest.first_chunk::<N>());
+        self.at = self.at.saturating_add(N);
+        taken.copied().ok_or_else(|| broken("left out a field"))
+    }
+
+    fn u32(&mut self) -> Result<u32, PortError> {
+        self.take().map(u32::from_ne_bytes)
+    }
+
+    fn i32(&mut self) -> Result<i32, PortError> {
+        self.take().map(i32::from_ne_bytes)
+    }
+
+    fn u64(&mut self) -> Result<u64, PortError> {
+        self.take().map(u64::from_ne_bytes)
+    }
+
+    /// A size. A negative one cannot be true, and counts as not said.
+    fn size(&mut self) -> Result<Option<Bytes>, PortError> {
+        let size = self.take().map(i64::from_ne_bytes)?;
+        Ok(u64::try_from(size).ok().map(Bytes))
+    }
+
+    /// Reads the next field with `read`, if the returned set has `bit`.
+    fn optional<T>(
+        &mut self,
+        set: u32,
+        bit: u32,
+        read: impl FnOnce(&mut Self) -> Result<T, PortError>,
+    ) -> Result<Option<T>, PortError> {
+        (set & bit != 0).then(|| read(self)).transpose()
+    }
+
+    fn returned(&mut self) -> Result<Returned, PortError> {
+        let [common, _volume, _folder, file, extended] = [
+            self.u32()?,
+            self.u32()?,
+            self.u32()?,
+            self.u32()?,
+            self.u32()?,
+        ];
+        Ok(Returned {
+            common,
+            file,
+            extended,
+        })
+    }
+
+    /// The name lies elsewhere in the record, at an offset from the reference to it.
+    fn name(&mut self) -> Result<OsString, PortError> {
+        let reference = self.at;
+        let (offset, length) = (self.i32()?, self.u32()?);
+        let start = reference.checked_add_signed(offset as isize);
+        let end = start.and_then(|start| start.checked_add(length as usize));
+        let bytes = start
+            .zip(end)
+            .and_then(|(start, end)| self.record.get(start..end));
+        match bytes {
+            Some([name @ .., 0]) if is_one_name(name) => Ok(OsString::from_vec(name.to_vec())),
+            _ => Err(broken("gave a broken name")),
+        }
+    }
+}
+
+/// Whether joining `name` to a folder gives a path directly inside it.
+fn is_one_name(name: &[u8]) -> bool {
+    !matches!(name, b"" | b"." | b"..") && !name.iter().any(|&byte| byte == b'/' || byte == 0)
+}
+
+fn parse_record(record: &[u8]) -> Result<Entry, PortError> {
+    let mut fields = Fields::new(record);
+    fields.u32()?; // The length, which the caller has used.
+    let returned = fields.returned()?;
+    let common = returned.common;
+    let error = fields.optional(common, ATTR_CMN_ERROR, Fields::u32)?;
+    let name = fields.optional(common, libc::ATTR_CMN_NAME, Fields::name)?;
+    if error.is_some_and(|error| error != 0) {
+        // What follows may not be there, and an entry may not even have a name.
+        return Ok(Entry {
+            name: name.unwrap_or_default(),
+            kind: EntryKind::Unreadable,
+            device: 0,
+            record: None,
+        });
+    }
+    let name = name.ok_or_else(|| broken("gave no name"))?;
+    let device = fields.optional(common, libc::ATTR_CMN_DEVID, Fields::i32)?;
+    let kind = match fields.optional(common, libc::ATTR_CMN_OBJTYPE, Fields::u32)? {
+        Some(FOLDER_TYPE) => EntryKind::Folder,
+        Some(_) => EntryKind::File,
+        // It could be a folder with anything in it.
+        None => EntryKind::Unreadable,
+    };
+    let record = match kind {
+        EntryKind::File => file_record(&mut fields, &returned)?,
+        EntryKind::Folder | EntryKind::Unreadable => None,
+    };
+    Ok(Entry {
+        name,
+        kind,
+        // As `std` widens `st_dev`.
+        device: device.map_or(0, |device| device as u64),
+        record,
+    })
+}
+
+/// `None` when the system did not say which inode it is, how many names it has or its size.
+fn file_record(
+    fields: &mut Fields<'_>,
+    returned: &Returned,
+) -> Result<Option<FileRecord>, PortError> {
+    let (file, extended) = (returned.file, returned.extended);
+    let inode = fields.optional(returned.common, libc::ATTR_CMN_FILEID, Fields::u64)?;
+    let links = fields.optional(file, libc::ATTR_FILE_LINKCOUNT, Fields::u32)?;
+    let allocated = fields.optional(file, libc::ATTR_FILE_ALLOCSIZE, Fields::size)?;
+    let private = fields.optional(extended, libc::ATTR_CMNEXT_PRIVATESIZE, Fields::size)?;
+    let id = fields.optional(extended, libc::ATTR_CMNEXT_CLONEID, Fields::u64)?;
+    let copies = fields.optional(extended, ATTR_CMNEXT_CLONE_REFCNT, Fields::u32)?;
+    // Every file on APFS has a clone id; only one that is shared matters.
+    let clone = id
+        .zip(copies)
+        .filter(|&(_, copies)| copies > 1)
+        .map(|(id, copies)| CloneInfo { id, copies });
+    let known = inode.zip(links).zip(allocated.flatten());
+    Ok(known.map(|((inode, links), allocated)| FileRecord {
+        inode,
+        links,
+        allocated,
+        private: private.flatten(),
+        clone,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+    use std::fs;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Path;
+
+    use desilt_core::usage::{Bytes, CloneInfo};
+    use tempfile::TempDir;
+
+    use super::*;
+
+    fn read_with(folder: &Path, buffer: &mut Vec<u8>) -> Vec<Entry> {
+        let folder = File::open(folder).unwrap();
+        // Left over from the folder before, and to be dropped.
+        let mut entries = vec![unreadable("stale")];
+        read_folder(&folder, buffer, &mut entries).unwrap();
+        entries
+    }
+
+    fn read(folder: &Path) -> Vec<Entry> {
+        read_with(folder, &mut Vec::new())
+    }
+
+    fn unreadable(name: &str) -> Entry {
+        Entry {
+            name: name.into(),
+            kind: EntryKind::Unreadable,
+            device: 0,
+            record: None,
+        }
+    }
+
+    fn names(entries: &[Entry]) -> HashSet<OsString> {
+        let names: HashSet<_> = entries.iter().map(|e| e.name.clone()).collect();
+        assert_eq!(names.len(), entries.len(), "a name twice");
+        names
+    }
+
+    #[test]
+    fn inode_links_and_size_match_metadata() {
+        let temp = TempDir::new().unwrap();
+        for n in 0..50 {
+            let file = temp.path().join(format!("f{n}"));
+            fs::write(&file, vec![1; n * 997]).unwrap();
+        }
+        fs::hard_link(temp.path().join("f7"), temp.path().join("second")).unwrap();
+        fs::create_dir(temp.path().join("folder")).unwrap();
+
+        let entries = read(temp.path());
+
+        assert_eq!(names(&entries).len(), 52);
+        for entry in entries {
+            let real = fs::symlink_metadata(temp.path().join(&entry.name)).unwrap();
+            assert_eq!(entry.device, real.dev());
+            if real.is_dir() {
+                assert_eq!((entry.kind, entry.record), (EntryKind::Folder, None));
+                continue;
+            }
+            let record = entry.record.unwrap();
+            assert_eq!(entry.kind, EntryKind::File);
+            assert_eq!(record.inode, real.ino());
+            assert_eq!(u64::from(record.links), real.nlink());
+            assert_eq!(record.allocated, Bytes(real.blocks() * 512));
+            assert!(record.private.is_some());
+            // Every file has a clone id, so only a shared one is kept.
+            assert_eq!(record.clone, None);
+        }
+    }
+
+    #[test]
+    fn reads_a_folder_with_5000_files() {
+        let temp = TempDir::new().unwrap();
+        for n in 0..5000 {
+            File::create(temp.path().join(format!("file-{n}"))).unwrap();
+        }
+
+        assert_eq!(names(&read(temp.path())).len(), 5000);
+    }
+
+    #[test]
+    fn grows_a_small_buffer_without_repeating_a_name() {
+        let temp = TempDir::new().unwrap();
+        for n in 0..40 {
+            File::create(temp.path().join(format!("short-{n}"))).unwrap();
+        }
+        // Only the longer records overflow a buffer that holds the short ones, so the
+        // folder has been partly read when the buffer grows.
+        for n in 0..5 {
+            File::create(temp.path().join(format!("{n}{}", "x".repeat(250)))).unwrap();
+        }
+
+        for size in [1, 32, 100, 200, 300] {
+            let mut buffer = vec![0; size];
+            assert_eq!(names(&read_with(temp.path(), &mut buffer)).len(), 45);
+            assert!(buffer.len() > size);
+        }
+    }
+
+    #[test]
+    fn keeps_long_and_non_ascii_names() {
+        let temp = TempDir::new().unwrap();
+        let expected: HashSet<OsString> = [
+            "a".repeat(255),
+            // 85 characters of 3 bytes each, the most that fits.
+            "ữ".repeat(85),
+            "Hu\u{31b}o\u{31b}ng".to_owned(),
+            "Bùi 📦".to_owned(),
+        ]
+        .map(OsString::from)
+        .into();
+        for name in &expected {
+            File::create(temp.path().join(name)).unwrap();
+        }
+
+        assert_eq!(names(&read(temp.path())), expected);
+    }
+
+    #[test]
+    fn reads_an_empty_folder() {
+        let temp = TempDir::new().unwrap();
+
+        assert_eq!(read(temp.path()), []);
+    }
+
+    #[test]
+    fn reports_a_clone_only_when_the_group_has_more_copies() {
+        let temp = TempDir::new().unwrap();
+        fs::write(temp.path().join("a"), vec![7; 1 << 20]).unwrap();
+        // On APFS `fs::copy` makes a clone.
+        fs::copy(temp.path().join("a"), temp.path().join("b")).unwrap();
+
+        let entries = read(temp.path());
+
+        let clones: Vec<CloneInfo> = entries
+            .iter()
+            .filter_map(|e| e.record.unwrap().clone)
+            .collect();
+        assert_eq!(clones.len(), 2);
+        assert_eq!(clones[0], clones[1]);
+        assert_eq!(clones[0].copies, 2);
+    }
+
+    // Hand-made records, for what a healthy disk does not produce.
+
+    const RETURNED: u32 = libc::ATTR_CMN_RETURNED_ATTRS;
+    const NAME: u32 = libc::ATTR_CMN_NAME;
+    const ERROR: u32 = ATTR_CMN_ERROR;
+    const DEVID: u32 = libc::ATTR_CMN_DEVID;
+    const OBJTYPE: u32 = libc::ATTR_CMN_OBJTYPE;
+    const FILEID: u32 = libc::ATTR_CMN_FILEID;
+    const LINKS: u32 = libc::ATTR_FILE_LINKCOUNT;
+    const ALLOC: u32 = libc::ATTR_FILE_ALLOCSIZE;
+    const PRIVATE: u32 = libc::ATTR_CMNEXT_PRIVATESIZE;
+    const CLONEID: u32 = libc::ATTR_CMNEXT_CLONEID;
+    const REFCNT: u32 = ATTR_CMNEXT_CLONE_REFCNT;
+    const ALL_COMMON: u32 = RETURNED | NAME | DEVID | OBJTYPE | FILEID;
+
+    /// One record: the returned set, then `fields`, then the name it refers to.
+    fn record(sets: [u32; 3], before_name: &[u32], after_name: &[u8], name: &[u8]) -> Vec<u8> {
+        let [common, file, extended] = sets;
+        let mut bytes = vec![0; 4];
+        for set in [common, 0, 0, file, extended] {
+            bytes.extend(set.to_ne_bytes());
+        }
+        for field in before_name {
+            bytes.extend(field.to_ne_bytes());
+        }
+        if common & NAME != 0 {
+            let offset = 8 + after_name.len() as i32;
+            bytes.extend(offset.to_ne_bytes());
+            bytes.extend((name.len() as u32 + 1).to_ne_bytes());
+        }
+        bytes.extend(after_name);
+        if common & NAME != 0 {
+            bytes.extend(name);
+            bytes.push(0);
+        }
+        let length = bytes.len() as u32;
+        bytes[..4].copy_from_slice(&length.to_ne_bytes());
+        bytes
+    }
+
+    /// The fields of a regular file, with a clone group of two.
+    fn file_fields(file: u32, extended: u32) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend(5_i32.to_ne_bytes());
+        bytes.extend(1_u32.to_ne_bytes()); // VREG
+        bytes.extend(42_u64.to_ne_bytes());
+        if file & LINKS != 0 {
+            bytes.extend(1_u32.to_ne_bytes());
+        }
+        if file & ALLOC != 0 {
+            bytes.extend(8192_i64.to_ne_bytes());
+        }
+        if extended & PRIVATE != 0 {
+            bytes.extend(4096_i64.to_ne_bytes());
+        }
+        if extended & CLONEID != 0 {
+            bytes.extend(9_u64.to_ne_bytes());
+        }
+        if extended & REFCNT != 0 {
+            bytes.extend(2_u32.to_ne_bytes());
+        }
+        bytes
+    }
+
+    fn file_record(file: u32, extended: u32) -> Vec<u8> {
+        let sets = [ALL_COMMON, file, extended];
+        record(sets, &[], &file_fields(file, extended), b"f")
+    }
+
+    fn parsed(bytes: &[u8], count: usize) -> Result<Vec<Entry>, PortError> {
+        let mut entries = Vec::new();
+        parse(bytes, count, &mut entries).map(|()| entries)
+    }
+
+    fn only_record(file: u32, extended: u32) -> Option<FileRecord> {
+        let entries = parsed(&file_record(file, extended), 1).unwrap();
+        entries[0].record
+    }
+
+    #[test]
+    fn parses_a_record_with_every_field() {
+        let entries = parsed(&file_record(LINKS | ALLOC, PRIVATE | CLONEID | REFCNT), 1);
+
+        let expected = Entry {
+            name: "f".into(),
+            kind: EntryKind::File,
+            device: 5,
+            record: Some(FileRecord {
+                inode: 42,
+                links: 1,
+                allocated: Bytes(8192),
+                private: Some(Bytes(4096)),
+                clone: Some(CloneInfo { id: 9, copies: 2 }),
+            }),
+        };
+        assert_eq!(entries, Ok(vec![expected]));
+    }
+
+    #[test]
+    fn trusts_only_the_returned_fields() {
+        let without_private = only_record(LINKS | ALLOC, CLONEID | REFCNT).unwrap();
+        assert_eq!(without_private.private, None);
+        assert_eq!(without_private.clone, Some(CloneInfo { id: 9, copies: 2 }));
+        for extended in [PRIVATE | CLONEID, PRIVATE | REFCNT, PRIVATE] {
+            assert_eq!(only_record(LINKS | ALLOC, extended).unwrap().clone, None);
+        }
+        for file in [LINKS, ALLOC, 0] {
+            assert_eq!(only_record(file, PRIVATE), None);
+        }
+    }
+
+    #[test]
+    fn marks_an_entry_with_an_error_as_unreadable() {
+        let named = record([RETURNED | ERROR | NAME, 0, 0], &[13], &[], b"f");
+        let nameless = record([RETURNED | ERROR, 0, 0], &[13], &[], b"");
+        let bytes = [named, nameless].concat();
+
+        assert_eq!(parsed(&bytes, 2), Ok(vec![unreadable("f"), unreadable("")]));
+    }
+
+    #[test]
+    fn marks_an_entry_of_unknown_type_as_unreadable() {
+        let bytes = record([RETURNED | NAME, 0, 0], &[], &[], b"f");
+
+        assert_eq!(parsed(&bytes, 1), Ok(vec![unreadable("f")]));
+    }
+
+    fn assert_broken(bytes: &[u8], count: usize) {
+        let result = parsed(bytes, count);
+        assert!(result.is_err(), "{bytes:?} gave {result:?}");
+    }
+
+    fn with_u32(mut bytes: Vec<u8>, at: usize, value: u32) -> Vec<u8> {
+        bytes[at..at + 4].copy_from_slice(&value.to_ne_bytes());
+        bytes
+    }
+
+    #[test]
+    fn rejects_a_broken_record() {
+        let good = file_record(LINKS | ALLOC, PRIVATE);
+        let length = good.len() as u32;
+        for wrong in [0, 3, 23, 40, length + 1, u32::MAX] {
+            assert_broken(&with_u32(good.clone(), 0, wrong), 1);
+        }
+        assert_broken(&good[..good.len() - 1], 1);
+        // A second record that is not there.
+        assert_broken(&good, 2);
+        // The name starts at byte 24: its offset, then its length.
+        for offset in [-100_i32, 1000, i32::MAX, i32::MIN] {
+            assert_broken(&with_u32(good.clone(), 24, offset as u32), 1);
+        }
+        for name_length in [0, 1, 1000, u32::MAX] {
+            assert_broken(&with_u32(good.clone(), 28, name_length), 1);
+        }
+    }
+
+    #[test]
+    fn rejects_a_name_that_is_not_one_name() {
+        for name in [&b""[..], b".", b"..", b"a/b", b"a\0b"] {
+            assert_broken(
+                &record([RETURNED | ERROR | NAME, 0, 0], &[13], &[], name),
+                1,
+            );
+        }
+        assert_broken(&record([RETURNED | OBJTYPE, 0, 0], &[1], &[], b""), 1);
+    }
+}
