@@ -27,7 +27,7 @@
 - Code, comment, commit, chữ trên màn hình: tiếng Anh. `docs/`: tiếng Việt.
 - **Test không bao giờ đọc hay ghi home thật.** Test Trash chỉ chạy trên ổ APFS ảo, vì `trash` luôn dùng Trash của người dùng hiện tại dù `HOME` đã đổi.
 - Không chắc thì không xoá: mọi lỗi đọc đều dẫn tới `Hold`.
-- Commit theo Conventional Commits. Trailer duy nhất được phép: `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`. Không đưa link phiên AI vào.
+- Commit theo Conventional Commits. Trailer duy nhất được phép: `Co-Authored-By: Claude <model đã viết commit> <noreply@anthropic.com>`, ví dụ `Claude Sonnet 5.6`. Không đưa link phiên AI vào.
 - Trước mỗi commit, bốn lệnh sau phải qua (gọi tắt là **bộ kiểm tra**): `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check licenses sources advisories`.
 - Dung lượng hiển thị theo hệ thập phân như Finder: 1 GB = 1.000.000.000 byte.
 
@@ -74,11 +74,11 @@ crates/cli/src/commands/{scan,clean,explain}.rs
 **Interfaces:** Produces: package `desilt-core`, `desilt-platform`, `desilt`. `desilt_core::APP_NAME: &str = "desilt"`, dùng cho mọi chỗ cần tên. `[[bin]] name` trong `crates/cli/Cargo.toml` phải trùng, và một test trong `main.rs` so nó với `env!("CARGO_BIN_NAME")`.
 
 - [x] **Bước 1:** `git init`, commit `docs/`, tạo nhánh `feat/scan`. (Đã làm.) `.gitignore` đã có `/target`, `/.superpowers/`, `.DS_Store`.
-- [ ] **Bước 2:** Chép nguyên văn cấu hình lint, `clippy.toml` và `deny.toml` từ `docs/code-conventions.md`. Thêm `[profile.release]` với `lto = true`, `codegen-units = 1`, `strip = true`.
-- [ ] **Bước 3:** `core/src/lib.rs` có `#![forbid(unsafe_code)]`. `core` và `platform` có `#![deny(clippy::print_stdout, clippy::print_stderr)]`.
-- [ ] **Bước 4:** `scripts/check-size.sh` duyệt `crates/*/src/**/*.rs`, đếm dòng không trống, không bắt đầu bằng `//`, dừng đếm ở dòng `#[cfg(test)]`. In file vượt 400 và thoát mã 1. Thử với một file tạm 401 dòng (mã 1), xoá file đó rồi chạy lại (mã 0).
-- [ ] **Bước 5:** `ci.yml` chạy trên `macos-latest`, khi có pull request và khi đẩy lên `main`. Bốn job song song: fmt cùng `check-size.sh`, clippy, test, cargo-deny.
-- [ ] **Bước 6:** Chạy bộ kiểm tra. Commit `build: set up workspace, lints and CI`.
+- [x] **Bước 2:** Chép nguyên văn cấu hình lint, `clippy.toml` và `deny.toml` từ `docs/code-conventions.md`. Thêm `[profile.release]` với `lto = true`, `codegen-units = 1`, `strip = true`.
+- [x] **Bước 3:** `core/src/lib.rs` có `#![forbid(unsafe_code)]`. `core` và `platform` có `#![deny(clippy::print_stdout, clippy::print_stderr)]`.
+- [x] **Bước 4:** `scripts/check-size.sh` duyệt `crates/*/src/**/*.rs`, đếm dòng không trống, không bắt đầu bằng `//`, bỏ qua module test viết ngay trong file (`#[cfg(test)]` rồi `mod <tên> {` tới dấu `}` ở đầu dòng). In file vượt 400 và thoát mã 1. Thử với một file tạm 401 dòng (mã 1), xoá file đó rồi chạy lại (mã 0).
+- [x] **Bước 5:** `ci.yml` chạy trên `macos-latest`, khi có pull request và khi đẩy lên `main`. Bốn job song song: fmt cùng `check-size.sh`, clippy, test, cargo-deny.
+- [x] **Bước 6:** Chạy bộ kiểm tra. Commit `build: set up workspace, lints and CI`.
 
 ### Task 2: Tính dung lượng lấy lại được
 
