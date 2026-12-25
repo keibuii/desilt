@@ -11,8 +11,8 @@ use desilt_core::ports::{PathInspector, PortError};
 // The lists are part of the program, so that a rule file cannot widen what may be removed.
 // Each entry is relative to home.
 
-/// User data. The last two lie inside cache folders: JetBrains keeps `LocalHistory` in its
-/// cache, and `huggingface/token` is a login.
+/// User data. The last three lie inside cache folders: JetBrains keeps `LocalHistory` in its
+/// cache, and `huggingface/token` and `huggingface/stored_tokens` hold logins.
 const PROTECTED: &[&str] = &[
     "Documents",
     "Desktop",
@@ -34,6 +34,7 @@ const PROTECTED: &[&str] = &[
     "Library/Preferences",
     "Library/Caches/JetBrains",
     ".cache/huggingface/token",
+    ".cache/huggingface/stored_tokens",
 ];
 const CACHE_ROOTS: &[&str] = &["Library/Caches", ".cache"];
 const CACHE_FOLDERS: &[&str] = &[
@@ -65,8 +66,12 @@ impl PathInspector for MacPaths {
         })
     }
 
-    /// Symlinks are not listed, whatever they lead to.
+    /// Symlinks are not listed, whatever they lead to. A `dir` that is one has no subfolders.
     fn children(&self, dir: &Path) -> Result<Vec<PathBuf>, PortError> {
+        // It could lead anywhere, even to another volume.
+        if fs::symlink_metadata(dir).map_err(port_error)?.is_symlink() {
+            return Ok(Vec::new());
+        }
         let mut folders = Vec::new();
         for entry in fs::read_dir(dir).map_err(port_error)? {
             let entry = entry.map_err(port_error)?;
@@ -79,6 +84,9 @@ impl PathInspector for MacPaths {
 }
 
 /// The policy for a home folder.
+///
+/// A protected entry that is, or lies behind, a symlink also protects what it resolves to. A
+/// link that lies deeper inside a protected folder is not followed.
 pub fn policy_for(home: &Path) -> Result<Policy, PortError> {
     let unusable = || PortError::Other(format!("`{}` cannot be a home folder", home.display()));
     if !home.is_absolute() {
@@ -90,14 +98,32 @@ pub fn policy_for(home: &Path) -> Result<Policy, PortError> {
     if !metadata.is_dir() || home.parent().is_none() {
         return Err(unusable());
     }
-    let below_home = |names: &[&str]| names.iter().map(|name| home.join(name)).collect();
+    let below_home =
+        |names: &[&str]| -> Vec<PathBuf> { names.iter().map(|name| home.join(name)).collect() };
+    let mut protected = below_home(PROTECTED);
+    protected.extend(linked_targets(&protected, &home)?);
     Ok(Policy {
-        protected: below_home(PROTECTED),
+        protected,
         cache_roots: below_home(CACHE_ROOTS),
         cache_folders: below_home(CACHE_FOLDERS),
         home_device: metadata.dev(),
         home,
     })
+}
+
+/// The places below home that `entries` resolve to, where that is not the entry itself. One
+/// outside home needs no protection, because the guard refuses everything there.
+fn linked_targets(entries: &[PathBuf], home: &Path) -> Result<Vec<PathBuf>, PortError> {
+    let mut targets = Vec::new();
+    for entry in entries {
+        match fs::canonicalize(entry).map_err(port_error) {
+            Ok(target) if target != *entry && target.starts_with(home) => targets.push(target),
+            // Nothing is there, so there is nothing to protect.
+            Ok(_) | Err(PortError::NotFound) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(targets)
 }
 
 /// The path to report for `path`, and whether a symlink was crossed to reach it: one below home,
@@ -406,10 +432,12 @@ mod tests {
         fake.folder("Library/Caches/JetBrains/IdeaIC/LocalHistory");
         fake.folder(".cache/huggingface/hub");
         fs::write(fake.home.join(".cache/huggingface/token"), "secret").unwrap();
+        fs::write(fake.home.join(".cache/huggingface/stored_tokens"), "secret").unwrap();
         for path in [
             "Library/Caches/JetBrains/IdeaIC/LocalHistory",
             "Library/Caches/JetBrains",
             ".cache/huggingface",
+            ".cache/huggingface/stored_tokens",
         ] {
             assert_eq!(fake.refusal(path), Some(Refusal::Protected), "{path}");
         }
@@ -433,7 +461,7 @@ mod tests {
         for entry in lists.into_iter().flatten() {
             assert!(entry.is_absolute() && entry.starts_with(&home), "{entry:?}");
         }
-        assert_eq!(policy.protected.len(), 20);
+        assert_eq!(policy.protected.len(), 21);
         assert_eq!(policy.cache_roots.len(), 2);
         assert_eq!(policy.cache_folders.len(), 4);
     }
@@ -450,6 +478,86 @@ mod tests {
         assert!(matches!(policy_for(&file), Err(PortError::Other(_))));
         let missing = fake.home.join("missing");
         assert_eq!(policy_for(&missing).err(), Some(PortError::NotFound));
+    }
+
+    #[test]
+    fn protects_the_folder_behind_a_linked_entry() {
+        let fake = Fixture::new();
+        let jetbrains = fake.folder(".cache/jb");
+        let documents = fake.folder("Library/Caches/papers");
+        fake.folder(".cache/jb/IdeaIC");
+        fake.folder("Library/Caches/papers/thesis");
+        fake.link(&jetbrains, "Library/Caches/JetBrains");
+        fake.link(&documents, "Documents");
+        for path in [
+            ".cache/jb",
+            ".cache/jb/IdeaIC",
+            ".cache",
+            "Library/Caches/papers",
+            "Library/Caches/papers/thesis",
+            "Library/Caches",
+        ] {
+            assert_eq!(fake.refusal(path), Some(Refusal::Protected), "{path}");
+        }
+    }
+
+    #[test]
+    fn protects_an_entry_whose_parent_is_a_link() {
+        let fake = Fixture::new();
+        fake.folder("Library");
+        let moved = fake.folder(".cache/moved");
+        fake.folder(".cache/moved/JetBrains/IdeaIC");
+        fake.folder(".cache/moved/X");
+        fake.link(&moved, "Library/Caches");
+        for path in [".cache/moved/JetBrains", ".cache/moved/JetBrains/IdeaIC"] {
+            assert_eq!(fake.refusal(path), Some(Refusal::Protected), "{path}");
+        }
+        assert_eq!(fake.refusal(".cache/moved/X"), None);
+    }
+
+    #[test]
+    fn adds_nothing_for_a_dangling_entry() {
+        let fake = Fixture::new();
+        fake.folder(CACHE);
+        fake.link(&fake.home.join("gone"), "Documents");
+        let policy = policy_for(&fake.home).unwrap();
+        assert_eq!(policy.protected.len(), PROTECTED.len());
+        assert_eq!(fake.refusal(CACHE), None);
+    }
+
+    #[test]
+    fn adds_nothing_for_an_entry_that_leads_outside_home() {
+        let fake = Fixture::new();
+        fake.folder(CACHE);
+        let outside = fake.folder(fake.temp.path().join("outside"));
+        fake.link(&outside, "Documents");
+        let policy = policy_for(&fake.home).unwrap();
+        assert_eq!(policy.protected.len(), PROTECTED.len());
+        assert_eq!(fake.refusal(CACHE), None);
+        assert_eq!(fake.refusal(&outside), Some(Refusal::OutsideHome));
+    }
+
+    #[test]
+    fn fails_when_a_protected_entry_cannot_be_resolved() {
+        let fake = Fixture::new();
+        let library = fake.folder("Library");
+        fs::set_permissions(&library, Permissions::from_mode(0o000)).unwrap();
+        let error = policy_for(&fake.home).err();
+        // Given back first, so that the temporary folder can be removed.
+        fs::set_permissions(&library, Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(error, Some(PortError::Denied));
+    }
+
+    #[test]
+    fn lists_no_children_of_a_symlink() {
+        let fake = Fixture::new();
+        let elsewhere = fake.folder("elsewhere");
+        fake.folder("elsewhere/folder");
+        let link = fake.link(&elsewhere, "link");
+        let paths = MacPaths {
+            home: fake.home.clone(),
+        };
+        assert_eq!(paths.children(&link), Ok(Vec::new()));
     }
 
     #[test]
