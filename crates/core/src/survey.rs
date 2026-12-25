@@ -62,7 +62,13 @@ pub struct Survey {
     pub items: Vec<Item>,
     /// Largest first.
     pub unrecognized: Vec<Unrecognized>,
-    pub has_snapshots: bool,
+}
+
+/// Whether local snapshots may be holding removed data. Ask before [`survey`], as it changes
+/// what an item may promise while the items are still coming.
+pub fn has_snapshots(read: &ReadPorts<'_>) -> bool {
+    // Not knowing counts as having them, which promises less.
+    read.space.has_snapshots().unwrap_or(true)
 }
 
 /// Looks for the cache of every rule. `on_item` gets each item as soon as it is ready.
@@ -91,8 +97,6 @@ pub fn survey(
     Survey {
         items,
         unrecognized: find_unrecognized(policy, read, &located),
-        // Not knowing counts as having them, which promises less.
-        has_snapshots: read.space.has_snapshots().unwrap_or(true),
     }
 }
 

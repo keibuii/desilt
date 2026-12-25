@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use desilt_core::guard::Refusal;
 use desilt_core::ports::PortError;
 use desilt_core::rule::{Precheck, Rule, RuleId};
-use desilt_core::survey::{Hold, Item, Survey, Unrecognized, survey};
+use desilt_core::survey::{Hold, Item, Survey, Unrecognized, has_snapshots, survey};
 use desilt_core::usage::Bytes;
 use support::{
     Call, Fakes, cache, facts, measurement, npm_rule, pnpm_rule, policy, trash_rule, unverified,
@@ -64,7 +64,6 @@ fn reports_a_ready_item() {
     assert_eq!(targets(&survey.items[0]), [cache("a")]);
     let usage = &survey.items[0].targets[0].usage;
     assert_eq!(usage.reclaimable().at_least, Bytes(1_000_000));
-    assert!(!survey.has_snapshots);
 }
 
 #[test]
@@ -604,12 +603,25 @@ fn reports_the_first_reason_in_order() {
 
 #[test]
 fn assumes_snapshots_when_it_cannot_ask() {
-    for (answer, expected) in [(Ok(true), true), (Err(PortError::Denied), true)] {
+    let answers = [
+        (Ok(false), false),
+        (Ok(true), true),
+        (Err(PortError::Denied), true),
+    ];
+    for (answer, expected) in answers {
         let mut fakes = Fakes::new();
         fakes.system.snapshots = Some(answer);
 
-        assert_eq!(run(&fakes, &[]).0.has_snapshots, expected);
+        assert_eq!(has_snapshots(&fakes.read()), expected);
     }
+}
+
+#[test]
+fn the_survey_does_not_ask_about_snapshots() {
+    let mut fakes = Fakes::new();
+    fakes.system.snapshots = None;
+
+    run(&fakes, &[]);
 }
 
 fn with_children(fakes: &mut Fakes, sizes: &[(&str, u64)]) {
