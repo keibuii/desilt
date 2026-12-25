@@ -197,7 +197,7 @@ pub struct Safety { pub running: Vec<String>, pub allow_git: Option<String>, pub
 pub struct RuleText { pub name: String, pub recreated_by: String, pub cost: String, pub after: Option<String> }
 pub struct Evidence { pub source: String, pub verified: Verified }
 pub struct Rule { pub id: RuleId, pub tier: Tier, pub location: Location, pub action: Action, pub safety: Safety, pub text: RuleText, pub evidence: Evidence }
-pub struct OwnerTool { pub program: &'static str, pub ask: &'static [&'static str], pub clean: &'static [&'static str], pub precheck: Option<Precheck> }
+pub struct OwnerTool { pub program: &'static str, pub ask: &'static [&'static str], pub clean: &'static [&'static str], pub precheck: Option<Precheck>, pub subdir: Option<&'static str>, pub partial: bool, pub folders: &'static [&'static str] }
 pub const OWNER_TOOLS: [OwnerTool; 4];   // uv, npm, pip3, pnpm: the only commands a rule may name, arguments included
 pub fn parse(folder: &str, toml: &str) -> Result<Rule, RuleError>;   // folder must equal id
 pub fn embedded() -> Vec<Rule>;                                       // sorted by id
@@ -236,6 +236,8 @@ Dạng lệnh: `location.ask = { program = "npm", args = [...], subdir = "_cacac
   - `rejects_an_empty_source_or_running_list`: nguồn phải bắt đầu bằng `https://`.
   - `rejects_a_program_that_is_not_allowed`: `rm`, ở cả `ask` và `command`.
   - `rejects_arguments_that_are_not_allowed`: `npm exec -- rm -rf x`, `uv run x`, thừa hoặc thiếu một tham số, đổi chỗ lệnh hỏi và lệnh dọn. Lệnh và tham số phải khớp đúng một dòng của `OWNER_TOOLS`, nếu không một file luật có thể chạy bất cứ thứ gì.
+  - `subdir`, `partial` và `precheck` của luật dạng lệnh phải khớp với `OWNER_TOOLS`. Luật dạng `trash` không được trỏ vào thư mục cache của một công cụ (`folders`), nếu không nó sẽ dọn cache của `uv` mà bỏ qua `precheck`.
+  - Luật đặt sai chỗ (`rules/macos/x.toml`, `rules/x/rule.toml`) làm build thất bại, thay vì bị bỏ qua.
   - Luật dạng lệnh phải khai báo đúng `precheck` của công cụ: `uv` thiếu `uv-link-mode-not-symlink` là lỗi, vì dọn cache khi `uv` dùng symlink sẽ làm hỏng gói đã cài. Đường dẫn chỉ gồm ký tự ASCII.
   - `rejects_a_vague_verified_text`: chỉ nhận `pending` hoặc `<ứng dụng> <phiên bản>, macOS <phiên bản>, <YYYY-MM-DD>`.
   - `rejects_wide_patterns`: `{home}/**`, `{home}/*`, `/tmp/x`, `{user_caches}`, `{user_caches}/a*`. Dấu `*` phải đứng riêng thành một cấp, có ít nhất một thư mục có tên đứng trước dưới `{user_caches}` và ít nhất hai dưới `{home}`. `{home}/Library/Caches/...` bị từ chối, phải viết `{user_caches}`.
