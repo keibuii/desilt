@@ -168,6 +168,54 @@ fn holds_a_folder_that_contains_a_repository() {
     assert_eq!(one(npm_rule(), with_repository).0.hold, None);
 }
 
+fn partly_read(fakes: &mut Fakes) {
+    let mut found = measurement(1_000_000);
+    found.unreadable = 2;
+    fakes.disk.measurements.insert(cache("x"), Ok(found));
+}
+
+#[test]
+fn holds_a_trash_folder_that_was_not_fully_read() {
+    let (item, _) = one(trash_rule("a"), partly_read);
+
+    assert_eq!(item.hold, Some(Hold::Unreadable(PortError::Denied)));
+    assert_eq!(targets(&item), [cache("x")]);
+    assert_eq!(item.targets[0].unreadable, 2);
+    let usage = &item.targets[0].usage;
+    assert_eq!(usage.reclaimable().at_least, Bytes(1_000_000));
+}
+
+#[test]
+fn offers_a_partly_read_folder_of_a_command_rule() {
+    let (item, _) = one(npm_rule(), partly_read);
+
+    assert_eq!(item.hold, None);
+    assert_eq!(item.targets[0].unreadable, 2);
+}
+
+#[test]
+fn offers_a_partly_read_folder_that_may_hold_repositories() {
+    let mut allowed = trash_rule("a");
+    allowed.safety.allow_git = Some("It clones dependencies here".to_owned());
+
+    let (item, _) = one(allowed, partly_read);
+
+    assert_eq!(item.hold, None);
+    assert_eq!(item.targets[0].unreadable, 2);
+}
+
+#[test]
+fn reports_a_seen_repository_before_unread_entries() {
+    let (item, _) = one(trash_rule("a"), |fakes| {
+        let mut found = measurement(1_000_000);
+        found.unreadable = 2;
+        found.contains_git = true;
+        fakes.disk.measurements.insert(cache("x"), Ok(found));
+    });
+
+    assert_eq!(item.hold, refused(Refusal::ContainsRepository));
+}
+
 #[test]
 fn holds_a_path_the_guard_refuses_and_does_not_measure_it() {
     let (item, fakes) = one(trash_rule("a"), |fakes| {
@@ -270,6 +318,23 @@ fn holds_a_folder_already_listed_by_another_rule() {
         assert!(survey.items[1].targets.is_empty());
         assert_eq!(fakes.measured(), [cache("a/b")]);
     }
+}
+
+// A tool may report a folder that the guard refuses, such as a whole cache root.
+#[test]
+fn holds_a_folder_inside_one_the_guard_refused() {
+    let rules = [trash_rule("a"), npm_rule()];
+    let root = policy().cache_roots.remove(0);
+    let mut fakes = Fakes::new();
+    fakes.finds(&rules[0], &[cache("a")]);
+    fakes.finds(&rules[1], std::slice::from_ref(&root));
+
+    let (survey, _) = run(&fakes, &rules);
+
+    let refusal = refused(Refusal::NotACacheFolder);
+    assert_eq!(holds(&survey), [refusal, overlaps("npm-cache")]);
+    assert!(survey.items[1].targets.is_empty());
+    assert!(fakes.measured().is_empty());
 }
 
 #[test]

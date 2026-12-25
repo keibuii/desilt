@@ -100,7 +100,9 @@ fn owner_tools_first(rules: &[Rule]) -> impl Iterator<Item = &Rule> {
     commands.chain(rules.iter().filter(move |rule| !is_command(rule)))
 }
 
-/// An approved path, and the rule that had it first.
+/// A path whose facts were read, approved or not, and the rule that had it first. A tool that
+/// cannot be asked claims nothing; that is accepted, as trash rules may not name its default
+/// folders.
 struct Claim {
     rule: RuleId,
     path: PathBuf,
@@ -168,10 +170,14 @@ impl Scan<'_> {
             Err(PortError::NotFound) => return Ok(None),
             Err(error) => return Err(Hold::Unreadable(error)),
         };
+        // Claimed before the guard decides: a folder it refuses still belongs to this rule.
+        let owner = self.claim(&rule.id, &facts.path);
         let path = guard::approve(facts, self.policy).map_err(Hold::Refused)?;
-        self.claim(&rule.id, path.as_path())?;
+        if let Some(owner) = owner {
+            return Err(Hold::Overlaps(owner));
+        }
         let found = measure(rule, &path, &self.read)?;
-        let hold = repository_hold(rule, &found);
+        let hold = content_hold(rule, &found);
         let target = Target {
             path,
             usage: found.usage,
@@ -180,16 +186,16 @@ impl Scan<'_> {
         Ok(Some((target, hold)))
     }
 
-    /// Records the path for this rule. It fails when an earlier claim holds the folder, a
+    /// Records the path for this rule. Returns the rule of an earlier claim on the folder, a
     /// part of it or a folder around it, so that no file is counted twice.
-    fn claim(&mut self, rule: &RuleId, path: &Path) -> Result<(), Hold> {
+    fn claim(&mut self, rule: &RuleId, path: &Path) -> Option<RuleId> {
         let owner = self.claims.iter().find(|claim| overlaps(path, &claim.path));
         let owner = owner.map(|claim| claim.rule.clone());
         self.claims.push(Claim {
             rule: rule.clone(),
             path: path.to_owned(),
         });
-        owner.map_or(Ok(()), |owner| Err(Hold::Overlaps(owner)))
+        owner
     }
 }
 
@@ -220,9 +226,17 @@ fn measure(rule: &Rule, path: &ApprovedPath, read: &ReadPorts<'_>) -> Result<Mea
     read.meter.measure(path).map_err(Hold::Unreadable)
 }
 
-fn repository_hold(rule: &Rule, found: &Measurement) -> Option<Hold> {
-    let is_forbidden = rule.action == Action::Trash && rule.safety.allow_git.is_none();
-    (is_forbidden && found.contains_git).then_some(Hold::Refused(Refusal::ContainsRepository))
+/// Why what is inside a folder forbids removing it. Only a trash rule that does not allow
+/// repositories is held, as anything else removes them knowingly or leaves them to its tool.
+fn content_hold(rule: &Rule, found: &Measurement) -> Option<Hold> {
+    if rule.action != Action::Trash || rule.safety.allow_git.is_some() {
+        return None;
+    }
+    if found.contains_git {
+        return Some(Hold::Refused(Refusal::ContainsRepository));
+    }
+    // A repository could be in the part nobody saw.
+    (found.unreadable > 0).then_some(Hold::Unreadable(PortError::Denied))
 }
 
 /// The reasons that do not depend on any one path.
