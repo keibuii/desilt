@@ -26,10 +26,12 @@ jobs:
 
   test:
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal
-      - run: cargo test --workspace
+      # A plain run leaves out the tests that make disk images or freshly signed programs.
+      - run: cargo test --workspace -- --include-ignored
 
   deny:
     runs-on: macos-latest

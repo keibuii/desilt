@@ -22,6 +22,8 @@ static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 pub struct ApfsImage {
     /// The image file, spelled as `hdiutil info` spells it.
     image: PathBuf,
+    /// The volume's name, which no other image of this or another run has.
+    volume: String,
     /// Holds the image and the mount point. `None` once it has been left behind.
     temp: Option<TempDir>,
     mount: PathBuf,
@@ -50,18 +52,20 @@ impl ApfsImage {
             .join("image.sparseimage");
         // A test that failed while holding it leaves nothing behind that matters here.
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let volume = format!("{name}-{}", std::process::id());
         // Made before the image, so that whatever fails from here on, a `create` that ran out of
         // time too, detaches what is attached or keeps the folder.
         let attached = ApfsImage {
+            volume,
             image: image.clone(),
             mount: fs::canonicalize(mount).unwrap(),
             temp: Some(temp),
         };
         let create = ["create", "-size", "1g", "-type", "SPARSE", "-fs", "APFS"];
         let file = image.to_str().unwrap();
-        run(
-            "/usr/bin/hdiutil",
-            &[&create[..], &["-volname", name, file]].concat(),
+        create_image(
+            &[&create[..], &["-volname", &attached.volume, file]].concat(),
+            &attached.volume,
         );
         let mount = attached.mount.to_str().unwrap();
         run(
@@ -170,9 +174,24 @@ impl ApfsImage {
 
 impl Drop for ApfsImage {
     fn drop(&mut self) {
-        if self.detach() {
-            return;
+        if !self.detach() {
+            self.keep();
         }
+        // After the folder is dealt with, as this fails the test that left one behind.
+        if let Some(left) = stop_formatters(&self.volume) {
+            #[expect(clippy::print_stderr, reason = "whoever runs the test has to know")]
+            {
+                eprintln!("{left}");
+            }
+            // A second panic while the test is failing would stop the whole run.
+            assert!(thread::panicking(), "{left}");
+        }
+    }
+}
+
+impl ApfsImage {
+    /// Leaves the folder of the image where it is, and says so.
+    fn keep(&mut self) {
         // Removing the folder of a mounted or attached image would remove what it holds.
         let left = self.temp.take().map(TempDir::keep);
         let mount = &self.mount;
@@ -184,6 +203,65 @@ impl Drop for ApfsImage {
             );
         }
     }
+}
+
+/// Runs `hdiutil create`. When it runs out of time, the `newfs_apfs` that it had started lives
+/// on, outside the group that is stopped, and waits for a disk whose number another one can get.
+fn create_image(arguments: &[&str], volume: &str) {
+    let output = output_within("/usr/bin/hdiutil", arguments, LIMIT).unwrap_or_else(|failure| {
+        let left = stop_formatters(volume).unwrap_or_default();
+        panic!("{failure} {left}");
+    });
+    let printed = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "hdiutil create: {printed}");
+}
+
+/// The ids of the processes in `listing`, lines of `ps -o pid=,command=`, that are a
+/// `newfs_apfs` formatting the volume of exactly this name.
+pub fn formatters(listing: &str, volume: &str) -> Vec<u32> {
+    let formatter = |line: &str| {
+        let mut words = line.split_whitespace();
+        let id = words.next()?.parse().ok()?;
+        let program = Path::new(words.next()?).file_name()?;
+        let arguments: Vec<&str> = words.collect();
+        let is_ours = arguments.windows(2).any(|pair| pair == ["-v", volume]);
+        (program == "newfs_apfs" && is_ours).then_some(id)
+    };
+    listing.lines().filter_map(formatter).collect()
+}
+
+fn formatters_of(volume: &str) -> Result<Vec<u32>, String> {
+    let listed = output_within("/bin/ps", &["-axww", "-o", "pid=,command="], LIMIT)?;
+    if !listed.status.success() {
+        return Err(format!("ps: {}", listed.status));
+    }
+    Ok(formatters(&String::from_utf8_lossy(&listed.stdout), volume))
+}
+
+/// Stops whatever still formats `volume`, by its id, and waits until it is gone. Says what was
+/// found, and `None` when there was nothing.
+fn stop_formatters(volume: &str) -> Option<String> {
+    let found = match formatters_of(volume) {
+        Ok(found) if found.is_empty() => return None,
+        Ok(found) => found,
+        Err(failure) => return Some(format!("cannot look for newfs_apfs: {failure}")),
+    };
+    for id in &found {
+        // A failure shows as the process still being there.
+        let _ = output_within("/bin/kill", &["-KILL", &id.to_string()], LIMIT);
+    }
+    let is_gone = (0..100).any(|_| {
+        thread::sleep(Duration::from_millis(100));
+        formatters_of(volume).is_ok_and(|left| left.is_empty())
+    });
+    let end = if is_gone {
+        "was stopped"
+    } else {
+        "COULD NOT BE STOPPED"
+    };
+    Some(format!(
+        "newfs_apfs of {volume}, id {found:?}, was left and {end}"
+    ))
 }
 
 #[expect(

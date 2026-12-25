@@ -419,6 +419,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "runs a freshly signed program, which macOS has to check; CI runs it"]
     fn detects_a_deleted_running_executable() {
         let name = unique("DcGone");
         let folder = tempfile::tempdir().unwrap();
@@ -460,6 +461,7 @@ mod tests {
     /// name changes what a running program seems to be. pnpm 12 is one file named `pnpm`, `pn`,
     /// `pnpx` and `pnx`.
     #[test]
+    #[ignore = "runs a freshly signed program, which macOS has to check; CI runs it"]
     fn a_program_is_seen_after_its_other_name_was_looked_at() {
         let folder = tempfile::tempdir().unwrap();
         let (name, other) = (unique("dcpnpm"), unique("dcpnpx"));
@@ -474,6 +476,7 @@ mod tests {
 
     /// Chromium links its main executable into `X.app.bundle`, in a `code_sign_clone` folder.
     #[test]
+    #[ignore = "runs a freshly signed program, which macOS has to check; CI runs it"]
     fn a_bundle_is_seen_after_its_clone_was_looked_at() {
         let folder = tempfile::tempdir().unwrap();
         let app = unique("Dc Browser");
