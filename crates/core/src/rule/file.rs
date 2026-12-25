@@ -5,11 +5,26 @@
 
 use serde::Deserialize;
 
-/// The only programs a rule may run. A rule file cannot extend this list.
-pub const ALLOWED_PROGRAMS: [&str; 4] = ["uv", "npm", "pip3", "pnpm"];
+/// A tool that may report and clean its own cache, with the only arguments it may get.
+#[derive(Debug, Clone, Copy)]
+pub struct OwnerTool {
+    pub program: &'static str,
+    pub ask: &'static [&'static str],
+    pub clean: &'static [&'static str],
+}
 
-/// What a `location.paths` entry may start with.
-const PATH_ROOTS: [&str; 2] = ["{home}/", "{user_caches}/"];
+/// Everything a rule can make this program execute. A rule file cannot extend it.
+#[rustfmt::skip] // One line per tool, to read as a table.
+pub const OWNER_TOOLS: [OwnerTool; 4] = [
+    OwnerTool { program: "uv", ask: &["cache", "dir"], clean: &["cache", "clean"] },
+    OwnerTool { program: "npm", ask: &["config", "get", "cache"], clean: &["cache", "clean", "--force"] },
+    OwnerTool { program: "pip3", ask: &["cache", "dir"], clean: &["cache", "purge"] },
+    OwnerTool { program: "pnpm", ask: &["store", "path"], clean: &["store", "prune"] },
+];
+
+/// What a `location.paths` entry may start with, and how many folders it must name after that
+/// before the first `*`.
+const PATH_ROOTS: [(&str, usize); 2] = [("{home}/", 2), ("{user_caches}/", 1)];
 
 /// The name of a rule, which is also the name of its folder.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -64,7 +79,7 @@ pub enum Precheck {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verified {
     Pending,
-    /// The versions and date of the trial.
+    /// The versions and date of the trial: `<app> <version>, macOS <version>, <YYYY-MM-DD>`.
     On(String),
 }
 
@@ -252,29 +267,39 @@ fn checked_paths(paths: Vec<String>) -> Result<Location, RuleError> {
     if paths.is_empty() {
         return Err(invalid("location.paths", "needs at least one path"));
     }
-    for path in &paths {
-        check_pattern(path)?;
-    }
+    paths.iter().try_for_each(|path| check_pattern(path))?;
     Ok(Location::Paths(paths))
 }
 
 /// Refuses a pattern that could match more than the folders of one application.
 fn check_pattern(path: &str) -> Result<(), RuleError> {
-    let below_root = PATH_ROOTS.iter().find_map(|root| path.strip_prefix(root));
-    let narrow = below_root.is_some_and(|rest| {
-        let mut parts = rest.split('/');
-        let first_is_named = parts.next().is_some_and(|p| p != "*" && is_pattern_part(p));
-        first_is_named && parts.all(is_pattern_part)
+    if path.strip_prefix("{home}/").is_some_and(is_in_caches) {
+        let reason = format!("has {path:?}: use `{{user_caches}}` for `~/Library/Caches`");
+        return Err(invalid("location.paths", reason));
+    }
+    let below_root = PATH_ROOTS
+        .iter()
+        .find_map(|(root, named)| Some((path.strip_prefix(root)?, *named)));
+    let narrow = below_root.is_some_and(|(rest, named)| {
+        let all_allowed = rest.split('/').all(is_pattern_part);
+        all_allowed && rest.split('/').take(named).all(|part| part != "*")
     });
     if narrow {
         return Ok(());
     }
     let reason = format!(
-        "has \"{path}\", but a path must start with `{{home}}/` or `{{user_caches}}/`, then name \
-         a folder. After that, `*` may stand for one whole folder level. `**`, `.`, `..`, empty \
-         parts, a trailing `/` and other `{{...}}` placeholders are not allowed"
+        "has \"{path}\", but a path starts with `{{home}}/` or `{{user_caches}}/`, `*` is one whole \
+         level after 2 folders under `{{home}}` or 1 under `{{user_caches}}`, and `**`, `.`, `..`, \
+         `//`, a trailing `/` and other `{{...}}` are not allowed"
     );
     Err(invalid("location.paths", reason))
+}
+
+/// Whether a path below home is in `Library/Caches`, which macOS matches in any letter case.
+fn is_in_caches(below_home: &str) -> bool {
+    let mut parts = below_home.split('/');
+    let mut next_is = |name| parts.next().is_some_and(|p| p.eq_ignore_ascii_case(name));
+    next_is("Library") && next_is("Caches")
 }
 
 fn is_pattern_part(part: &str) -> bool {
@@ -288,11 +313,10 @@ fn is_folder_name(part: &str) -> bool {
 
 fn asked_location(raw: RawAsk) -> Result<Location, RuleError> {
     let fields = ["location.ask.program", "location.ask.args"];
-    let command = owner_command(fields, raw.program, raw.args)?;
+    let command = owner_command(fields, raw.program, raw.args, |tool| tool.ask)?;
     let stays_inside = |subdir: &String| subdir.split('/').all(is_folder_name);
     if !raw.subdir.as_ref().is_none_or(stays_inside) {
-        let reason = "must be a relative path such as `_cacache`, without `*`, `.`, `..`, \
-                      empty parts, a trailing `/` or `{...}`";
+        let reason = "must be a relative path like `_cacache`, without `*`, `..` or `{...}`";
         return Err(invalid("location.ask.subdir", reason));
     }
     Ok(Location::Ask {
@@ -301,19 +325,25 @@ fn asked_location(raw: RawAsk) -> Result<Location, RuleError> {
     })
 }
 
+/// Accepts only the arguments that `allowed` picks from the tool's entry in [`OWNER_TOOLS`].
 /// `fields` names the program and the arguments, for the error message.
 fn owner_command(
     fields: [&'static str; 2],
     program: String,
     args: Vec<String>,
+    allowed: fn(&OwnerTool) -> &'static [&'static str],
 ) -> Result<OwnerCommand, RuleError> {
     let [program_field, args_field] = fields;
-    if !ALLOWED_PROGRAMS.contains(&program.as_str()) {
-        let allowed = ALLOWED_PROGRAMS.join(", ");
-        let reason = format!("is \"{program}\", but only these may run: {allowed}");
+    let Some(tool) = OWNER_TOOLS.iter().find(|tool| tool.program == program) else {
+        let programs = OWNER_TOOLS.map(|tool| tool.program).join(", ");
+        let reason = format!("is \"{program}\", but only these may run: {programs}");
         return Err(invalid(program_field, reason));
+    };
+    let expected = allowed(tool);
+    if args != expected {
+        let reason = format!("is {args:?}, but for {program} it must be {expected:?}");
+        return Err(invalid(args_field, reason));
     }
-    let args = filled_list(args_field, args)?;
     Ok(OwnerCommand { program, args })
 }
 
@@ -326,19 +356,15 @@ fn action(raw: toml::Value) -> Result<Action, RuleError> {
         _ => None,
     };
     let Some(command) = command else {
-        let reason = "must be either `action = \"trash\"` or an `action.command` table";
+        let reason = "use `action = \"trash\"` or `action.command`";
         return Err(invalid("action", reason));
     };
     // A value read this way has no line number left, so the message names the table.
-    let clean = command.try_into().map_err(|e: toml::de::Error| {
+    let clean: RawClean = command.try_into().map_err(|e: toml::de::Error| {
         invalid("action.command", format!("is wrong: {}", e.message()))
     })?;
-    command_action(clean)
-}
-
-fn command_action(clean: RawClean) -> Result<Action, RuleError> {
     let fields = ["action.command.program", "action.command.args"];
-    let command = owner_command(fields, clean.program, clean.args)?;
+    let command = owner_command(fields, clean.program, clean.args, |tool| tool.clean)?;
     Ok(Action::Command {
         command,
         partial: clean.partial,
@@ -358,17 +384,15 @@ fn check_pairing(location: &Location, action: &Action) -> Result<(), RuleError> 
             "is required with `action.command`, in place of `location.paths`",
         )),
         (Action::Command { command, .. }, Location::Ask { command: ask, .. }) => {
-            same_program(&command.program, &ask.program)
+            if command.program == ask.program {
+                return Ok(());
+            }
+            let (cleans, asked) = (&command.program, &ask.program);
+            let reason =
+                format!("is {cleans:?} but must be {asked:?}, as in `location.ask.program`");
+            Err(invalid("action.command.program", reason))
         }
     }
-}
-
-fn same_program(cleans: &str, asked: &str) -> Result<(), RuleError> {
-    if cleans == asked {
-        return Ok(());
-    }
-    let reason = format!("is \"{cleans}\" but must be \"{asked}\", as in `location.ask.program`");
-    Err(invalid("action.command.program", reason))
 }
 
 fn safety(raw: RawSafety) -> Result<Safety, RuleError> {
@@ -393,17 +417,52 @@ fn text(raw: RawText) -> Result<RuleText, RuleError> {
 fn evidence(raw: RawEvidence) -> Result<Evidence, RuleError> {
     let address = raw.source.strip_prefix("https://");
     if address.is_none_or(|rest| rest.trim().is_empty()) {
-        let reason = "must be the `https://` address of an official document";
+        let reason = "must be an official `https://` address";
         return Err(invalid("evidence.source", reason));
     }
-    let verified = match filled("evidence.verified", raw.verified)? {
-        pending if pending == "pending" => Verified::Pending,
-        tried => Verified::On(tried),
+    let verified = match raw.verified.as_str() {
+        "pending" => Verified::Pending,
+        trial if is_trial(trial) => Verified::On(raw.verified),
+        _ => {
+            let reason = "must be `pending`, or `<app> <version>, macOS <version>, <YYYY-MM-DD>` \
+                          such as `Edge 143.0, macOS 27.3, 2026-12-26`";
+            return Err(invalid("evidence.verified", reason));
+        }
     };
     Ok(Evidence {
         source: raw.source,
         verified,
     })
+}
+
+/// Whether `text` reads `<app> <version>, macOS <version>, <YYYY-MM-DD>`.
+fn is_trial(text: &str) -> bool {
+    let parts: Vec<&str> = text.split(", ").collect();
+    let [app, os, date] = parts[..] else {
+        return false;
+    };
+    let has_digit = |word: &str| word.contains(|c: char| c.is_ascii_digit());
+    let app_is_versioned = app
+        .rsplit_once(' ')
+        .is_some_and(|(name, version)| !name.trim().is_empty() && has_digit(version));
+    let os_is_versioned = os
+        .strip_prefix("macOS ")
+        .is_some_and(|version| version.starts_with(|c: char| c.is_ascii_digit()));
+    app_is_versioned && os_is_versioned && is_date(date)
+}
+
+fn is_date(text: &str) -> bool {
+    let number = |part: &str, length: usize| {
+        let digits = part.len() == length && part.bytes().all(|b| b.is_ascii_digit());
+        digits.then(|| part.parse::<u32>().ok()).flatten()
+    };
+    let parts: Vec<&str> = text.split('-').collect();
+    let [year, month, day] = parts[..] else {
+        return false;
+    };
+    number(year, 4).is_some()
+        && number(month, 2).is_some_and(|month| (1..=12).contains(&month))
+        && number(day, 2).is_some_and(|day| (1..=31).contains(&day))
 }
 
 fn filled(field: &'static str, value: String) -> Result<String, RuleError> {
@@ -595,17 +654,85 @@ verified = "npm 11, macOS 27, 2026-12-26"
         assert!(refusal(COMMAND, ask.0, ask.1).contains("uv, npm, pip3, pnpm"));
     }
 
+    fn command_rule(program: &str, ask: &str, clean: &str) -> String {
+        let list = |words: &str| format!("{:?}", words.split(' ').collect::<Vec<_>>());
+        let (ask, clean) = (list(ask), list(clean));
+        // The ask arguments go first: `action.command` is the earlier line, so a second
+        // replacement of the same text would otherwise land on it.
+        let rule = changed(
+            COMMAND,
+            "program = \"npm\", args = [\"config\", \"get\", \"cache\"]",
+            &format!("program = \"{program}\", args = {ask}"),
+        );
+        changed(
+            &rule,
+            "program = \"npm\", args = [\"cache\", \"clean\", \"--force\"]",
+            &format!("program = \"{program}\", args = {clean}"),
+        )
+    }
+
+    #[test]
+    fn accepts_the_commands_of_every_tool() {
+        let tools = [
+            ("uv", "cache dir", "cache clean"),
+            ("npm", "config get cache", "cache clean --force"),
+            ("pip3", "cache dir", "cache purge"),
+            ("pnpm", "store path", "store prune"),
+        ];
+        for (program, ask, clean) in tools {
+            let rule = command_rule(program, ask, clean);
+            assert!(parse("npm-cache", &rule).is_ok(), "{program}");
+        }
+        assert_eq!(OWNER_TOOLS.len(), tools.len());
+    }
+
+    #[test]
+    fn rejects_arguments_that_are_not_allowed() {
+        let (ask, clean) = ("config get cache", "cache clean --force");
+        let cases = [
+            ("npm", ask, "exec -- rm -rf x", "action.command.args"),
+            ("npm", "exec -- rm -rf x", clean, "location.ask.args"),
+            ("uv", "cache dir", "run x", "action.command.args"),
+            ("uv", "run x", "cache clean", "location.ask.args"),
+            ("npm", ask, "cache clean --force x", "action.command.args"),
+            ("npm", "config get cache x", clean, "location.ask.args"),
+            ("npm", ask, "cache clean", "action.command.args"),
+            ("npm", "config get", clean, "location.ask.args"),
+            ("npm", clean, clean, "location.ask.args"),
+            ("npm", ask, ask, "action.command.args"),
+            ("npm", clean, ask, "location.ask.args"),
+        ];
+        for (program, ask, clean, field) in cases {
+            let outcome = parse("npm-cache", &command_rule(program, ask, clean));
+            let message = outcome.expect_err(clean).to_string();
+            assert!(message.contains(field), "{ask} / {clean}: {message}");
+        }
+    }
+
+    #[test]
+    fn shows_the_arguments_that_are_allowed() {
+        let clean = refusal(COMMAND, "\"--force\"", "\"--force\", \"x\"");
+        assert!(
+            clean.contains("[\"cache\", \"clean\", \"--force\"]"),
+            "{clean}"
+        );
+        let ask = refusal(COMMAND, "\"get\", ", "");
+        assert!(ask.contains("[\"config\", \"get\", \"cache\"]"), "{ask}");
+    }
+
     #[test]
     fn rejects_an_action_that_does_not_fit_the_location() {
-        let other_tool = ("ask = { program = \"npm\"", "ask = { program = \"pnpm\"");
+        let npm_ask = "program = \"npm\", args = [\"config\", \"get\", \"cache\"]";
+        let other_tool = (npm_ask, "program = \"pnpm\", args = [\"store\", \"path\"]");
         assert_refused(COMMAND, "action.command.program", &[other_tool]);
 
-        let command = "action.command = { program = \"npm\", args = [\"prune\"], partial = true }";
+        let command = "action.command = { program = \"npm\", args = [\"cache\", \"clean\", \"--force\"], \
+                       partial = true }";
         assert_refused(TRASH, "location.ask", &[("action = \"trash\"", command)]);
 
-        let ask = "location.ask = { program = \"npm\", args = [\"root\"] }";
+        let ask = format!("location.ask = {{ {npm_ask} }}");
         let paths = "location.paths = [\"{user_caches}/Microsoft Edge\"]";
-        assert_refused(TRASH, "location.paths", &[(paths, ask)]);
+        assert_refused(TRASH, "location.paths", &[(paths, &ask)]);
     }
 
     #[test]
@@ -626,29 +753,38 @@ verified = "npm 11, macOS 27, 2026-12-26"
         }
     }
 
+    const WIDE_PATTERNS: &[&str] = &[
+        "{home}/**",
+        "{home}/*",
+        "/tmp/x",
+        "{user_caches}",
+        "{user_caches}/",
+        "{user_caches}/a*",
+        "{user_caches}/*/cache",
+        "{user_caches}/a/**",
+        "{home}/a/../..",
+        "{home}/..",
+        "{home}/.",
+        "{user_caches}/a//b",
+        "{user_caches}/a/",
+        "{user_caches}/{home}",
+        "{user_caches}/a}",
+        "{downloads}/a",
+        "~/Library/Caches/a",
+        "{home}a",
+        "{home}/.cache/*",
+        "{home}/Library/*",
+        "{home}/Library/*/x",
+        "{home}/Library/Caches",
+        "{home}/Library/Caches/*",
+        "{home}/Library/Caches/Firefox",
+        "{home}/library/caches/Firefox",
+        "{home}/LIBRARY/CACHES/a/*",
+    ];
+
     #[test]
     fn rejects_wide_patterns() {
-        let wide = [
-            "{home}/**",
-            "{home}/*",
-            "/tmp/x",
-            "{user_caches}",
-            "{user_caches}/",
-            "{user_caches}/a*",
-            "{user_caches}/*/cache",
-            "{user_caches}/a/**",
-            "{home}/a/../..",
-            "{home}/..",
-            "{home}/.",
-            "{user_caches}/a//b",
-            "{user_caches}/a/",
-            "{user_caches}/{home}",
-            "{user_caches}/a}",
-            "{downloads}/a",
-            "~/Library/Caches/a",
-            "{home}a",
-        ];
-        for path in wide {
+        for path in WIDE_PATTERNS {
             let outcome = parse("edge-cache", &with_path(path));
             let message = outcome.expect_err(path).to_string();
             assert!(message.contains("location.paths"), "{path}: {message}");
@@ -658,10 +794,20 @@ verified = "npm 11, macOS 27, 2026-12-26"
     }
 
     #[test]
+    fn says_to_use_user_caches_for_the_caches_folder() {
+        for path in ["{home}/Library/Caches/Firefox", "{home}/library/CACHES"] {
+            let message = refusal(TRASH, "{user_caches}/Microsoft Edge", path);
+            assert!(message.contains("use `{user_caches}`"), "{path}: {message}");
+        }
+    }
+
+    #[test]
     fn accepts_patterns_below_a_named_folder() {
         let narrow = [
             "{user_caches}/Firefox/Profiles/*/cache2",
             "{home}/.cargo/registry/cache",
+            "{home}/.cargo/registry/*",
+            "{home}/Library/CachesOfMine",
         ];
         for path in narrow {
             let rule = parse("edge-cache", &with_path(path)).unwrap();
@@ -714,6 +860,51 @@ verified = "npm 11, macOS 27, 2026-12-26"
         ];
         for (field, from, to) in cases {
             assert_refused(COMMAND, field, &[(from, to)]);
+        }
+    }
+
+    fn with_verified(text: &str) -> String {
+        changed(TRASH, "\"pending\"", &format!("\"{text}\""))
+    }
+
+    #[test]
+    fn accepts_a_trial_with_versions_and_a_date() {
+        for text in [
+            "Edge 143.0, macOS 27.3, 2026-12-26",
+            "Microsoft Edge 143, macOS 27, 2027-01-31",
+        ] {
+            let rule = parse("edge-cache", &with_verified(text)).unwrap();
+            assert_eq!(rule.evidence.verified, Verified::On(text.to_owned()));
+        }
+    }
+
+    #[test]
+    fn rejects_a_vague_verified_text() {
+        let bad = [
+            "Pending",
+            "pending ",
+            "todo",
+            "tested",
+            "not yet",
+            "Edge 143.0, macOS 27.3",
+            "Edge 143.0, macOS 27.3, today",
+            "Edge, macOS 27.3, 2026-12-26",
+            "143.0, macOS 27.3, 2026-12-26",
+            "Edge 143.0, 27.3, 2026-12-26",
+            "Edge 143.0, macOS Tahoe, 2026-12-26",
+            "Edge 143.0, macOS 27.3, 2026-13-01",
+            "Edge 143.0, macOS 27.3, 2026-00-01",
+            "Edge 143.0, macOS 27.3, 2026-12-32",
+            "Edge 143.0, macOS 27.3, 2026-12-00",
+            "Edge 143.0, macOS 27.3, 26-12-2026",
+            "Edge 143.0, macOS 27.3, 2026-1-05",
+            "Edge 143.0, macOS 27.3, +026-12-26",
+            "Edge 143.0, macOS 27.3, 2026-12-26, ok",
+        ];
+        for text in bad {
+            let outcome = parse("edge-cache", &with_verified(text));
+            let message = outcome.expect_err(text).to_string();
+            assert!(message.contains("evidence.verified"), "{text}: {message}");
         }
     }
 

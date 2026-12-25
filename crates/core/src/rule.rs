@@ -3,8 +3,8 @@
 mod file;
 
 pub use file::{
-    ALLOWED_PROGRAMS, Action, Evidence, Location, OwnerCommand, Precheck, Rule, RuleError, RuleId,
-    RuleText, Safety, Tier, Verified, parse,
+    Action, Evidence, Location, OWNER_TOOLS, OwnerCommand, OwnerTool, Precheck, Rule, RuleError,
+    RuleId, RuleText, Safety, Tier, Verified, parse,
 };
 
 // `TEXTS`: the folder name and the text of every `rules/macos/*/rule.toml`, sorted by name.
