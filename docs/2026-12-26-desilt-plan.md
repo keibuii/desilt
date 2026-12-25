@@ -368,7 +368,7 @@ Thứ tự thuộc tính trong bộ đệm: độ dài (u32), `attribute_set_t` 
 
 Làm thành ba lượt, mỗi lượt có commit và review riêng: **8a** gồm `bulk.rs`, `meter.rs` và test trên ổ ảo; **8b** gồm `apps.rs`, `space.rs`, `prechecks.rs` và `MacPlatform`; **8c** là bước 6, thêm sau khi review 8b tìm ra trường hợp có thật.
 
-- [ ] **Bước 1: Viết test đơn vị:**
+- [x] **Bước 1: Viết test đơn vị:**
   - `inode_links_and_size_match_metadata`: so với `std::fs::metadata` cho 50 file.
   - `reads_a_folder_with_5000_files`: đủ 5000, không trùng.
   - `does_not_follow_symlinks`, `counts_unreadable_folders` (`chmod 000`), `finds_a_git_folder`.
@@ -379,7 +379,7 @@ Làm thành ba lượt, mỗi lượt có commit và review riêng: **8a** gồm
   - `detects_a_script_behind_its_interpreter`: chạy `python3 <tạm>/npm` và `python3 -m fakepip` (script ngủ vài giây), hỏi `npm` và `fakepip` đều đúng. Lý do: `npm`, `pnpm`, `pip3` chạy bên trong `node` hoặc `python`, nên tên file chạy không cho biết gì.
   - `detects_a_tool_that_renames_itself`: script `node` đặt `process.title = "npm install x"` như `npm` thật vẫn làm. Khi đó các tham số còn lại bị xoá trắng, nên phải xét từ đầu tiên của tham số thứ nhất.
   - `uv_symlink_mode_fails_the_precheck`: qua biến `UV_LINK_MODE`, và qua `link-mode = "symlink"` trong `~/.config/uv/uv.toml`. Không có cấu hình thì qua.
-- [ ] **Bước 2: Viết test tích hợp trên ổ ảo.** `ApfsImage::new(name)` tạo ổ APFS thưa 1 GB bằng `hdiutil` trong thư mục tạm, gắn với `-nobrowse`, và tháo ra khi `Drop`. Mỗi ca dùng một ổ riêng nên chạy song song được. Năm ca là năm dòng trong bảng APFS của bản thiết kế, mỗi ca đo `statfs` trước và sau khi xoá:
+- [x] **Bước 2: Viết test tích hợp trên ổ ảo.** `ApfsImage::new(name)` tạo ổ APFS thưa 1 GB bằng `hdiutil` trong thư mục tạm, gắn với `-nobrowse`, và tháo ra khi `Drop`. Mỗi ca dùng một ổ riêng nên chạy song song được. Năm ca là năm dòng trong bảng APFS của bản thiết kế, mỗi ca đo `statfs` trước và sau khi xoá:
 
 ```rust
 let predicted = meter.measure(&approved).unwrap().usage.reclaimable();
@@ -388,13 +388,13 @@ assert!(freed + 4 * MIB >= predicted.at_least.0, "at_least must never exceed wha
 if !has_edited_clone { assert!(freed.abs_diff(predicted.likely.0) <= max(4 * MIB, freed / 100)); }
 ```
 
-- [ ] **Bước 3:** Thấy lỗi. **Bước 4: Viết code.**
+- [x] **Bước 3:** Thấy lỗi. **Bước 4: Viết code.**
   - `meter`: hàng đợi thư mục dùng chung (`Mutex` và `Condvar`), `min(6, số nhân)` luồng, bộ đệm 256 KB mỗi luồng. Mỗi luồng có `Usage` riêng, gộp ở cuối. Mở thư mục với `O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC`. Khác `device` thì không đi vào. Gặp `ERANGE` thì gấp đôi bộ đệm rồi đọc lại thư mục đó từ đầu, xoá các `entries` đã gom dở. `FileRecord.clone` chỉ là `Some` khi số bản lớn hơn 1: trên APFS mọi file đều có clone id, nên nếu giữ cả số bản bằng 1 thì `Usage` có thể phải nhớ từng file một.
   - `survey` trong `core`: `NotFound` từ `measure` thì bỏ qua đường dẫn đó như `NotFound` từ `facts`, vì cache có thể biến mất giữa lúc quét.
   - `apps`: `proc_listallpids` và `proc_pidpath`. Tên có đuôi `.app` khớp với một thành phần bất kỳ của đường dẫn. Tên khác khớp với tên file chạy. Nếu file chạy là `node`, `bun`, `deno` hoặc `python*` thì đọc thêm tham số qua `sysctl KERN_PROCARGS2`, và khớp với một trong ba thứ: từ đầu tiên của tham số thứ nhất, tham số đứng sau `-m`, hoặc tên file (bỏ phần mở rộng) của mọi tham số không bắt đầu bằng `-`. Tên theo sau bởi `-` cũng khớp: `rust-analyzer-2026-12-21` do Zed cài, `npm-cli.js` do `npm` tự gọi. Tên có đuôi `.app` thì phải khớp chính xác. So cả đường dẫn lẫn tên tiến trình (`pbi_name`): khi một file có nhiều hard link, như `pnpm`, `pn`, `pnpx`, `pnx`, macOS trả đường dẫn của tên được tra cứu gần nhất, không phải tên lúc khởi động. Tiến trình của người dùng khác không đọc được thì bỏ qua.
   - `space`: `statfs`, `f_bavail * f_bsize`. Snapshot: `/usr/bin/tmutil listlocalsnapshots <ổ chứa home>`, có dòng nào khác dòng tiêu đề là có, vì tool sao lưu khác cũng tạo snapshot. Không hỏi được thì coi như có, để không hiện "likely".
-- [ ] **Bước 5:** Test qua, bộ kiểm tra. Commit 8a: `fix(core): skip a cache that vanishes before it is measured`, `feat(platform): scan folders in parallel with clone data`. Commit 8b: `feat(platform): see running apps, snapshots and prechecks`.
-- [ ] **Bước 6 (8c): Giữ lại cache mà một chương trình đang chạy từ trong đó.** Ví dụ có thật: `uvx` cài công cụ vào `~/.cache/uv/archive-v0/<mã>/` rồi chạy `bin/python` ở đó. `bin/python` là symlink, nên đường dẫn file chạy lại nằm ở `~/.local/share/uv/python/`, và không tiến trình nào tên là `uv`. Chỉ tham số cho thấy nó dùng cache. Trình duyệt của Playwright thì ngược lại: file chạy nằm ngay trong cache, dưới nhiều tên khác nhau.
+- [x] **Bước 5:** Test qua, bộ kiểm tra. Commit 8a: `fix(core): skip a cache that vanishes before it is measured`, `feat(platform): scan folders in parallel with clone data`. Commit 8b: `feat(platform): see running apps, snapshots and prechecks`.
+- [x] **Bước 6 (8c): Giữ lại cache mà một chương trình đang chạy từ trong đó.** Ví dụ có thật: `uvx` cài công cụ vào `~/.cache/uv/archive-v0/<mã>/` rồi chạy `bin/python` ở đó. `bin/python` là symlink, nên đường dẫn file chạy lại nằm ở `~/.local/share/uv/python/`, và không tiến trình nào tên là `uv`. Chỉ tham số cho thấy nó dùng cache. Trình duyệt của Playwright thì ngược lại: file chạy nằm ngay trong cache, dưới nhiều tên khác nhau.
   - Cổng: `RunningApps` có thêm `fn any_running_from(&self, folders: &[PathBuf]) -> Result<bool, PortError>`. Đúng khi file chạy của một tiến trình nằm trong một thư mục, hoặc khi một tham số của tiến trình thuộc người dùng này có chứa đường dẫn của thư mục đó, theo sau là `/` hoặc hết tham số (nên `--dir=<đường dẫn>` cũng tính). Đường dẫn lúc khởi động mà `KERN_PROCARGS2` giữ trước các tham số cũng tính, vì chương trình có thể ghi tiêu đề đè lên tham số. Python cài qua Homebrew, python.org hay Apple thay cả đường dẫn đó lẫn tham số đầu tiên bằng đường dẫn của `Python.app`, chỉ để lại biến `__PYVENV_LAUNCHER__`, nên giá trị của biến này cũng tính. Không xét biến môi trường nào khác. So không phân biệt hoa thường ASCII. Bỏ qua chính tiến trình đang hỏi. Không đọc được thì báo lỗi, theo đúng quy tắc của `any_running`.
   - `Hold::InUse`, đứng sau `AppRunning`. `survey` hỏi cho mọi mục có `targets`, và lỗi được coi là đang dùng.
   - Test `core`: `holds_a_cache_that_a_program_runs_from`, `holds_when_it_cannot_tell_whether_a_program_runs_from_it`, `does_not_ask_without_targets`, `running_app_is_reported_before_in_use`.
