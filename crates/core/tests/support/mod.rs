@@ -126,7 +126,6 @@ pub fn facts(path: &Path) -> PathFacts {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Call {
-    LocateAll(Vec<Location>),
     Locate(Location),
     Facts(PathBuf),
     Children(PathBuf),
@@ -274,15 +273,6 @@ impl CacheLocator for Fakes {
             panic!("unexpected locate of {location:?}");
         };
         answer.clone()
-    }
-
-    fn locate_all(&self, locations: &[&Location]) -> Vec<Result<Vec<PathBuf>, PortError>> {
-        let asked = locations.iter().map(|&location| location.clone());
-        self.record(Call::LocateAll(asked.collect()));
-        locations
-            .iter()
-            .map(|location| self.locate(location))
-            .collect()
     }
 }
 

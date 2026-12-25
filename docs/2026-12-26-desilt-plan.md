@@ -474,10 +474,6 @@ Nguồn lấy từ mục 6 của bản thiết kế. `uv-cache` có `precheck = 
   Thêm `no_two_rules_overlap`: `survey` với mọi luật trên một home chuẩn không có mục nào bị giữ vì `Overlaps`.
 - [ ] **Bước 2:** Viết luật. `must_stay` bắt buộc có: `Bookmarks`, `Login Data` và `Cookies` của từng trình duyệt trong `Application Support`; `.cargo/bin/x`, `.cargo/registry/index/x`, `.cargo/.crates.toml`; `Library/pnpm/global/x`, `Library/pnpm/bin/x`; `.npm/_npx/x`; `Library/Caches/Firefox/Profiles/p/activity-stream.x.json`.
 - [ ] **Bước 3:** Cả 10 luật để `verified = "pending"`. Chúng được thử xoá thật ở Task 15, không phải trên máy này.
-- [ ] **Bước 3b: Hỏi mọi công cụ cùng lúc** (thêm ngày 2026-12-26, sau khi quét máy thật với đủ 10 luật: 13 đến 19 giây khi máy đang bận, trong đó 2,2 giây là hỏi lần lượt bốn công cụ, và chưa in được dòng nào trước đó).
-  `CacheLocator` có thêm `fn locate_all(&self, locations: &[&Location]) -> Vec<Result<Vec<PathBuf>, PortError>>`, trả lời theo đúng thứ tự; bản mặc định gọi `locate` lần lượt. `survey` gọi nó một lần cho mọi luật, rồi mới đọc facts. `MacLocator` hỏi mỗi công cụ trong một luồng riêng; đường dẫn cố định thì không cần luồng. Luồng không tạo được, hoặc hỏng giữa chừng, thì hỏi ngay tại chỗ hoặc trả lỗi, không bao giờ mất câu trả lời.
-  Riêng lúc khởi động chương trình (`spawn`) vẫn từng cái một, sau một khoá: macOS không tạo được pipe đóng sẵn khi exec trong một bước, nên một công cụ có thể giữ pipe của công cụ khác. Khoá chỉ bọc `spawn`, không bọc lúc chờ.
-  Test: `asks_for_every_location_at_once_and_keeps_the_order` (core, với fakes: đúng một lần gọi, mỗi luật nhận đúng câu trả lời của nó, một công cụ lỗi không ảnh hưởng luật khác); `asks_tools_at_the_same_time` (platform: bốn công cụ giả, mỗi cái ngủ 2 giây, xong trong dưới 6 giây và đúng thứ tự); `one_tool_that_hangs_does_not_hold_up_the_answers_of_others`.
 - [ ] **Bước 4:** Bộ kiểm tra. Mỗi luật một commit `rule(<id>): add ...`. Gộp `feat/scan` vào `main`.
 
 ---

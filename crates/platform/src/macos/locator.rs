@@ -3,7 +3,6 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::thread::{self, Scope, ScopedJoinHandle};
 use std::time::Duration;
 
 use desilt_core::ports::{CacheLocator, PortError};
@@ -15,27 +14,6 @@ use crate::tools::Tools;
 /// How long a tool may take to say where its cache is.
 const ASK_LIMIT: Duration = Duration::from_secs(10);
 
-/// What is found for one location.
-type Answer = Result<Vec<PathBuf>, PortError>;
-
-/// An answer that is there, or one that a thread is still asking for.
-enum Pending<'scope> {
-    Ready(Answer),
-    Asking(ScopedJoinHandle<'scope, Answer>),
-}
-
-impl Pending<'_> {
-    fn wait(self) -> Answer {
-        match self {
-            Pending::Ready(answer) => answer,
-            Pending::Asking(thread) => thread.join().unwrap_or_else(|_| {
-                let text = "the thread that asked failed".to_owned();
-                Err(PortError::Other(text))
-            }),
-        }
-    }
-}
-
 /// Finds the caches of one home folder.
 pub struct MacLocator {
     pub home: PathBuf,
@@ -45,55 +23,18 @@ pub struct MacLocator {
 impl CacheLocator for MacLocator {
     /// A reported folder of a tool is not checked to exist: its facts are read next.
     fn locate(&self, location: &Location) -> Result<Vec<PathBuf>, PortError> {
-        self.locate_within(location, ASK_LIMIT)
-    }
-
-    fn locate_all(&self, locations: &[&Location]) -> Vec<Answer> {
-        self.locate_all_within(locations, ASK_LIMIT)
-    }
-}
-
-impl MacLocator {
-    /// Like [`CacheLocator::locate`], with `limit` for a tool that is asked.
-    fn locate_within(&self, location: &Location, limit: Duration) -> Answer {
         match location {
             Location::Paths(patterns) => self.expand_all(patterns),
             Location::Ask { command, subdir } => {
-                let folder = self.ask(command, limit)?;
+                let folder = self.ask(command)?;
                 let folder = subdir.iter().fold(folder, |folder, name| folder.join(name));
                 Ok(vec![folder])
             }
         }
     }
+}
 
-    /// Asks every tool at the same time, as each takes a while to start.
-    fn locate_all_within(&self, locations: &[&Location], limit: Duration) -> Vec<Answer> {
-        thread::scope(|scope| {
-            let started: Vec<_> = locations
-                .iter()
-                .map(|location| self.start_locating(scope, location, limit))
-                .collect();
-            started.into_iter().map(Pending::wait).collect()
-        })
-    }
-
-    /// A tool is asked in a thread of its own. Fixed paths are quick, so they need none.
-    fn start_locating<'scope, 'env>(
-        &'env self,
-        scope: &'scope Scope<'scope, 'env>,
-        location: &'env Location,
-        limit: Duration,
-    ) -> Pending<'scope> {
-        let locate = move || self.locate_within(location, limit);
-        match location {
-            Location::Paths(_) => Pending::Ready(locate()),
-            // A thread that cannot be started costs time only, as this one can ask as well.
-            Location::Ask { .. } => thread::Builder::new()
-                .spawn_scoped(scope, locate)
-                .map_or_else(|_| Pending::Ready(locate()), Pending::Asking),
-        }
-    }
-
+impl MacLocator {
     fn expand_all(&self, patterns: &[String]) -> Result<Vec<PathBuf>, PortError> {
         let mut found = Vec::new();
         for pattern in patterns {
@@ -131,8 +72,8 @@ impl MacLocator {
     }
 
     /// The one folder that the tool reports.
-    fn ask(&self, command: &OwnerCommand, limit: Duration) -> Result<PathBuf, PortError> {
-        let output = self.tools.capture(command, limit)?;
+    fn ask(&self, command: &OwnerCommand) -> Result<PathBuf, PortError> {
+        let output = self.tools.capture(command, ASK_LIMIT)?;
         only_last_path(&output).ok_or_else(|| {
             let text = format!("`{}` did not name exactly one folder", command.program);
             PortError::Other(text)
@@ -205,13 +146,11 @@ mod tests {
     use std::fs::{self, Permissions};
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::path::PathBuf;
-    use std::thread;
-    use std::time::{Duration, Instant};
 
     use desilt_core::ports::{CacheLocator, PortError};
     use desilt_core::rule::Location;
 
-    use super::{Answer, MacLocator, Pending};
+    use super::MacLocator;
     use crate::tools::fakes::{Fakes, command};
 
     const PROFILES: &str = "{user_caches}/Firefox/Profiles/*/cache2";
@@ -401,66 +340,5 @@ mod tests {
         };
         let found = locator(&fake).locate(&location);
         assert_eq!(found, Err(PortError::ToolMissing("absent".to_owned())));
-    }
-
-    fn asked(program: &str) -> Location {
-        Location::Ask {
-            command: command(program),
-            subdir: None,
-        }
-    }
-
-    // A tool that is asked may not write, so only the time tells.
-    #[test]
-    fn asks_tools_at_the_same_time() {
-        let fake = Fakes::new();
-        let names = ["one", "two", "three", "four"];
-        for name in names {
-            fake.script(name, &format!("sleep 2; echo /cache/{name}"));
-        }
-        let locations = names.map(asked);
-        let start = Instant::now();
-        let found = locator(&fake).locate_all(&locations.each_ref());
-        let took = start.elapsed();
-        assert!(took < Duration::from_secs(6), "{took:?}");
-        let expected = names.map(|name| Ok(vec![PathBuf::from(format!("/cache/{name}"))]));
-        assert_eq!(found, expected);
-    }
-
-    #[test]
-    fn one_tool_that_hangs_does_not_hold_up_the_answers_of_others() {
-        let fake = Fakes::new();
-        fake.script("hangs", "sleep 30");
-        for name in ["one", "two", "three"] {
-            fake.script(name, &format!("sleep 1; echo /cache/{name}"));
-        }
-        let fixed = folder(&fake, ".cache/app");
-        let paths = Location::Paths(vec!["{home}/.cache/app".to_owned()]);
-        let [hangs, one, two, three] = ["hangs", "one", "two", "three"].map(asked);
-        let locations = [&hangs, &one, &paths, &two, &three];
-        let start = Instant::now();
-        let found = locator(&fake).locate_all_within(&locations, Duration::from_secs(3));
-        // One after another, this takes 6 s.
-        let took = start.elapsed();
-        assert!(took < Duration::from_secs(5), "{took:?}");
-        let cache = |name: &str| Ok(vec![PathBuf::from(format!("/cache/{name}"))]);
-        let expected = [
-            Err(PortError::TimedOut("hangs".to_owned())),
-            cache("one"),
-            Ok(vec![fixed]),
-            cache("two"),
-            cache("three"),
-        ];
-        assert_eq!(found, expected);
-    }
-
-    #[test]
-    fn a_thread_that_fails_leaves_an_error_for_its_location() {
-        let found = thread::scope(|scope| {
-            let fails = || -> Answer { panic!("made to fail by the test") };
-            Pending::Asking(scope.spawn(fails)).wait()
-        });
-        let text = "the thread that asked failed".to_owned();
-        assert_eq!(found, Err(PortError::Other(text)));
     }
 }
