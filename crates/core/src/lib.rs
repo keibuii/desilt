@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
+mod checks;
 pub mod guard;
 pub mod ports;
 pub mod rule;

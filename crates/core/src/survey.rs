@@ -4,9 +4,10 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::checks::{content_hold, locate_hold, measure, rule_holds, use_hold};
 use crate::guard::{self, ApprovedPath, PathFacts, Policy, Refusal};
-use crate::ports::{Measurement, PortError, ReadPorts};
-use crate::rule::{Action, Location, Rule, RuleId, Tier, Verified};
+use crate::ports::{PortError, ReadPorts};
+use crate::rule::{Action, Rule, RuleId, Tier};
 use crate::usage::{Bytes, Usage};
 
 /// The smallest folder without a rule that is worth showing.
@@ -241,7 +242,9 @@ impl Pass<'_> {
             return None;
         }
         found.holds.extend(rule_holds(rule, &self.read));
-        found.holds.extend(use_hold(&found.targets, &self.read));
+        let path = |target: &Target| target.path.as_path().to_owned();
+        let folders: Vec<_> = found.targets.iter().map(path).collect();
+        found.holds.extend(use_hold(&folders, &self.read));
         Some(Item {
             rule: rule.clone(),
             targets: found.targets,
@@ -312,76 +315,12 @@ fn overlaps(one: &Path, other: &Path) -> bool {
 
 /// The item of a rule whose cache could not be located.
 fn unlocated(rule: &Rule, error: PortError) -> Item {
-    let hold = match error {
-        PortError::ToolMissing(tool) => Hold::ToolMissing(tool),
-        PortError::NotFound | PortError::Denied | PortError::TimedOut(_) | PortError::Other(_) => {
-            match &rule.location {
-                Location::Ask { command, .. } => Hold::ToolFailed(command.program.clone(), error),
-                Location::Paths(_) => Hold::Unreadable(error),
-            }
-        }
-    };
     Item {
         rule: rule.clone(),
         targets: Vec::new(),
-        hold: Some(hold),
+        hold: Some(locate_hold(&rule.location, error)),
         every_path_measured: false,
     }
-}
-
-fn measure(
-    rule: &Rule,
-    path: &ApprovedPath,
-    read: &ReadPorts<'_>,
-) -> Result<Measurement, PortError> {
-    // Cleaning keeps part of the folder, so its size would promise too much.
-    if let Action::Command { partial: true, .. } = rule.action {
-        return Ok(Measurement::default());
-    }
-    read.meter.measure(path)
-}
-
-/// Why what is inside a folder forbids removing it. Only a trash rule that does not allow
-/// repositories is held, as anything else removes them knowingly or leaves them to its tool.
-fn content_hold(rule: &Rule, found: &Measurement) -> Option<Hold> {
-    if rule.action != Action::Trash || rule.safety.allow_git.is_some() {
-        return None;
-    }
-    if found.contains_git {
-        return Some(Hold::Refused(Refusal::ContainsRepository));
-    }
-    // A repository could be in the part nobody saw.
-    (found.unreadable > 0).then_some(Hold::Unreadable(PortError::Denied))
-}
-
-/// The reasons that do not depend on any one path.
-fn rule_holds(rule: &Rule, read: &ReadPorts<'_>) -> impl Iterator<Item = Hold> {
-    let failed = rule
-        .safety
-        .precheck
-        .is_some_and(|check| !read.prechecks.passes(check).unwrap_or(false));
-    let pending = rule.evidence.verified == Verified::Pending;
-    // Not knowing counts as running.
-    let running = read.apps.any_running(&rule.safety.running).unwrap_or(true);
-    [
-        failed.then_some(Hold::PrecheckFailed),
-        pending.then_some(Hold::NotVerified),
-        running.then_some(Hold::AppRunning),
-    ]
-    .into_iter()
-    .flatten()
-}
-
-/// Whether a running program works from inside one of the targets.
-fn use_hold(targets: &[Target], read: &ReadPorts<'_>) -> Option<Hold> {
-    if targets.is_empty() {
-        return None;
-    }
-    let path = |target: &Target| target.path.as_path().to_owned();
-    let folders: Vec<_> = targets.iter().map(path).collect();
-    // Not knowing counts as in use.
-    let in_use = read.apps.any_running_from(&folders).unwrap_or(true);
-    in_use.then_some(Hold::InUse)
 }
 
 /// Of several reasons, the one with the smallest number is reported.
