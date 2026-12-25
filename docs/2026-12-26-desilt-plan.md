@@ -432,7 +432,7 @@ if !has_edited_clone { assert!(freed.abs_diff(predicted.likely.0) <= max(4 * MIB
 - Mục nào được chọn sẵn do `core` quyết định, để `scan` và `clean` giống nhau: `Item::is_preselected`, đúng khi luật là SAFE, không bị giữ, và xoá thì lấy lại được gì đó. Cache rỗng hoặc toàn dữ liệu dùng chung với file bên ngoài thì không chọn sẵn.
 - `size_for_display` trả `DisplaySize { size, unreadable }`. Có phần không đọc được thì dòng đó ghi thêm `, not everything in it could be read`.
 
-- [ ] **Bước 1: Viết test**, chạy binary với `HOME` là thư mục tạm và `PATH` chỉ có công cụ giả:
+- [x] **Bước 1: Viết test**, chạy binary với `HOME` là thư mục tạm và `PATH` chỉ có công cụ giả:
   - `prints_groups_like_the_design`: có `SAFE: comes back by itself`, `REBUILD: you may have to download or build again`, `NOT RECOGNIZED: shown only, never deleted`, và dòng `Selected: at least`.
   - `says_why_an_item_is_held`: có câu cho từng giá trị của `Hold`. Kiểm tra bằng test đơn vị của `render`.
   - `shows_likely_and_du_only_when_they_matter`: `likely` hiện khi hơn `at_least` ít nhất 50 MB và 10%. `du says` hiện khi `allocated` gấp đôi `likely` trở lên.
@@ -445,10 +445,10 @@ if !has_edited_clone { assert!(freed.abs_diff(predicted.likely.0) <= max(4 * MIB
   - `a_closed_pipe_is_not_an_error`: đóng `stdout` sau dòng đầu, mã thoát 0, `stderr` rỗng.
   - `explain_prints_source_and_cost`. `explain_unknown_id_lists_known_ids`, mã 2.
   - `scan_changes_nothing`: so danh sách file, kích thước và `mtime` của home giả trước và sau.
-- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. Mọi chữ in qua `writeln!(out, ...)?`, không dùng `println!`. `main` đổi `BrokenPipe` thành mã 0. Không có lệnh con thì chạy `scan`. **Bước 4:** Test qua, bộ kiểm tra.
-- [ ] **Bước 5: Chứng minh `scan` chỉ đọc với công cụ thật.** Chạy binary với `HOME` là một thư mục tạm rỗng và `PATH` thật: sau khi chạy, thư mục đó không có file hay thư mục nào, và thời gian sửa đổi của nó không đổi.
-- [ ] **Bước 6: Đo trên máy thật** (chỉ chạy sau khi bước 5 đạt, chỉ đọc): `cargo build --release`, rồi `/usr/bin/time -l target/release/desilt scan`. Đạt khi dưới 15 giây, `maximum resident set size` dưới 150 MB, binary dưới 10 MB. Ghi số vào nội dung commit. Không đạt thì dừng và báo, không nới giới hạn.
-- [ ] **Bước 7:** Commit `feat(cli): add scan and explain`.
+- [x] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. Mọi chữ in qua `writeln!(out, ...)?`, không dùng `println!`. `main` đổi `BrokenPipe` thành mã 0. Không có lệnh con thì chạy `scan`. **Bước 4:** Test qua, bộ kiểm tra.
+- [x] **Bước 5: Chứng minh `scan` chỉ đọc với công cụ thật.** Chạy binary với `HOME` là một thư mục tạm rỗng và `PATH` thật: sau khi chạy, thư mục đó không có file hay thư mục nào, và thời gian sửa đổi của nó không đổi.
+- [x] **Bước 6: Đo trên máy thật** (chỉ chạy sau khi bước 5 đạt, chỉ đọc): `cargo build --release`, rồi `/usr/bin/time -l target/release/desilt scan`. Đạt khi dưới 15 giây, `maximum resident set size` dưới 150 MB, binary dưới 10 MB. Ghi số vào nội dung commit. Không đạt thì dừng và báo, không nới giới hạn.
+- [x] **Bước 7:** Commit `feat(cli): add scan and explain`.
 
 ### Task 10: Bộ luật đầu tiên
 
@@ -458,15 +458,15 @@ if !has_edited_clone { assert!(freed.abs_diff(predicted.likely.0) <= max(4 * MIB
 |---|---|---|---|---|
 | `chrome-cache` | safe | `{user_caches}/Google/Chrome` | trash | `Google Chrome.app` |
 | `brave-cache` | safe | `{user_caches}/BraveSoftware/Brave-Browser` | trash | `Brave Browser.app` |
-| `firefox-cache` | safe | `{user_caches}/Firefox/Profiles/*/cache2` | trash | `Firefox.app` |
+| `firefox-cache` | safe | `{user_caches}/Firefox/Profiles/*/cache2` | trash | `Firefox.app`, `Firefox Developer Edition.app`, `Firefox Nightly.app` |
 | `uv-cache` | rebuild | hỏi `uv cache dir` | `uv cache clean` | `uv`, `uvx` |
 | `npm-cache` | safe | hỏi `npm config get cache`, `subdir = "_cacache"` | `npm cache clean --force` | `npm`, `npx` |
 | `pip-cache` | safe | hỏi `pip3 cache dir` | `pip3 cache purge` | `pip3`, `pip` |
 | `pnpm-store` | safe | hỏi `pnpm store path` | `pnpm store prune`, `partial = true` | `pnpm`, `pn`, `pnpx`, `pnx` |
 | `cargo-registry` | safe | `{home}/.cargo/registry/cache`, `{home}/.cargo/registry/src` | trash | `cargo`, `rust-analyzer` |
-| `playwright-browsers` | rebuild | `{user_caches}/ms-playwright` | trash, `after = "npx playwright install"` | `chrome-headless-shell`, `Google Chrome for Testing.app` |
+| `playwright-browsers` | rebuild | `{user_caches}/ms-playwright` | trash, `after = "npx playwright install"` | `chrome-headless-shell`, `Google Chrome for Testing.app`, `Chromium.app`, `Nightly.app`, `Playwright.app` |
 
-Nguồn lấy từ mục 6 của bản thiết kế. `uv-cache` có `precheck = "uv-link-mode-not-symlink"`.
+Nguồn lấy từ mục 6 của bản thiết kế. `uv-cache` có `precheck = "uv-link-mode-not-symlink"`, và `allow_git`, vì uv giữ bản sao của các dependency lấy từ Git trong `git-v0`, không ai làm việc trong đó. Chữ của `pnpm-store` nói rõ cần pnpm 12 trở lên.
 
 - [ ] **Bước 1: Viết `every_rule_keeps_what_must_stay`:** với mỗi luật, tạo mọi đường dẫn của `fixture.toml` trong home tạm, chạy `survey`. Luật dạng `trash`: mọi `must_go` nằm trong một target, không `must_stay` nào nằm trong target nào. Luật dạng `command`: công cụ giả trả vị trí trong home tạm, target phải đúng vị trí đó. Luật thiếu `fixture.toml`, hoặc thiếu `must_go` hay `must_stay`, thì test thất bại.
   Thêm `no_two_rules_overlap`: `survey` với mọi luật trên một home chuẩn không có mục nào bị giữ vì `Overlaps`.
