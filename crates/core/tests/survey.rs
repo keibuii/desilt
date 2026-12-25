@@ -5,7 +5,7 @@ mod support;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use desilt_core::guard::Refusal;
+use desilt_core::guard::{PathFacts, Refusal};
 use desilt_core::ports::{DisplaySize, Measurement, PortError};
 use desilt_core::rule::{Precheck, Rule, RuleId, Tier};
 use desilt_core::survey::{Hold, Item, Survey, Unrecognized, has_snapshots, survey};
@@ -174,16 +174,94 @@ fn holds_a_missing_tool() {
 }
 
 #[test]
-fn holds_a_cache_that_cannot_be_located() {
-    let rule = npm_rule();
+fn holds_a_tool_that_could_not_say_where_its_cache_is() {
+    let errors = [
+        PortError::TimedOut("npm".to_owned()),
+        PortError::Other("`npm` failed: exit status: 3".to_owned()),
+    ];
+    for error in errors {
+        let rule = npm_rule();
+        let mut fakes = Fakes::new();
+        fakes.locates(&rule, Err(error.clone()));
+
+        let (survey, _) = run(&fakes, &[rule]);
+
+        let failed = Hold::ToolFailed("npm".to_owned(), error);
+        assert_eq!(holds(&survey), [Some(failed)]);
+        assert!(survey.items[0].targets.is_empty());
+        assert_eq!(survey.items[0].unreadable(), None);
+    }
+}
+
+#[test]
+fn holds_fixed_paths_that_cannot_be_looked_for() {
+    let rule = trash_rule("a");
     let mut fakes = Fakes::new();
-    let error = PortError::TimedOut("npm".to_owned());
-    fakes.locates(&rule, Err(error.clone()));
+    fakes.locates(&rule, Err(PortError::Denied));
 
     let (survey, _) = run(&fakes, &[rule]);
 
-    assert_eq!(holds(&survey), [Some(Hold::Unreadable(error))]);
-    assert!(survey.items[0].targets.is_empty());
+    assert_eq!(holds(&survey), [Some(Hold::Unreadable(PortError::Denied))]);
+}
+
+fn partly_unread() -> Measurement {
+    Measurement {
+        unreadable: 2,
+        ..measurement(5)
+    }
+}
+
+#[test]
+fn counts_the_unread_entries_of_an_item_that_was_measured_whole() {
+    let (item, _) = one(trash_rule("a"), |fakes| {
+        let found = Ok(partly_unread());
+        fakes.disk.measurements.insert(cache("x"), found);
+    });
+
+    assert_eq!(item.unreadable(), Some(2));
+}
+
+#[test]
+fn gives_no_count_when_a_path_was_left_unmeasured() {
+    let denied: Result<PathFacts, _> = Err(PortError::Denied);
+    let mut link = facts(&cache("y"));
+    link.crosses_symlink = true;
+    for other in [denied, Ok(link)] {
+        let rule = trash_rule("a");
+        let mut fakes = Fakes::new();
+        fakes.finds(&rule, &[cache("x"), cache("y")]);
+        fakes.disk.facts.insert(cache("y"), other);
+        let found = Ok(partly_unread());
+        fakes.disk.measurements.insert(cache("x"), found);
+
+        let (survey, _) = run(&fakes, &[rule]);
+
+        assert_eq!(survey.items[0].targets.len(), 1);
+        assert_eq!(survey.items[0].unreadable(), None);
+    }
+}
+
+#[test]
+fn gives_no_count_for_a_folder_that_is_not_measured() {
+    let (item, _) = one(pnpm_rule(), |_| {});
+
+    assert_eq!(item.unreadable(), None);
+}
+
+#[test]
+fn adds_up_what_the_targets_of_an_item_hold() {
+    let rule = trash_rule("a");
+    let mut fakes = Fakes::new();
+    fakes.finds(&rule, &[cache("x"), cache("y")]);
+    for (name, bytes) in [("x", 5), ("y", 7)] {
+        let found = Ok(measurement(bytes));
+        fakes.disk.measurements.insert(cache(name), found);
+    }
+
+    let (survey, _) = run(&fakes, &[rule]);
+
+    let usage = survey.items[0].usage();
+    assert_eq!(usage.reclaimable().at_least, Bytes(12));
 }
 
 #[test]

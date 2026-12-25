@@ -7,7 +7,7 @@ use desilt_core::rule::{Rule, Tier};
 use desilt_core::survey::{Hold, Item, Survey};
 use desilt_core::usage::{Bytes, Reclaimable};
 
-use super::{Layout, group, hold_message, keeps_a_part, shown, size_of, unread, usage_of};
+use super::{Layout, group, hold_message, shown, size_of, unread_count};
 use crate::commands::scan::PersonalFolder;
 
 /// `likely` is shown when it is at least this much more than `at_least`, and a tenth more.
@@ -65,15 +65,15 @@ fn notes(item: &Item, layout: &Layout<'_>) -> Vec<String> {
     let mut notes = Vec::new();
     let hold = item.hold.as_ref();
     notes.extend(hold.map(|hold| hold_message(hold, item, layout.rules)));
-    if keeps_a_part(&item.rule) {
+    if item.keeps_a_part() && !item.targets.is_empty() {
         notes.push("what it frees is known only after cleaning".to_owned());
     }
     if let Some(size) = size_of(item) {
-        let allocated = usage_of(item).allocated();
+        let allocated = item.usage().allocated();
         notes.extend(comparison(size, allocated, layout.snapshots));
         if size.unmeasured > Bytes(0) {
             let more = size.unmeasured;
-            notes.push(format!("an estimated {more} more, not measured exactly"));
+            notes.push(format!("up to {more} more, not measured exactly"));
         }
     }
     // A hold for what could not be read has said it already.
@@ -84,6 +84,13 @@ fn notes(item: &Item, layout: &Layout<'_>) -> Vec<String> {
     let after = item.rule.text.after.as_ref().filter(|_| hold.is_none());
     notes.extend(after.map(|after| format!("run `{after}` afterwards")));
     notes
+}
+
+/// What could not be read, with a number only when it counts all of it.
+fn unread(item: &Item) -> Option<String> {
+    let is_partly_read = item.targets.iter().any(|target| target.unreadable > 0);
+    let uncounted = || is_partly_read.then(|| "not everything in it could be read".to_owned());
+    unread_count(item).or_else(uncounted)
 }
 
 /// What more than `at_least` may come back, and why `du` would say something else.
@@ -154,7 +161,12 @@ fn personal_size(size: &Result<DisplaySize, PortError>) -> String {
     match size {
         Ok(found) => format!("{}{}", found.size, left_out(found.unreadable)),
         Err(PortError::Denied) => "no access (your terminal may need Full Disk Access)".to_owned(),
-        Err(_) => "could not be read".to_owned(),
+        Err(
+            PortError::NotFound
+            | PortError::ToolMissing(_)
+            | PortError::TimedOut(_)
+            | PortError::Other(_),
+        ) => "could not be read".to_owned(),
     }
 }
 
@@ -304,6 +316,7 @@ verified = "pending"
             rule,
             targets,
             hold,
+            every_path_measured: true,
         }
     }
 
@@ -460,6 +473,129 @@ verified = "pending"
     }
 
     #[test]
+    fn promises_no_more_than_the_bytes_there_are() {
+        let found = || {
+            let targets = vec![target(&[(1_500_000, Some(1_500_000))])];
+            found(rules().remove(0), targets, None)
+        };
+
+        let line = line(&found(), false);
+        let tail = tail(Survey {
+            items: vec![found()],
+            unrecognized: Vec::new(),
+        });
+
+        assert!(line.contains("[x] Alpha cache             1 MB "), "{line}");
+        assert!(tail.contains("Selected: at least 1 MB\n"), "{tail}");
+    }
+
+    #[test]
+    fn gives_no_count_that_leaves_a_path_out() {
+        let unreadable = |hold| {
+            let mut target = target(&[(5, Some(5))]);
+            target.unreadable = 2;
+            let mut item = found(rules().remove(0), vec![target], Some(hold));
+            item.every_path_measured = false;
+            line(&item, false)
+        };
+
+        let held = unreadable(Hold::Unreadable(PortError::Denied));
+        assert!(
+            held.ends_with("   skipped: not everything in it could be read\n"),
+            "{held}"
+        );
+        let other = unreadable(Hold::InUse);
+        assert!(
+            other.ends_with("; not everything in it could be read\n"),
+            "{other}"
+        );
+    }
+
+    #[test]
+    fn prints_the_lines_of_a_scan_to_the_letter() {
+        let rules = rules();
+        let full =
+            |rule: &Rule, hold| found(rule.clone(), vec![target(&[(5 * MB, Some(5 * MB))])], hold);
+        let items = vec![
+            full(&rules[0], None),
+            found(pnpm(), vec![target(&[])], None),
+            full(&rules[1], None),
+        ];
+        let big = Unrecognized {
+            path: PathBuf::from("/Users/u/.cache/big"),
+            size: Bytes(317 * MB),
+            unreadable: 0,
+        };
+        let scan = Survey {
+            items,
+            unrecognized: vec![big],
+        };
+        let (mut out, mut previous) = (Vec::new(), None);
+        for one in &scan.items {
+            item(&mut out, one, &layout(&rules, false), &mut previous).unwrap();
+        }
+
+        survey(&mut out, &scan, &[], &layout(&rules, false)).unwrap();
+
+        let expected = "\
+SAFE: comes back by itself    at least
+  [x] Alpha cache             5 MB      run `npx playwright install` afterwards
+  [x] pnpm store              unknown   what it frees is known only after cleaning
+
+REBUILD: you may have to download or build again
+  [ ] Beta cache              5 MB      run `npx playwright install` afterwards
+
+NOT RECOGNIZED: shown only, never deleted
+      ~/.cache/big 317 MB
+
+Selected: at least 5 MB
+";
+        assert_eq!(String::from_utf8(out).unwrap(), expected);
+    }
+
+    #[test]
+    fn says_why_a_personal_folder_has_no_size() {
+        let errors = [
+            (
+                PortError::Denied,
+                "no access (your terminal may need Full Disk Access)",
+            ),
+            (PortError::Other("odd".to_owned()), "could not be read"),
+        ];
+        for (error, sentence) in errors {
+            let folder = PersonalFolder {
+                path: Path::new(HOME).join("Downloads"),
+                size: Err(error),
+            };
+            let nothing = Survey {
+                items: Vec::new(),
+                unrecognized: Vec::new(),
+            };
+            let mut out = Vec::new();
+
+            survey(&mut out, &nothing, &[folder], &layout(&rules(), false)).unwrap();
+
+            let printed = String::from_utf8(out).unwrap();
+            let expected = format!(
+                "\nPERSONAL: shown only, never deleted\n      ~/Downloads {sentence}\n\n\
+                 Selected: at least 0 B\n"
+            );
+            assert_eq!(printed, expected);
+        }
+    }
+
+    #[test]
+    fn says_nothing_of_cleaning_when_no_folder_is_known() {
+        let failed = Hold::ToolFailed("pnpm".to_owned(), PortError::Denied);
+        let mut item = found(pnpm(), Vec::new(), Some(failed));
+        item.every_path_measured = false;
+
+        let line = line(&item, false);
+
+        assert!(line.ends_with("is: permission denied\n"), "{line}");
+    }
+
+    #[test]
     fn marks_only_a_safe_item_without_a_hold() {
         let rules = rules();
         let full = || vec![target(&[(5, Some(5))])];
@@ -533,8 +669,8 @@ verified = "pending"
         let item = found(rules().remove(0), targets, None);
 
         let line = line(&item, false);
-        assert!(line.contains("7 MB"), "{line}");
-        assert!(line.contains("an estimated 300 MB more, not measured exactly"));
+        assert!(line.contains("[x] Alpha cache             7 MB "), "{line}");
+        assert!(line.contains("up to 300 MB more, not measured exactly"));
         // Nobody knows that any of it is shared.
         assert!(line.contains("du says 307 MB"), "{line}");
         assert!(!line.contains("shared"), "{line}");

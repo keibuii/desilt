@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::guard::{self, ApprovedPath, PathFacts, Policy, Refusal};
 use crate::ports::{Measurement, PortError, ReadPorts};
-use crate::rule::{Action, Rule, RuleId, Tier, Verified};
+use crate::rule::{Action, Location, Rule, RuleId, Tier, Verified};
 use crate::usage::{Bytes, Usage};
 
 /// The smallest folder without a rule that is worth showing.
@@ -21,6 +21,8 @@ pub enum Hold {
     /// This rule found the same folder, a part of it or a folder around it.
     Overlaps(RuleId),
     ToolMissing(String),
+    /// The tool that owns the cache could not say where it is.
+    ToolFailed(String, PortError),
     PrecheckFailed,
     NotVerified,
     /// A running program works from inside the cache.
@@ -46,25 +48,48 @@ pub struct Item {
     pub targets: Vec<Target>,
     /// `None` when the user may select the item.
     pub hold: Option<Hold>,
+    /// `false` when a path of the rule was left unmeasured, or none was found at all.
+    pub every_path_measured: bool,
 }
 
 impl Item {
+    /// What every target holds, together.
+    pub fn usage(&self) -> Usage {
+        let mut usage = Usage::default();
+        for target in &self.targets {
+            usage.merge(&target.usage);
+        }
+        usage
+    }
+
+    /// How many entries inside could not be read. `None` when that cannot be told: a path was
+    /// left unmeasured, or the folder is not measured.
+    pub fn unreadable(&self) -> Option<u64> {
+        let is_whole = self.every_path_measured && !self.targets.is_empty();
+        if !is_whole || self.keeps_a_part() {
+            return None;
+        }
+        let count = self.targets.iter().map(|target| target.unreadable);
+        Some(count.fold(0, u64::saturating_add))
+    }
+
     /// Whether the item is selected before the user chooses: it is safe, nothing holds it,
     /// and removing it can free something. Otherwise the cache would be lost for nothing.
     pub fn is_preselected(&self) -> bool {
         self.rule.tier == Tier::Safe && self.hold.is_none() && self.can_free_something()
     }
 
+    /// Whether cleaning keeps part of the folder, which is then not measured.
+    pub fn keeps_a_part(&self) -> bool {
+        matches!(self.rule.action, Action::Command { partial: true, .. })
+    }
+
     fn can_free_something(&self) -> bool {
         // Nothing of it is measured, and its tool removes what it no longer needs.
-        if let Action::Command { partial: true, .. } = self.rule.action {
+        if self.keeps_a_part() {
             return true;
         }
-        let mut usage = Usage::default();
-        for target in &self.targets {
-            usage.merge(&target.usage);
-        }
-        let found = usage.reclaimable();
+        let found = self.usage().reclaimable();
         found.likely > Bytes(0) || found.unmeasured > Bytes(0)
     }
 }
@@ -189,6 +214,8 @@ fn every_path(sightings: &[Sighting<'_>], claims: &[Claim]) -> Vec<PathBuf> {
 struct Found {
     targets: Vec<Target>,
     holds: Vec<Hold>,
+    /// A path could not be measured.
+    left_out: bool,
 }
 
 /// What the second pass holds every rule against.
@@ -219,6 +246,7 @@ impl Pass<'_> {
             rule: rule.clone(),
             targets: found.targets,
             hold: found.holds.into_iter().min_by_key(precedence),
+            every_path_measured: !found.left_out,
         })
     }
 
@@ -230,7 +258,10 @@ impl Pass<'_> {
             }
             // It vanished since it was located, as caches can.
             Ok(None) => {}
-            Err(hold) => found.holds.push(hold),
+            Err(hold) => {
+                found.holds.push(hold);
+                found.left_out = true;
+            }
         }
     }
 
@@ -284,13 +315,17 @@ fn unlocated(rule: &Rule, error: PortError) -> Item {
     let hold = match error {
         PortError::ToolMissing(tool) => Hold::ToolMissing(tool),
         PortError::NotFound | PortError::Denied | PortError::TimedOut(_) | PortError::Other(_) => {
-            Hold::Unreadable(error)
+            match &rule.location {
+                Location::Ask { command, .. } => Hold::ToolFailed(command.program.clone(), error),
+                Location::Paths(_) => Hold::Unreadable(error),
+            }
         }
     };
     Item {
         rule: rule.clone(),
         targets: Vec::new(),
         hold: Some(hold),
+        every_path_measured: false,
     }
 }
 
@@ -356,10 +391,11 @@ fn precedence(hold: &Hold) -> u8 {
         Hold::Unreadable(_) => 1,
         Hold::Overlaps(_) => 2,
         Hold::ToolMissing(_) => 3,
-        Hold::PrecheckFailed => 4,
-        Hold::NotVerified => 5,
-        Hold::AppRunning => 6,
-        Hold::InUse => 7,
+        Hold::ToolFailed(..) => 4,
+        Hold::PrecheckFailed => 5,
+        Hold::NotVerified => 6,
+        Hold::AppRunning => 7,
+        Hold::InUse => 8,
     }
 }
 

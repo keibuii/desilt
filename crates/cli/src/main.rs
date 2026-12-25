@@ -37,13 +37,9 @@ mod macos {
     }
 
     fn start(args: Args) -> Result<ExitCode, AppError> {
-        let home = env::var_os("HOME").filter(|home| !home.is_empty());
-        let home = home.ok_or_else(|| PortError::Other("HOME is not set".to_owned()));
-        let search_path = env::var_os("PATH").unwrap_or_default();
-        let platform = home.and_then(|home| MacPlatform::new(&PathBuf::from(home), search_path));
         let app = App {
             rules: rule::embedded(),
-            platform: platform.map_err(AppError::Platform)?,
+            platform: platform().map_err(AppError::Platform)?,
         };
         let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
         let mut console = Console {
@@ -51,6 +47,16 @@ mod macos {
             interactive,
         };
         desilt::run(args, &app, &mut console)
+    }
+
+    /// The platform of the home and the search path that the environment names.
+    fn platform() -> Result<MacPlatform, PortError> {
+        let home = env::var_os("HOME").filter(|home| !home.is_empty());
+        let home = home.ok_or_else(|| PortError::Other(render::home_not_set()))?;
+        let home = PathBuf::from(home);
+        let search_path = env::var_os("PATH").unwrap_or_default();
+        MacPlatform::new(&home, search_path)
+            .map_err(|error| PortError::Other(render::unusable_home(&home, &error)))
     }
 
     /// Help and version come this way too.

@@ -253,6 +253,8 @@ location.ask = { program = "npm", args = ["config", "get", "cache"], subdir = "_
         let snapshots = json["has_snapshots"].as_bool().unwrap();
         assert_eq!(alpha["likely"].is_null(), snapshots, "{alpha}");
         assert_eq!(alpha["hold"], Value::Null);
+        assert_eq!(alpha["unreadable"], 0);
+        assert_eq!(alpha["unmeasured"], 0);
         let path = fake.home.join("Library/Caches/alpha");
         assert_eq!(alpha["paths"], serde_json::json!([path.to_str()]));
 
@@ -300,6 +302,130 @@ location.ask = { program = "npm", args = ["config", "get", "cache"], subdir = "_
         assert_eq!(json["personal"][1]["size"], Value::Null);
         assert_eq!(json["personal"][1]["unreadable"], Value::Null);
         assert_eq!(json["personal"][1]["error"], "no_access");
+    }
+
+    #[test]
+    fn says_which_tool_failed_and_how() {
+        let cases = [
+            (
+                "exit 3",
+                "exit status: 3; it was asked where it may not write or connect",
+            ),
+            // As pnpm 11 and older do to choose their store.
+            (
+                "echo > probe || exit 1\necho /store",
+                "exit status: 1; it was asked where",
+            ),
+            ("echo store", "it did not name exactly one folder"),
+        ];
+        for (body, cause) in cases {
+            let fake = Fake::new();
+            fake.tool("npm", body);
+
+            let printed = fake.run(vec![npm_rule()], &["scan"]);
+
+            let sentence =
+                format!("unknown   skipped: npm did not say where its cache is: {cause}");
+            assert!(printed.contains(&sentence), "{printed}");
+            assert!(!printed.contains("could be read"), "{printed}");
+        }
+    }
+
+    #[test]
+    fn personal_is_an_empty_list_when_neither_folder_is_there() {
+        let printed = Fake::new().run(Vec::new(), &["scan", "--personal", "--json"]);
+
+        let json: Value = serde_json::from_str(&printed).unwrap();
+        assert_eq!(json["personal"], serde_json::json!([]), "{printed}");
+    }
+
+    #[test]
+    fn explains_a_trash_rule_to_the_letter() {
+        let fake = Fake::new();
+
+        let printed = fake.run(vec![trash_rule("beta", "rebuild")], &["explain", "beta"]);
+
+        let expected = "\
+The beta cache (beta)
+REBUILD: you may have to download or build again
+
+Looks in              ~/Library/Caches/beta
+Cleaned by            moving what is in it to the Trash
+Comes back            It is filled again
+Cost                  Slower the first time
+Skipped while running beta-app
+Tested                Tool 1.0, macOS 27, 2026-12-26
+Source                https://example.com
+";
+        assert_eq!(printed, expected);
+    }
+
+    #[test]
+    fn explains_a_command_rule_to_the_letter() {
+        let text = r#"
+id = "uv-cache"
+os = "macos"
+tier = "safe"
+action.command = { program = "uv", args = ["cache", "clean"], partial = false }
+location.ask = { program = "uv", args = ["cache", "dir"] }
+
+[safety]
+running = ["uv", "Some Editor.app"]
+precheck = "uv-link-mode-not-symlink"
+allow_git = "uv keeps checkouts in it"
+
+[text]
+name = "uv cache"
+recreated_by = "uv downloads again"
+cost = "Slower installs"
+after = "uv sync"
+
+[evidence]
+source = "https://example.com/uv"
+verified = "pending"
+"#;
+        let rules = vec![rule::parse("uv-cache", text).unwrap(), pnpm_rule()];
+        let fake = Fake::new();
+
+        let printed = fake.run(rules.clone(), &["explain", "uv-cache"]);
+        let partial = fake.run(rules, &["explain", "pnpm-store"]);
+
+        let expected = "\
+uv cache (uv-cache)
+SAFE: comes back by itself
+
+Looks in              the folder that `uv cache dir` names
+Cleaned by            running `uv cache clean`
+Comes back            uv downloads again
+Cost                  Slower installs
+Afterwards            run `uv sync`
+Skipped while running uv, Some Editor
+Only when             uv is not set to link packages into its cache
+Git repositories      uv keeps checkouts in it
+Tested                not tested yet, so it is only shown
+Source                https://example.com/uv
+";
+        assert_eq!(printed, expected);
+        let keeps = "Cleaned by            running `pnpm store prune`, which keeps part of it\n";
+        assert!(partial.contains(keeps), "{partial}");
+    }
+
+    #[test]
+    fn names_the_home_that_cannot_be_used() {
+        let fake = Fake::new();
+        fake.file("plain", 1);
+        for name in ["nowhere", "plain"] {
+            let home = fake.home.join(name);
+            let output = fake.binary(&["scan"]).env("HOME", &home).output().unwrap();
+
+            assert_eq!(output.status.code(), Some(1));
+            let expected = format!("cannot use `{}` as HOME", home.display());
+            assert!(
+                text(&output.stderr).contains(&expected),
+                "{}",
+                text(&output.stderr)
+            );
+        }
     }
 
     #[test]

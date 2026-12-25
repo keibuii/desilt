@@ -33,12 +33,9 @@ pub fn run(args: &ScanArgs, app: &App, console: &mut Console<'_>) -> Result<Exit
     };
     if args.json {
         let found = look(app, &layout, &mut |_| {});
-        render::json(
-            console.out,
-            &found,
-            &personal(args, &layout, &read),
-            &layout,
-        )?;
+        let personal = personal(args, &layout, &read);
+        let asked = args.personal.then_some(personal.as_slice());
+        render::json(console.out, &found, asked, &layout)?;
     } else {
         let found = print_items(console, app, &layout)?;
         render::survey(

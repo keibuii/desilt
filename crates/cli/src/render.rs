@@ -11,9 +11,10 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use desilt_core::guard::Refusal;
-use desilt_core::rule::{Action, Rule, RuleId, Tier};
+use desilt_core::ports::PortError;
+use desilt_core::rule::{Rule, RuleId, Tier};
 use desilt_core::survey::{Hold, Item};
-use desilt_core::usage::{Reclaimable, Usage};
+use desilt_core::usage::Reclaimable;
 
 use crate::AppError;
 
@@ -38,27 +39,15 @@ fn group(tier: Tier) -> &'static str {
     }
 }
 
-fn keeps_a_part(rule: &Rule) -> bool {
-    matches!(rule.action, Action::Command { partial: true, .. })
-}
-
-fn usage_of(item: &Item) -> Usage {
-    let mut usage = Usage::default();
-    for target in &item.targets {
-        usage.merge(&target.usage);
-    }
-    usage
-}
-
 /// `None` when nothing tells what removing the item would free.
 fn size_of(item: &Item) -> Option<Reclaimable> {
-    let is_known = !item.targets.is_empty() && !keeps_a_part(&item.rule);
-    is_known.then(|| usage_of(item).reclaimable())
+    let is_known = !item.targets.is_empty() && !item.keeps_a_part();
+    is_known.then(|| item.usage().reclaimable())
 }
 
-fn unread(item: &Item) -> Option<String> {
-    let count = item.targets.iter().map(|target| target.unreadable);
-    match count.fold(0, u64::saturating_add) {
+/// How many entries could not be read, when that number is the whole truth.
+fn unread_count(item: &Item) -> Option<String> {
+    match item.unreadable()? {
         0 => None,
         1 => Some("1 entry inside could not be read".to_owned()),
         many => Some(format!("{many} entries inside could not be read")),
@@ -75,7 +64,8 @@ fn hold_message(hold: &Hold, item: &Item, rules: &[Rule]) -> String {
         Hold::Overlaps(_) => "skipped: its folders lie inside one another",
         Hold::InUse => "skipped while a program runs from this folder",
         Hold::Refused(refusal) => refusal_message(*refusal),
-        Hold::Unreadable(_) => match unread(item) {
+        Hold::ToolFailed(tool, error) => return tool_message(tool, error),
+        Hold::Unreadable(_) => match unread_count(item) {
             Some(count) => return format!("skipped: {count}"),
             None => "skipped: not everything in it could be read",
         },
@@ -83,6 +73,29 @@ fn hold_message(hold: &Hold, item: &Item, rules: &[Rule]) -> String {
         Hold::NotVerified => "shown only: removing it has not been tested yet",
     };
     fixed.to_owned()
+}
+
+fn tool_message(tool: &str, error: &PortError) -> String {
+    let cause = printable(&failure_cause(tool, error));
+    format!("skipped: {tool} did not say where its cache is: {cause}")
+}
+
+/// The error without the name of the tool, which the sentence has said already.
+fn failure_cause(tool: &str, error: &PortError) -> String {
+    let text = match error {
+        PortError::TimedOut(_) => return "it did not answer in time".to_owned(),
+        PortError::NotFound
+        | PortError::Denied
+        | PortError::ToolMissing(_)
+        | PortError::Other(_) => error.to_string(),
+    };
+    if let Some(rest) = text.strip_prefix(&format!("`{tool}` failed: ")) {
+        return rest.to_owned();
+    }
+    match text.strip_prefix(&format!("`{tool}` ")) {
+        Some(rest) => format!("it {rest}"),
+        None => text,
+    }
 }
 
 fn refusal_message(refusal: Refusal) -> &'static str {
@@ -127,6 +140,16 @@ pub fn error(out: &mut dyn Write, error: &AppError) -> io::Result<()> {
     writeln!(out, "{}: {}", desilt_core::APP_NAME, printable(&text))
 }
 
+/// What is wrong when HOME is empty or not there at all.
+pub fn home_not_set() -> String {
+    "HOME is not set".to_owned()
+}
+
+/// What is wrong with the folder that HOME names.
+pub fn unusable_home(home: &Path, error: &PortError) -> String {
+    format!("cannot use `{}` as HOME: {error}", home.display())
+}
+
 /// The message for an id that no rule has.
 pub fn unknown_rule(id: &str, rules: &[Rule]) -> String {
     let known: Vec<_> = rules.iter().map(|rule| rule.id.0.as_str()).collect();
@@ -145,12 +168,17 @@ fn shown(path: &Path, home: &Path) -> String {
     printable(&short)
 }
 
-/// Writes out the characters that could move the cursor or reorder the line.
+/// Whether `c` could move the cursor or reorder the line.
+fn steers(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
+}
+
+/// Writes out the characters that steer a terminal.
 fn printable(text: &str) -> String {
-    let steers = |c: char| {
-        c.is_control()
-            || matches!(c, '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-    };
     let escape = |c: char| match steers(c) {
         true => c.escape_default().to_string(),
         false => c.to_string(),
