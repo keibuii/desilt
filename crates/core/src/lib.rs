@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
+pub mod guard;
 pub mod usage;
 
 /// The name of the application, for every place that needs to show or use it.
