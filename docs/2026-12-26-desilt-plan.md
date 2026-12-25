@@ -470,11 +470,11 @@ Một cấp thư mục trong luật được viết là `tên-*`: phần đầu 
 
 Nguồn lấy từ mục 6 của bản thiết kế. `uv-cache` có `precheck = "uv-link-mode-not-symlink"`, và `allow_git`, vì uv giữ bản sao của các dependency lấy từ Git trong `git-v0`, không ai làm việc trong đó. Chữ của `pnpm-store` nói rõ cần pnpm 12 trở lên.
 
-- [ ] **Bước 1: Viết `every_rule_keeps_what_must_stay`:** với mỗi luật, tạo mọi đường dẫn của `fixture.toml` trong home tạm, chạy `survey`. Luật dạng `trash`: mọi `must_go` nằm trong một target, không `must_stay` nào nằm trong target nào. Luật dạng `command`: công cụ giả trả vị trí trong home tạm, target phải đúng vị trí đó. Luật thiếu `fixture.toml`, hoặc thiếu `must_go` hay `must_stay`, thì test thất bại.
+- [x] **Bước 1: Viết `every_rule_keeps_what_must_stay`:** với mỗi luật, tạo mọi đường dẫn của `fixture.toml` trong home tạm, chạy `survey`. Luật dạng `trash`: mọi `must_go` nằm trong một target, không `must_stay` nào nằm trong target nào. Luật dạng `command`: công cụ giả trả vị trí trong home tạm, target phải đúng vị trí đó. Luật thiếu `fixture.toml`, hoặc thiếu `must_go` hay `must_stay`, thì test thất bại.
   Thêm `no_two_rules_overlap`: `survey` với mọi luật trên một home chuẩn không có mục nào bị giữ vì `Overlaps`.
-- [ ] **Bước 2:** Viết luật. `must_stay` bắt buộc có: `Bookmarks`, `Login Data` và `Cookies` của từng trình duyệt trong `Application Support`; `.cargo/bin/x`, `.cargo/registry/index/x`, `.cargo/.crates.toml`; `Library/pnpm/global/x`, `Library/pnpm/bin/x`; `.npm/_npx/x`; `Library/Caches/Firefox/Profiles/p/activity-stream.x.json`.
-- [ ] **Bước 3:** Cả 10 luật để `verified = "pending"`. Chúng được thử xoá thật ở Task 15, không phải trên máy này.
-- [ ] **Bước 4:** Bộ kiểm tra. Mỗi luật một commit `rule(<id>): add ...`. Gộp `feat/scan` vào `main`.
+- [x] **Bước 2:** Viết luật. `must_stay` bắt buộc có: `Bookmarks`, `Login Data` và `Cookies` của từng trình duyệt trong `Application Support`; `.cargo/bin/x`, `.cargo/registry/index/x`, `.cargo/.crates.toml`; `Library/pnpm/global/x`, `Library/pnpm/bin/x`; `.npm/_npx/x`; `Library/Caches/Firefox/Profiles/p/activity-stream.x.json`.
+- [x] **Bước 3:** Cả 10 luật để `verified = "pending"`. Chúng được thử xoá thật ở Task 15, không phải trên máy này.
+- [x] **Bước 4:** Bộ kiểm tra. Mỗi luật một commit `rule(<id>): add ...`. `feat/scan` chưa gộp vào `main`: `git-workflow.md` đòi CI xanh và một PR đọc trên GitHub, cả hai chỉ có từ Task 15. `feat/clean` tách từ `feat/scan`.
 
 ---
 
@@ -510,7 +510,10 @@ pub struct WritePorts<'a> { remover, tools, journal }                           
   - `permanent_changes_trash_but_not_owner_commands`
   - `skips_a_path_replaced_after_the_scan`, `skips_an_app_opened_after_the_scan`, `removes_nothing_when_the_log_cannot_be_written`: cổng xoá không được gọi.
   - `one_failure_does_not_stop_the_rest`
-  - `checks_the_path_after_writing_the_log_and_right_before_removal`: cổng giả ghi thứ tự gọi, kết quả đúng là `running, started, facts, trash, finished`.
+  - `skips_a_repository_made_after_the_scan`, `skips_a_program_started_from_the_cache_after_the_scan`, `skips_a_precheck_that_no_longer_passes`
+  - `skips_a_tool_that_now_names_another_folder`: luật dạng `command` hỏi lại công cụ ngay trước khi dọn, và facts đọc từ câu trả lời mới. Người dùng có thể để màn hình xác nhận mở cả giờ, còn lệnh dọn thì luôn chạy trên chỗ công cụ đang dùng.
+  - `walks_a_folder_again_only_when_a_repository_would_hold_it`: chỉ luật `trash` không có `allow_git` mới phải đo lại.
+  - `checks_the_path_after_writing_the_log_and_right_before_removal`: cổng giả ghi thứ tự gọi. Luật `trash`: `measure, running, running_from, started, facts, trash, finished`. Luật `command`: `precheck` nếu có, `running, running_from, locate, started, facts, run, finished`. Đo lại đứng đầu vì có thể mất vài giây.
 - [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết theo sơ đồ `clean` trong `call-flow.md`. **Bước 4:** Test qua. Thêm doc-test `compile_fail` cho việc gọi `remover` từ `ReadPorts`. Bộ kiểm tra. Commit `feat(core): plan and execute removals`.
 
 ### Task 12: Xoá và đưa vào Trash

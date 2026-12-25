@@ -79,7 +79,9 @@ sequenceDiagram
         C->>R: space.available, trước khi xoá
         C->>K: clean::execute(plan, policy, read, write)
         loop từng bước: run_step
-            K->>R: apps.any_running, any_running_from, kiểm tra lại
+            K->>R: meter.measure lại, chỉ khi một repo git bên trong sẽ giữ mục này
+            K->>R: prechecks.passes, apps.any_running, any_running_from, kiểm tra lại
+            K->>R: locator.locate lại, chỉ với lệnh chính chủ
             K->>W: journal.started, không ghi được thì không xoá
             K->>R: paths.facts, đọc lại từ ổ đĩa
             K->>G: clear(approved, fresh, policy)
