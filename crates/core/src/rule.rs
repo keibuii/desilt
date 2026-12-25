@@ -1,10 +1,14 @@
 //! The cleaning rules that are built into the program.
 
+mod check;
 mod file;
+mod types;
 
-pub use file::{
-    Action, Evidence, Location, OWNER_TOOLS, OwnerCommand, OwnerTool, Precheck, Rule, RuleError,
-    RuleId, RuleText, Safety, Tier, Verified, parse,
+pub use check::RuleError;
+pub use file::parse;
+pub use types::{
+    Action, Evidence, Location, OWNER_TOOLS, OwnerCommand, OwnerTool, Precheck, Rule, RuleId,
+    RuleText, Safety, Tier, Verified,
 };
 
 // `TEXTS`: the folder name and the text of every `rules/macos/*/rule.toml`, sorted by name.

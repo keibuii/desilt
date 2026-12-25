@@ -4,9 +4,14 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[path = "src/rule/file.rs"]
+// The library's parser, compiled here as well. These files use each other only through `super`.
+#[path = "src/rule"]
 #[expect(dead_code, reason = "the build only needs to know that a rule parses")]
-mod file;
+mod rule {
+    pub mod check;
+    pub mod file;
+    pub mod types;
+}
 
 /// A folder here holds one rule. Cargo scans it all, so a new folder also reruns this script.
 const RULES: &str = "../../rules/macos";
@@ -69,7 +74,7 @@ fn entry(folder: &Path) -> Result<String, String> {
     let name = folder.file_name().and_then(|name| name.to_str());
     let name = name.ok_or_else(|| problem("the folder name is not UTF-8".to_owned()))?;
     let text = fs::read_to_string(&path).map_err(|e| problem(e.to_string()))?;
-    file::parse(name, &text).map_err(|e| problem(e.to_string()))?;
+    rule::file::parse(name, &text).map_err(|e| problem(e.to_string()))?;
     let source = path.to_str();
     let source = source.ok_or_else(|| problem("the path is not UTF-8".to_owned()))?;
     Ok(format!("    ({name:?}, include_str!({source:?})),\n"))
