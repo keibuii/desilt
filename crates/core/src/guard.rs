@@ -16,11 +16,15 @@ pub struct FileIdentity {
 
 /// What was read from the disk about one path.
 ///
-/// `path` is absolute and in its on-disk spelling.
+/// The guard trusts these facts, and they describe the path itself only. It does not see what
+/// is inside a folder: mounted volumes, files of other users and symlinks in there are for the
+/// scanner and the remover to handle.
 #[derive(Debug, Clone)]
 pub struct PathFacts {
+    /// Absolute and in its on-disk spelling. The protected check depends on both.
     pub path: PathBuf,
     pub identity: FileIdentity,
+    /// Whether the path itself, or any of its parents below home, is a symlink.
     pub crosses_symlink: bool,
     pub owned_by_user: bool,
 }
@@ -30,7 +34,8 @@ pub struct PathFacts {
 pub struct Policy {
     pub home: PathBuf,
     pub home_device: u64,
-    /// Absolute paths that may not be removed, nor anything inside or around them.
+    /// Paths that may not be removed, nor anything inside or around them. Each is absolute and
+    /// in its on-disk spelling. An entry that is not plain refuses every path.
     pub protected: Vec<PathBuf>,
     /// Folders whose content may be removed, never the folder itself. The survey reads them too.
     pub cache_roots: Vec<PathBuf>,
@@ -89,7 +94,7 @@ impl ApprovedPath {
 /// let facts = PathFacts { path, identity, crosses_symlink: false, owned_by_user: true };
 /// ```
 ///
-/// One clearance is good for one removal:
+/// One clearance is good for one removal. It can neither be used twice nor cloned:
 ///
 /// ```compile_fail
 /// use desilt_core::guard::ClearedPath;
@@ -99,6 +104,16 @@ impl ApprovedPath {
 ///     remove(cleared);
 /// }
 /// ```
+///
+/// ```compile_fail
+/// use desilt_core::guard::ClearedPath;
+/// fn remove(_: ClearedPath) {}
+/// fn use_it(cleared: ClearedPath) {
+///     remove(cleared.clone());
+/// }
+/// ```
+///
+/// Each differs by one line from this, which compiles:
 ///
 /// ```
 /// use desilt_core::guard::ClearedPath;
@@ -158,7 +173,9 @@ fn check(facts: &PathFacts, policy: &Policy) -> Result<(), Refusal> {
     if !is_below_home(path, &policy.home) {
         return Err(Refusal::OutsideHome);
     }
-    if policy.protected.iter().any(|folder| overlaps(path, folder)) {
+    // A protected entry that cannot be read as a place may stand for any place.
+    let reaches = |folder: &PathBuf| !is_plain(folder) || overlaps(path, folder);
+    if policy.protected.iter().any(reaches) {
         return Err(Refusal::Protected);
     }
     if !is_in_cache(path, policy) {
@@ -176,9 +193,14 @@ fn check(facts: &PathFacts, policy: &Policy) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Whether the path is absolute and cannot lead anywhere but where it reads.
+/// Whether the path is absolute, has no `..`, and is written exactly as its names joined: no
+/// trailing `/`, no `.` and no `//`. A trailing `/` or `/.` makes the system follow a symlink.
 fn is_plain(path: &Path) -> bool {
-    path.is_absolute() && !path.components().any(|part| part == Component::ParentDir)
+    // Compared as text, because `Path` equality ignores these differences.
+    let joined: PathBuf = path.components().collect();
+    path.is_absolute()
+        && !path.components().any(|part| part == Component::ParentDir)
+        && joined.as_os_str() == path.as_os_str()
 }
 
 /// A home of nothing or of `/` would take in the whole disk, so nothing is below it.
@@ -210,7 +232,9 @@ fn overlaps(path: &Path, folder: &Path) -> bool {
 }
 
 /// Whether `path` is `base` or lies inside it. Names are compared one by one, ignoring ASCII
-/// case as APFS does by default.
+/// case only. This is narrower than APFS, which by default also folds the case of other letters
+/// and ignores Unicode normalization. It is acceptable because paths and policy entries both
+/// come in their on-disk spelling, so one folder reads the same in both.
 fn is_within(path: &Path, base: &Path) -> bool {
     let mut parts = path.components();
     base.components().all(|expected| {
@@ -248,11 +272,13 @@ mod tests {
     }
 
     // Kept out of `policy`, where it would turn `Library/Caches` itself into `Protected`.
+    // The second entry lies deeper, so that a folder which may be removed can contain it.
+    // `.cache` is left free, so that the property can still reach a cache root itself.
     fn policy_protecting_inside_a_cache_root() -> Policy {
         let mut policy = policy();
-        policy
-            .protected
-            .push(policy.home.join("Library/Caches/a b"));
+        for name in ["Library/Caches/a b", "Library/Caches/Caches/a b"] {
+            policy.protected.push(policy.home.join(name));
+        }
         policy
     }
 
@@ -442,6 +468,42 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_path_that_reads_differently_from_its_names() {
+        let paths = [
+            "/Users/u/Library/Caches/X/",
+            "/Users/u/Library/Caches/X/.",
+            "/Users/u/Library/./Caches/X",
+            "/Users/u/Library//Caches/X",
+            "//Users/u/Library/Caches/X",
+        ];
+        assert_refused(&paths, Refusal::NotPlainPath);
+    }
+
+    fn assert_protects_everything(entry: &str) {
+        let mut policy = policy();
+        policy.protected = vec![PathBuf::from(entry)];
+        let path = "/Users/u/Library/Caches/JetBrains/Idea/LocalHistory";
+        let refused = approve(facts(path), &policy).err();
+        assert_eq!(refused, Some(Refusal::Protected), "{entry:?}");
+    }
+
+    #[test]
+    fn refuses_everything_when_a_protected_entry_is_relative() {
+        for entry in [
+            "Library/Caches/JetBrains",
+            "~/Library/Caches/JetBrains",
+            "./Users/u/Library/Caches/JetBrains",
+        ] {
+            assert_protects_everything(entry);
+        }
+    }
+
+    #[test]
+    fn refuses_everything_when_a_protected_entry_has_dot_dot() {
+        assert_protects_everything("/Users/u/Library/Caches/x/../JetBrains");
+    }
+
+    #[test]
     fn refuses_symlink_other_volume_and_other_owner() {
         let link = PathFacts {
             crosses_symlink: true,
@@ -541,9 +603,9 @@ mod tests {
     }
 
     // Many paths start in a cache root, or the allow list would refuse nearly all of them
-    // and hide a fault in the other checks. No further part gives the root itself.
+    // and hide a fault in the other checks. No further part gives the start itself.
     fn path_below_home() -> impl Strategy<Value = String> {
-        let starts = vec!["", "Library/Caches", ".cache"];
+        let starts = vec!["", "Library/Caches", "Library/Caches/Caches", ".cache"];
         let names = vec![
             "Library",
             "Caches",
@@ -556,8 +618,14 @@ mod tests {
             "ạ",
         ];
         let parts = prop::collection::vec(prop::sample::select(names), 0..=6);
-        (prop::sample::select(starts), parts)
-            .prop_map(|(start, parts)| format!("{HOME}/{start}/{}", parts.join("/")))
+        (prop::sample::select(starts), parts).prop_map(|(start, mut parts)| {
+            // Joined so that no empty name appears, which would be refused for its spelling.
+            parts.splice(
+                0..0,
+                [HOME, start].into_iter().filter(|part| !part.is_empty()),
+            );
+            parts.join("/")
+        })
     }
 
     proptest! {
