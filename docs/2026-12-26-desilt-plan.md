@@ -100,7 +100,7 @@ impl Usage {
 }
 ```
 
-- [ ] **Bước 1: Viết test.** Hàm trợ giúp `file(inode, mb)`, `clone_of(id, copies, inode, mb, private_mb)`, `linked(inode, links, mb)`. Số liệu lấy từ bảng đo thật ở mục 1 của bản thiết kế:
+- [x] **Bước 1: Viết test.** Hàm trợ giúp `file(inode, mb)`, `clone_of(id, copies, inode, mb, private_mb)`, `linked(inode, links, mb)`. Số liệu lấy từ bảng đo thật ở mục 1 của bản thiết kế:
 
 | Tên test | Đầu vào | `at_least` | `likely` |
 |---|---|---|---|
@@ -132,15 +132,15 @@ Thêm:
 #[test] fn formats_like_finder() // 999 => "999 B", 572_000_000 => "572 MB", 1_640_000_000 => "1.6 GB"
 ```
 
-- [ ] **Bước 2:** `cargo test -p desilt-core usage` → lỗi biên dịch vì chưa có kiểu.
-- [ ] **Bước 3: Viết code.** `add` không tính ngay mà gom: file có `links > 1` vào map theo inode (đếm số tên đã thấy). `reclaimable` làm theo thứ tự:
+- [x] **Bước 2:** `cargo test -p desilt-core usage` → lỗi biên dịch vì chưa có kiểu.
+- [x] **Bước 3: Viết code.** `add` không tính ngay mà gom: file có `links > 1` vào map theo inode (đếm số tên đã thấy). `reclaimable` làm theo thứ tự:
   1. Inode chỉ được tính khi số tên đã thấy bằng `links`. Từ đây mỗi inode là một file.
   2. `at_least` là tổng `private` của các file được tính.
   3. Gom file có `copies > 1` theo `clone.id`. Nhóm có số file bằng `copies` thì `likely` cộng thêm `allocated` của **một** file trừ tổng `private` của nhóm (không để âm).
   4. `likely` bắt đầu từ `at_least`.
 
   Chỉ giữ map cho file có `links > 1` hoặc `copies > 1`, vì một cache thật có hơn 860.000 file và giới hạn là 150 MB RAM.
-- [ ] **Bước 4:** `cargo test -p desilt-core usage` → tất cả qua. Bộ kiểm tra. Commit `feat(core): compute reclaimable bytes without overstating`.
+- [x] **Bước 4:** `cargo test -p desilt-core usage` → tất cả qua. Bộ kiểm tra. Commit `feat(core): compute reclaimable bytes without overstating`.
 
 ### Task 3: Chốt chặn an toàn
 
@@ -364,7 +364,7 @@ if !has_edited_clone { assert!(freed.abs_diff(predicted.likely.0) <= max(4 * MIB
 ```
 
 - [ ] **Bước 3:** Thấy lỗi. **Bước 4: Viết code.**
-  - `meter`: hàng đợi thư mục dùng chung (`Mutex` và `Condvar`), `min(6, số nhân)` luồng, bộ đệm 256 KB mỗi luồng. Mỗi luồng có `Usage` riêng, gộp ở cuối. Mở thư mục với `O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC`. Khác `device` thì không đi vào. Gặp `ERANGE` thì gấp đôi bộ đệm rồi đọc lại thư mục đó từ đầu, xoá các `entries` đã gom dở.
+  - `meter`: hàng đợi thư mục dùng chung (`Mutex` và `Condvar`), `min(6, số nhân)` luồng, bộ đệm 256 KB mỗi luồng. Mỗi luồng có `Usage` riêng, gộp ở cuối. Mở thư mục với `O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC`. Khác `device` thì không đi vào. Gặp `ERANGE` thì gấp đôi bộ đệm rồi đọc lại thư mục đó từ đầu, xoá các `entries` đã gom dở. `FileRecord.clone` chỉ là `Some` khi số bản lớn hơn 1: trên APFS mọi file đều có clone id, nên nếu giữ cả số bản bằng 1 thì `Usage` có thể phải nhớ từng file một.
   - `apps`: `proc_listallpids` và `proc_pidpath`. Tên có đuôi `.app` khớp với một thành phần bất kỳ của đường dẫn. Tên khác khớp với tên file chạy, hoặc với tên script (bỏ phần mở rộng) lấy từ tham số thứ hai của tiến trình qua `sysctl KERN_PROCARGS2`; nếu tham số đó là `-m` thì lấy tham số kế tiếp. Tiến trình của người dùng khác không đọc được thì bỏ qua.
   - `space`: `statfs`, `f_bavail * f_bsize`. Snapshot: `/usr/bin/tmutil listlocalsnapshots /System/Volumes/Data`, có dòng bắt đầu bằng `com.apple.` là có. Không hỏi được thì coi như có, để không hiện "likely".
 - [ ] **Bước 5:** Test qua, bộ kiểm tra. Commit `feat(platform): scan folders in parallel with clone data`.
