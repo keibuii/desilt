@@ -1,0 +1,7 @@
+//! Decides what may be removed. Never touches the disk itself.
+
+#![forbid(unsafe_code)]
+#![deny(clippy::print_stdout, clippy::print_stderr)]
+
+/// The name of the application, for every place that needs to show or use it.
+pub const APP_NAME: &str = "desilt";

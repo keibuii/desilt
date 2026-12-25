@@ -1,0 +1,12 @@
+too-many-arguments-threshold = 4
+too-many-lines-threshold = 40
+excessive-nesting-threshold = 4
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+disallowed-methods = [
+  { path = "std::fs::remove_file", reason = "only platform::remover may delete" },
+  { path = "std::fs::remove_dir", reason = "only platform::remover may delete" },
+  { path = "std::fs::remove_dir_all", reason = "only platform::remover may delete" },
+  { path = "std::fs::rename", reason = "only platform::remover may move files" },
+  { path = "std::process::Command::new", reason = "only platform::tools may start programs" },
+]
