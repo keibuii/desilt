@@ -6,7 +6,7 @@ use std::io::{self, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -21,12 +21,15 @@ use crate::macos::process;
 const FORWARDERS: &[&str] = &["/usr/bin/pip3"];
 /// Succeeds only when the developer tools are installed.
 const XCODE_SELECT: &str = "/usr/bin/xcode-select";
+const XCODE_SELECT_LIMIT: Duration = Duration::from_secs(2);
 
 /// Runs a program under rules that macOS itself enforces on it and on everything it starts.
 /// Apple calls it deprecated, but still ships it.
 const SANDBOX: &str = "/usr/bin/sandbox-exec";
 /// What a tool that is asked may not do: write a file or use the network. `pnpm` would write one
-/// to choose its store, and `npm` would create its cache folder.
+/// to choose its store, and `npm` would create its cache folder. Nor may it have another process
+/// act for it: open an application, send it an event, change a setting, or bring up the dialog
+/// that installs the developer tools, which a shim can reach by way of `/usr/bin/pip3`.
 ///
 /// Folders may be opened for writing, because `pip3` does not answer when `access(W_OK)` on its
 /// folder fails. That creates and removes nothing in them, which stays refused.
@@ -36,6 +39,10 @@ const PROFILE: &str = concat!(
     r#"(allow file-write* (literal "/dev/null"))"#,
     "(allow file-write-data (vnode-type DIRECTORY))",
     "(deny network*)",
+    "(deny lsopen)",
+    "(deny appleevent-send)",
+    "(deny user-preference-write)",
+    r#"(deny mach-lookup (global-name "com.apple.dt.CommandLineTools.installondemand"))"#,
 );
 
 /// Keep a tool that is asked a question from trying to write files or to download anything,
@@ -49,8 +56,6 @@ const QUIET: &[(&str, &str)] = &[
     ("COREPACK_ENABLE_NETWORK", "0"),
     ("pnpm_config_pm_on_fail", "ignore"),
 ];
-/// The same for pnpm 10 and older. Only `pnpm` gets it, because `npm` warns about it.
-const QUIET_PNPM: (&str, &str) = ("npm_config_manage_package_manager_versions", "false");
 
 const OUTPUT_LIMIT: usize = 64 * 1024;
 /// How often to look whether a tool has exited.
@@ -90,7 +95,8 @@ impl Tools {
     }
 
     /// Everything `command` prints, when it exits with success within `limit`. Whatever it
-    /// started and left running is killed.
+    /// left running in its process group is killed. A process that starts a session of its own
+    /// survives, still inside the sandbox.
     ///
     /// For questions only: the program runs where it cannot write a file or use the network, so a
     /// command that has to change something needs a function of its own. When the sandbox is
@@ -106,15 +112,14 @@ impl Tools {
         sandbox: &Path,
     ) -> Result<String, PortError> {
         let program = &command.program;
-        let mut child = self.start(command, sandbox)?;
-        let answer = listen(&mut child, program, limit);
-        // Before `wait` reaps the child: until then its id, which names the group, is not reused.
-        process::kill_group(child.id());
-        let status = child.wait();
-        let output = answer?;
-        let status = status.map_err(|error| failure(program, error))?;
+        let child = self.start(command, sandbox)?;
+        let (status, output) = finish(child, program, limit)?;
         if !status.success() {
-            return Err(failure(program, status));
+            let reason = format!(
+                "{status}; it was asked where it may not write or connect, which some older \
+                 versions need"
+            );
+            return Err(failure(program, reason));
         }
         String::from_utf8(output).map_err(|_| failure(program, "the output is not UTF-8"))
     }
@@ -138,11 +143,7 @@ impl Tools {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .process_group(0);
-        if program == "pnpm" {
-            sandboxed.env(QUIET_PNPM.0, QUIET_PNPM.1);
-        }
-        sandboxed
+            .process_group(0)
             .spawn()
             .map_err(|error| failure(program, format!("its sandbox did not start: {error}")))
     }
@@ -155,7 +156,6 @@ fn is_executable(file: &Path) -> bool {
 }
 
 /// Whether running `file` would offer to install the developer tools.
-#[expect(clippy::disallowed_methods, reason = "this is platform::tools")]
 fn opens_a_dialog(file: &Path, xcode_select: &Path) -> bool {
     let real = fs::canonicalize(file);
     let forwards = real.is_ok_and(|real| {
@@ -166,21 +166,51 @@ fn opens_a_dialog(file: &Path, xcode_select: &Path) -> bool {
     if !forwards {
         return false;
     }
-    let installed = Command::new(xcode_select)
+    !has_developer_tools(xcode_select)
+}
+
+/// Whether `xcode_select` says in time that they are installed.
+#[expect(clippy::disallowed_methods, reason = "this is platform::tools")]
+fn has_developer_tools(xcode_select: &Path) -> bool {
+    let asked = Command::new(xcode_select)
         .arg("-p")
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .status();
-    !installed.is_ok_and(|status| status.success())
+        .process_group(0)
+        .spawn();
+    let finished = asked
+        .ok()
+        .map(|child| finish(child, "xcode-select", XCODE_SELECT_LIMIT));
+    matches!(finished, Some(Ok((status, _))) if status.success())
+}
+
+/// Waits at most `limit` for `child`, which must lead a process group of its own, and returns how
+/// it exited and what it printed. In every case it and its group are killed, and it is reaped.
+fn finish(
+    mut child: Child,
+    program: &str,
+    limit: Duration,
+) -> Result<(ExitStatus, Vec<u8>), PortError> {
+    let answer = listen(&mut child, program, limit);
+    // Before `wait` reaps the child: until then its id, which names the group, is not reused.
+    process::kill_group(child.id());
+    // It may have left the group, and `wait` has no limit. This fails only when it is gone.
+    let _ = child.kill();
+    let status = child.wait();
+    let output = answer?;
+    let status = status.map_err(|error| failure(program, error))?;
+    Ok((status, output))
 }
 
 /// Reads what `child` prints and waits for it to exit, both within `limit`. It does not reap.
 fn listen(child: &mut Child, program: &str, limit: Duration) -> Result<Vec<u8>, PortError> {
     let start = Instant::now();
     let too_late = || PortError::TimedOut(program.to_owned());
-    let received = read_in_background(child.stdout.take()).recv_timeout(limit);
-    let output = received
+    let reading =
+        read_in_background(child.stdout.take()).map_err(|error| failure(program, error))?;
+    let output = reading
+        .recv_timeout(limit)
         .map_err(|_| too_late())?
         .map_err(|error| failure(program, error))?;
     if output.len() > OUTPUT_LIMIT {
@@ -197,9 +227,10 @@ fn listen(child: &mut Child, program: &str, limit: Duration) -> Result<Vec<u8>, 
 
 /// Reads in a thread of its own, because a read cannot be given a deadline. Sends at most one
 /// byte more than the limit, to tell that there was more.
-fn read_in_background(stdout: Option<ChildStdout>) -> Receiver<io::Result<Vec<u8>>> {
+fn read_in_background(stdout: Option<ChildStdout>) -> io::Result<Receiver<io::Result<Vec<u8>>>> {
     let (sender, receiver) = mpsc::channel();
-    thread::spawn(move || {
+    // `thread::spawn` would panic, and leave the child running.
+    thread::Builder::new().spawn(move || {
         let mut output = Vec::new();
         let read = match stdout {
             Some(stdout) => stdout
@@ -209,8 +240,8 @@ fn read_in_background(stdout: Option<ChildStdout>) -> Receiver<io::Result<Vec<u8
         };
         // Nobody listens any more after the deadline.
         let _ = sender.send(read.map(|_| output));
-    });
-    receiver
+    })?;
+    Ok(receiver)
 }
 
 fn failure(program: &str, reason: impl std::fmt::Display) -> PortError {
@@ -290,8 +321,8 @@ mod tests {
 
     use desilt_core::ports::PortError;
 
-    use super::Tools;
     use super::fakes::{Fakes, command, write_script};
+    use super::{PROFILE, Tools};
 
     const LIMIT: Duration = Duration::from_secs(10);
 
@@ -599,14 +630,55 @@ mod tests {
         }
     }
 
+    // pnpm 11 and older do this to choose their store.
     #[test]
-    fn keeps_the_pnpm_only_setting_from_other_tools() {
+    fn explains_why_a_tool_that_has_to_write_fails() {
         let fake = Fakes::new();
-        for (program, expected) in [("pnpm", "false\n"), ("npm", "unset\n")] {
-            let body = r#"echo "${npm_config_manage_package_manager_versions-unset}""#;
-            fake.script(program, body);
-            let output = fake.tools().capture(&command(program), LIMIT);
-            assert_eq!(output, Ok(expected.to_owned()), "{program}");
+        fake.script("pnpm", "echo > probe || exit 1\necho /store");
+        let output = fake.tools().capture(&command("pnpm"), LIMIT);
+        let text = "`pnpm` failed: exit status: 1; it was asked where it may not write or \
+                    connect, which some older versions need";
+        assert_eq!(output, Err(PortError::Other(text.to_owned())));
+        assert_eq!(fs::read_dir(&fake.home).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn does_not_wait_for_a_tool_that_left_its_group() {
+        let fake = Fakes::new();
+        // It joins the group of a child, where killing its own group does not reach it.
+        let code = "use POSIX; my $p = fork; \
+                    if (!$p) { POSIX::setpgid(0, 0); sleep 1; exit 0 } \
+                    select(undef, undef, undef, 0.1); POSIX::setpgid(0, $p) or die; sleep 6";
+        let mut asked = command("/usr/bin/perl");
+        asked.args = vec!["-e".to_owned(), code.to_owned()];
+        let start = Instant::now();
+        let output = fake.tools().capture(&asked, Duration::from_millis(500));
+        assert_eq!(output, Err(PortError::TimedOut("/usr/bin/perl".to_owned())));
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn takes_developer_tools_that_do_not_answer_for_missing() {
+        let fake = Fakes::new();
+        let pip = fake.script("pip3", "true");
+        let silent = write_script(&fake.temp.path().join("silent"), "sleep 8");
+        let tools = searching(&fake, &[Path::new("/usr/bin"), &fake.bin]);
+        let start = Instant::now();
+        assert_eq!(tools.find("pip3", &silent), Ok(pip));
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    // Compared as text: a test that tried one of these would do it for real if it failed, and
+    // open an application or a dialog, or change a setting of the user.
+    #[test]
+    fn a_tool_that_is_asked_may_not_have_others_act_for_it() {
+        for rule in [
+            "(deny lsopen)",
+            "(deny appleevent-send)",
+            "(deny user-preference-write)",
+            r#"(deny mach-lookup (global-name "com.apple.dt.CommandLineTools.installondemand"))"#,
+        ] {
+            assert!(PROFILE.contains(rule), "{rule}");
         }
     }
 
