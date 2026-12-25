@@ -188,12 +188,15 @@ fn is_below_home(path: &Path, home: &Path) -> bool {
 
 /// Whether `path` lies inside a cache root, or is or lies inside a cache folder. An entry that
 /// is not below home is ignored, so that a wrong one cannot open the whole home or disk.
+///
+/// Entries are matched exactly, unlike the home and protected folders: deny broadly, allow
+/// narrowly. Paths arrive in their on-disk spelling, so any other spelling is refused.
 fn is_in_cache(path: &Path, policy: &Policy) -> bool {
     let is_usable = |entry: &&PathBuf| is_below_home(entry, &policy.home);
     let mut roots = policy.cache_roots.iter().filter(is_usable);
     let mut folders = policy.cache_folders.iter().filter(is_usable);
-    roots.any(|root| is_strictly_within(path, root))
-        || folders.any(|folder| is_within(path, folder))
+    roots.any(|root| path.starts_with(root) && path != root.as_path())
+        || folders.any(|folder| path.starts_with(folder))
 }
 
 /// Whether `path` lies inside `base` without being `base` itself.
@@ -362,6 +365,16 @@ mod tests {
     }
 
     #[test]
+    fn matches_cache_folders_only_in_their_exact_spelling() {
+        let paths = [
+            "/Users/u/library/caches/X",
+            "/Users/u/.Cache/x",
+            "/Users/u/.NPM/_cacache",
+        ];
+        assert_refused(&paths, Refusal::NotACacheFolder);
+    }
+
+    #[test]
     fn protected_wins_inside_a_cache_root() {
         let policy = policy_protecting_inside_a_cache_root();
         for path in [
@@ -406,7 +419,8 @@ mod tests {
 
     #[test]
     fn compares_the_home_folder_without_case() {
-        assert_eq!(refusal(facts("/users/U/Library/Caches/X")), None);
+        // Still inside home, but the cache entries do not match this spelling.
+        assert_refused(&["/users/U/Library/Caches/X"], Refusal::NotACacheFolder);
         assert_refused(&["/USERS/U"], Refusal::OutsideHome);
     }
 
