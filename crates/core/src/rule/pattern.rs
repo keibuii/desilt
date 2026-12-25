@@ -82,10 +82,11 @@ fn find_name_problem(part: &str) -> Option<&'static str> {
     }
 }
 
-/// Whether `part` reads `name-*` or `name_*`, with no other `*`.
+/// Whether `part` reads `name-*` or `name_*`, with no other `*`. A separator alone is no name.
 fn is_beginning(part: &str) -> bool {
     let beginning = part.strip_suffix('*');
-    beginning.is_some_and(|text| text.ends_with(['-', '_']) && !text.contains('*'))
+    let name = beginning.and_then(|text| text.strip_suffix(['-', '_']));
+    name.is_some_and(|name| !name.is_empty() && !name.contains('*'))
 }
 
 /// A trash rule may not reach into a tool's cache: it would pass by the tool's precheck.
@@ -226,6 +227,16 @@ mod tests {
             let path = format!("{{user_caches}}/app/{name}");
             assert!(parse("edge-cache", &with_path(&path)).is_err(), "{path}");
         }
+    }
+
+    #[test]
+    fn refuses_a_star_after_a_separator_alone() {
+        for name in ["-*", "_*"] {
+            let path = format!("{{user_caches}}/app/{name}");
+            let message = refusal(TRASH, "{user_caches}/Microsoft Edge", &path);
+            assert!(message.contains("`name-*`"), "{path}: {message}");
+        }
+        assert!(parse("edge-cache", &with_path("{user_caches}/app/v-*")).is_ok());
     }
 
     #[test]
