@@ -160,7 +160,7 @@ pub fn approve(facts: PathFacts, policy: &Policy) -> Result<ApprovedPath, Refusa
 pub fn clear(approved: &ApprovedPath, fresh: PathFacts, policy: &Policy) -> Result<ClearedPath, Refusal>;
 ```
 
-- [ ] **Bước 1: Viết test**, home là `/Users/u`:
+- [x] **Bước 1: Viết test**, home là `/Users/u`:
   - `approves_a_cache_folder`: `/Users/u/Library/Caches/X` qua.
   - `refuses_home_its_parents_and_other_places`: `/`, `/Users`, `/Users/u`, `/etc`, `/Users/u2/Library/Caches` đều `OutsideHome`.
   - `refuses_a_protected_folder_its_content_and_its_parent`: `Documents`, `Documents/a`, `Library` đều `Protected`.
@@ -173,9 +173,9 @@ pub fn clear(approved: &ApprovedPath, fresh: PathFacts, policy: &Policy) -> Resu
   - `clearing_fails_when_the_folder_was_replaced`: inode khác là `ChangedSinceScan`.
   - `clearing_fails_when_it_became_a_symlink`: `Symlink`.
   - proptest `never_approves_anything_touching_a_protected_folder`: sinh đường dẫn từ 1 đến 6 phần, lấy từ `["Library","Caches","Documents","documents",".ssh","..",".","a b","ạ"]`. Nếu `approve` trả về `Ok` thì đường dẫn nằm hẳn trong home, không có `..`, không nằm trong và không chứa mục nào của `protected`, và nằm trong một thư mục cache đã biết. Một phần đường dẫn sinh ra phải bắt đầu từ `Library/Caches` hoặc `.cache`, nếu không gần như không có đường dẫn nào được duyệt.
-- [ ] **Bước 2:** Chạy, thấy lỗi biên dịch. **Bước 3:** Viết code. So sánh từng thành phần bằng `eq_ignore_ascii_case`, không so chuỗi cả đường dẫn, để `Documents2` không bị coi là nằm trong `Documents`. Riêng danh sách cho phép (`cache_roots`, `cache_folders`) so khớp chính xác từng chữ: cấm thì so rộng, cho phép thì so chặt. **Bước 4:** Test qua.
-- [ ] **Bước 5:** Thêm hai doc-test `compile_fail` trên `ClearedPath`: tự tạo bằng struct literal, và dùng một giá trị hai lần. `cargo test -p desilt-core --doc` qua.
-- [ ] **Bước 6:** Bộ kiểm tra. Commit `feat(core): add the path guard`.
+- [x] **Bước 2:** Chạy, thấy lỗi biên dịch. **Bước 3:** Viết code. So sánh từng thành phần bằng `eq_ignore_ascii_case`, không so chuỗi cả đường dẫn, để `Documents2` không bị coi là nằm trong `Documents`. Riêng danh sách cho phép (`cache_roots`, `cache_folders`) so khớp chính xác từng chữ: cấm thì so rộng, cho phép thì so chặt. **Bước 4:** Test qua.
+- [x] **Bước 5:** Thêm hai doc-test `compile_fail` trên `ClearedPath`: tự tạo bằng struct literal, và dùng một giá trị hai lần. `cargo test -p desilt-core --doc` qua.
+- [x] **Bước 6:** Bộ kiểm tra. Commit `feat(core): add the path guard`.
 
 ### Task 4: Luật, đóng gói lúc build
 
