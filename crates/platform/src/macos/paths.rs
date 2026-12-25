@@ -36,6 +36,10 @@ const PROTECTED: &[&str] = &[
     ".cache/huggingface/token",
     ".cache/huggingface/stored_tokens",
 ];
+// The writable side of `/`. Its folders are also reached from `/` by firmlinks, and `realpath`
+// keeps whichever spelling it was given, so no text tells whether a path lies inside home.
+// Test: protects_documents_linked_through_the_data_volume.
+const DATA_VOLUME: &str = "/System/Volumes/Data";
 const CACHE_ROOTS: &[&str] = &["Library/Caches", ".cache"];
 const CACHE_FOLDERS: &[&str] = &[
     ".npm/_cacache",
@@ -68,8 +72,10 @@ impl PathInspector for MacPaths {
 
     /// Symlinks are not listed, whatever they lead to. A `dir` that is one has no subfolders.
     fn children(&self, dir: &Path) -> Result<Vec<PathBuf>, PortError> {
+        // With a trailing `/` or `/.` the system would follow a link.
+        let dir: PathBuf = dir.components().collect();
         // It could lead anywhere, even to another volume.
-        if fs::symlink_metadata(dir).map_err(port_error)?.is_symlink() {
+        if fs::symlink_metadata(&dir).map_err(port_error)?.is_symlink() {
             return Ok(Vec::new());
         }
         let mut folders = Vec::new();
@@ -85,8 +91,9 @@ impl PathInspector for MacPaths {
 
 /// The policy for a home folder.
 ///
-/// A protected entry that is, or lies behind, a symlink also protects what it resolves to. A
-/// link that lies deeper inside a protected folder is not followed.
+/// A protected entry that is, or lies behind, a symlink also protects what it resolves to, and
+/// all of home if that holds home. A link that lies deeper inside a protected folder is not
+/// followed.
 pub fn policy_for(home: &Path) -> Result<Policy, PortError> {
     let unusable = || PortError::Other(format!("`{}` cannot be a home folder", home.display()));
     if !home.is_absolute() {
@@ -94,8 +101,11 @@ pub fn policy_for(home: &Path) -> Result<Policy, PortError> {
     }
     let home = fs::canonicalize(home).map_err(port_error)?;
     let metadata = fs::metadata(&home).map_err(port_error)?;
-    // With `/` as home, the caches of the system would count as the user's.
-    if !metadata.is_dir() || home.parent().is_none() {
+    let data_volume = fs::metadata(DATA_VOLUME).map_err(port_error)?;
+    // With the root of a system volume as home, the caches of the system would count as the
+    // user's.
+    let is_volume_root = home.parent().is_none() || identity(&metadata) == identity(&data_volume);
+    if !metadata.is_dir() || is_volume_root {
         return Err(unusable());
     }
     let below_home =
@@ -111,19 +121,48 @@ pub fn policy_for(home: &Path) -> Result<Policy, PortError> {
     })
 }
 
-/// The places below home that `entries` resolve to, where that is not the entry itself. One
-/// outside home needs no protection, because the guard refuses everything there.
+/// What to protect for each of `entries` that is, or lies behind, a symlink.
 fn linked_targets(entries: &[PathBuf], home: &Path) -> Result<Vec<PathBuf>, PortError> {
     let mut targets = Vec::new();
     for entry in entries {
         match fs::canonicalize(entry).map_err(port_error) {
-            Ok(target) if target != *entry && target.starts_with(home) => targets.push(target),
+            Ok(target) => targets.extend(place_to_protect(&target, home)?),
             // Nothing is there, so there is nothing to protect.
-            Ok(_) | Err(PortError::NotFound) => {}
+            Err(PortError::NotFound) => {}
             Err(error) => return Err(error),
         }
     }
+    targets.retain(|target| !entries.contains(target));
     Ok(targets)
+}
+
+/// The place below home, or home itself, that protects what `target` holds, spelled from
+/// `home`. A target elsewhere needs none, because the guard refuses everything outside home.
+fn place_to_protect(target: &Path, home: &Path) -> Result<Option<PathBuf>, PortError> {
+    if contains_home(target, home)? {
+        return Ok(Some(home.to_path_buf()));
+    }
+    let ancestor = home_ancestor(target, home)?;
+    Ok(ancestor.map(|ancestor| home.join(names_below(target, ancestor))))
+}
+
+/// Whether `folder` is home or holds it.
+fn contains_home(folder: &Path, home: &Path) -> Result<bool, PortError> {
+    let read = |path: &Path| fs::metadata(path).map(|metadata| identity(&metadata));
+    let folder = read(folder).map_err(port_error)?;
+    // The data volume holds home too, but `/` does not lead through it by name.
+    for holder in home.ancestors().chain([Path::new(DATA_VOLUME)]) {
+        if read(holder).map_err(port_error)? == folder {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The names of `path` that come after those of `ancestor`.
+fn names_below(path: &Path, ancestor: &Path) -> PathBuf {
+    let taken = ancestor.components().count();
+    path.components().skip(taken).collect()
 }
 
 /// The path to report for `path`, and whether a symlink was crossed to reach it: one below home,
@@ -132,13 +171,10 @@ fn resolve(path: &Path, home: &Path) -> Result<(PathBuf, bool), PortError> {
     let canonical = |path: &Path| fs::canonicalize(path).map_err(port_error);
     let Some(ancestor) = home_ancestor(path, home)? else {
         let real = canonical(path)?;
-        let led_into_home = real.starts_with(canonical(home)?);
+        let led_into_home = home_ancestor(&real, home)?.is_some();
         return Ok((real, led_into_home));
     };
-    let below: PathBuf = path
-        .components()
-        .skip(ancestor.components().count())
-        .collect();
+    let below = names_below(path, ancestor);
     if !has_symlink(ancestor, &below)? {
         return Ok((canonical(path)?, false));
     }
@@ -208,6 +244,46 @@ mod tests {
     const COMPOSED: &str = "H\u{1b0}\u{1a1}ng B\u{f9}i";
     const DECOMPOSED: &str = "Hu\u{31b}o\u{31b}ng Bu\u{300}i";
     const CACHE: &str = "Library/Caches/X";
+    // Written out again, so that a misspelled entry in the program cannot pass.
+    const EXPECTED_PROTECTED: [&str; 21] = [
+        "Documents",
+        "Desktop",
+        "Downloads",
+        "Pictures",
+        "Movies",
+        "Music",
+        ".ssh",
+        ".gnupg",
+        ".Trash",
+        "Library/Application Support",
+        "Library/CloudStorage",
+        "Library/Mobile Documents",
+        "Library/Keychains",
+        "Library/Mail",
+        "Library/Messages",
+        "Library/Containers",
+        "Library/Group Containers",
+        "Library/Preferences",
+        "Library/Caches/JetBrains",
+        ".cache/huggingface/token",
+        ".cache/huggingface/stored_tokens",
+    ];
+    const EXPECTED_FOLDERS: [&str; 4] = [
+        ".npm/_cacache",
+        "Library/pnpm/store",
+        ".cargo/registry/cache",
+        ".cargo/registry/src",
+    ];
+
+    /// The same folder, spelled through the data volume, as `realpath` then keeps it.
+    fn through_data_volume(path: &Path) -> PathBuf {
+        let real = fs::canonicalize(path).unwrap();
+        let below_root = real.strip_prefix("/").unwrap();
+        let spelled = Path::new("/System/Volumes/Data").join(below_root);
+        let folder = |path: &Path| identity(&fs::metadata(path).unwrap());
+        assert_eq!(folder(&spelled), folder(&real), "{spelled:?}");
+        spelled
+    }
 
     /// A fake home inside a temporary folder of its own.
     struct Fixture {
@@ -238,7 +314,8 @@ mod tests {
         /// A link below home, which may only point inside the temporary folder.
         fn link(&self, target: &Path, path: impl AsRef<Path>) -> PathBuf {
             let link = self.home.join(path);
-            assert!(target.starts_with(self.temp.path()));
+            let other_spelling = through_data_volume(self.temp.path());
+            assert!(target.starts_with(self.temp.path()) || target.starts_with(other_spelling));
             assert!(link.starts_with(self.temp.path()));
             symlink(target, &link).unwrap();
             link
@@ -461,9 +538,14 @@ mod tests {
         for entry in lists.into_iter().flatten() {
             assert!(entry.is_absolute() && entry.starts_with(&home), "{entry:?}");
         }
-        assert_eq!(policy.protected.len(), 21);
-        assert_eq!(policy.cache_roots.len(), 2);
-        assert_eq!(policy.cache_folders.len(), 4);
+        let below_home =
+            |names: &[&str]| -> Vec<PathBuf> { names.iter().map(|name| home.join(name)).collect() };
+        assert_eq!(policy.protected, below_home(&EXPECTED_PROTECTED));
+        assert_eq!(
+            policy.cache_roots,
+            below_home(&["Library/Caches", ".cache"])
+        );
+        assert_eq!(policy.cache_folders, below_home(&EXPECTED_FOLDERS));
     }
 
     #[test]
@@ -558,6 +640,93 @@ mod tests {
             home: fake.home.clone(),
         };
         assert_eq!(paths.children(&link), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn protects_documents_linked_through_the_data_volume() {
+        let fake = Fixture::new();
+        let papers = fake.folder("Library/Caches/papers");
+        fake.link(&through_data_volume(&papers), "Documents");
+        let refused = fake.refusal("Library/Caches/papers");
+        assert_eq!(refused, Some(Refusal::Protected));
+    }
+
+    #[test]
+    fn protects_an_entry_in_a_cache_linked_through_the_data_volume() {
+        let fake = Fixture::new();
+        fake.folder("Library/Caches");
+        let moved = fake.folder(".cache/jb");
+        fake.folder(".cache/jb/IdeaIC/LocalHistory");
+        fake.link(&through_data_volume(&moved), "Library/Caches/JetBrains");
+        assert_eq!(fake.refusal(".cache/jb"), Some(Refusal::Protected));
+    }
+
+    #[test]
+    fn protects_a_plain_link_when_home_is_spelled_through_the_data_volume() {
+        let fake = Fixture::new();
+        let papers = fake.folder("Library/Caches/papers");
+        fake.link(&papers, "Documents");
+        let home = through_data_volume(&fake.home);
+        let paths = MacPaths { home: home.clone() };
+        let facts = paths.facts(&home.join("Library/Caches/papers")).unwrap();
+        let refused = approve(facts, &policy_for(&home).unwrap()).err();
+        assert_eq!(refused, Some(Refusal::Protected));
+    }
+
+    #[test]
+    fn flags_a_link_from_outside_into_home_through_the_data_volume() {
+        let fake = Fixture::new();
+        let cache = through_data_volume(&fake.folder(CACHE));
+        let alias = fake.link(&cache, fake.temp.path().join("alias"));
+        assert!(fake.facts(&alias).unwrap().crosses_symlink);
+        assert!(fake.refusal(&alias).is_some());
+    }
+
+    #[test]
+    fn refuses_everything_when_an_entry_leads_to_a_folder_holding_home() {
+        let parent = |fake: &Fixture| fake.temp.path().to_path_buf();
+        let spelled = |fake: &Fixture| through_data_volume(fake.temp.path());
+        let home = |fake: &Fixture| fake.home.clone();
+        for target in [parent, spelled, home] {
+            let fake = Fixture::new();
+            fake.folder(CACHE);
+            fake.link(&target(&fake), "Documents");
+            let policy = policy_for(&fake.home).unwrap();
+            assert!(policy.protected.contains(&fake.real_home()));
+            assert_eq!(fake.refusal(CACHE), Some(Refusal::Protected));
+        }
+    }
+
+    // Reads only: a test may not make a link that points there.
+    #[test]
+    fn takes_the_data_volume_for_a_folder_holding_home() {
+        let fake = Fixture::new();
+        let beside = fake.folder(fake.temp.path().join("beside"));
+        let home = fake.real_home();
+        assert_eq!(contains_home(Path::new(DATA_VOLUME), &home), Ok(true));
+        assert_eq!(contains_home(&beside, &home), Ok(false));
+    }
+
+    #[test]
+    fn rejects_the_data_volume_as_home() {
+        let error = policy_for(Path::new("/System/Volumes/Data")).err();
+        assert!(matches!(error, Some(PortError::Other(_))), "{error:?}");
+    }
+
+    #[test]
+    fn lists_no_children_of_a_symlink_written_with_a_trailing_slash() {
+        let fake = Fixture::new();
+        fake.folder("elsewhere/folder");
+        let link = fake.link(&fake.home.join("elsewhere"), "link");
+        let paths = MacPaths {
+            home: fake.home.clone(),
+        };
+        for end in ["/", "/."] {
+            let mut spelled = link.clone().into_os_string();
+            spelled.push(end);
+            let children = paths.children(Path::new(&spelled));
+            assert_eq!(children, Ok(Vec::new()), "{end}");
+        }
     }
 
     #[test]
