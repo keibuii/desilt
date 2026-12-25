@@ -272,7 +272,7 @@ pub struct Survey { pub items: Vec<Item>, pub unrecognized: Vec<Unrecognized>, p
 pub fn survey(rules: &[Rule], policy: &Policy, read: &ReadPorts<'_>, on_item: &mut dyn FnMut(&Item)) -> Survey;
 ```
 
-- [ ] **Bước 1: Viết test** với cổng giả:
+- [x] **Bước 1: Viết test** với cổng giả:
   - `reports_a_ready_item`: `hold` là `None`, `on_item` được gọi đúng một lần cho mỗi luật có mặt.
   - `leaves_out_a_cache_that_is_not_on_this_mac`: `locate` trả danh sách rỗng thì không có item và không gọi `on_item`.
   - `holds_but_still_measures_when_the_app_is_running`: `AppRunning`, `targets` không rỗng.
@@ -285,11 +285,11 @@ pub fn survey(rules: &[Rule], policy: &Policy, read: &ReadPorts<'_>, on_item: &m
   - `one_refused_rule_does_not_stop_the_others`
   - `holds_a_folder_already_listed_by_another_rule`: hai luật trỏ vào cùng thư mục, hoặc thư mục này nằm trong thư mục kia, thì **cả hai** là `Overlaps(<id luật kia>)` và không gọi `measure`, bất kể thứ tự luật. Lý do: xoá thư mục ngoài cũng xoá luôn cache bên trong, kể cả khi ứng dụng của nó đang chạy. Thư mục `a/bc` không bị coi là nằm trong `a/b`.
   - `an_owner_tool_and_a_trash_rule_in_the_same_folder_are_both_held`: xảy ra khi người dùng đã chuyển cache của `uv` sang chỗ mà phép kiểm tra lúc build không biết tới.
-  - `an_overlap_with_a_held_item_is_still_held`: luật thứ nhất là `AppRunning` thì luật thứ hai vẫn là `Overlaps`, nếu không nó sẽ dọn cache của ứng dụng đang chạy.
+  - `an_overlap_with_a_held_item_is_still_held`: luật đầu có ứng dụng đang chạy, luật sau trỏ vào cùng thư mục, thì cả hai là `Overlaps`, vì lý do này đứng trước `AppRunning`.
   - `does_not_measure_a_partial_command`: `partial` thì không gọi `measure`.
   - `lists_large_unknown_folders_only`: ba thư mục con của `cache_roots` gồm 317 MB không rõ, 40 MB không rõ, và thư mục cha của một target. Chỉ mục đầu xuất hiện. Ngưỡng là 100 MB.
-- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code theo sơ đồ `scan` trong `call-flow.md`. Khi có nhiều lý do giữ, lấy theo thứ tự: `Refused`, `Unreadable`, `Overlaps`, `ToolMissing`, `PrecheckFailed`, `NotVerified`, `AppRunning`. `Unrecognized` chỉ có `PathBuf`, không có `ApprovedPath`, nên không thể đưa vào kế hoạch xoá. `survey` chạy hai lượt: lượt đầu tìm vị trí và đọc thông tin mọi đường dẫn, lượt sau mới xét từng luật. So trùng bằng `Path::starts_with` theo cả hai chiều trên mọi đường dẫn đã đọc thông tin, kể cả bị từ chối và kể cả trong cùng một luật. Lý do: `Usage` không biết một file bị đếm hai lần, nên hai target chồng nhau sẽ báo quá dung lượng.
-- [ ] **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(core): survey caches through ports`.
+- [x] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code theo sơ đồ `scan` trong `call-flow.md`. Khi có nhiều lý do giữ, lấy theo thứ tự: `Refused`, `Unreadable`, `Overlaps`, `ToolMissing`, `PrecheckFailed`, `NotVerified`, `AppRunning`. `Unrecognized` chỉ có `PathBuf`, không có `ApprovedPath`, nên không thể đưa vào kế hoạch xoá. `survey` chạy hai lượt: lượt đầu tìm vị trí và đọc thông tin mọi đường dẫn, lượt sau mới xét từng luật. So trùng bằng `Path::starts_with` theo cả hai chiều trên mọi đường dẫn đã đọc thông tin, kể cả bị từ chối và kể cả trong cùng một luật. Lý do: `Usage` không biết một file bị đếm hai lần, nên hai target chồng nhau sẽ báo quá dung lượng.
+- [x] **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(core): survey caches through ports`.
 
 ### Task 6: Đọc thông tin đường dẫn và danh sách bảo vệ
 
