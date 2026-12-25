@@ -174,7 +174,7 @@ Trường hợp đặc biệt:
 
 ### 5.5 Xoá
 
-1. Kiểm tra ứng dụng có đang chạy không. Đang chạy thì bỏ qua.
+1. Kiểm tra ứng dụng có đang chạy không, và có chương trình nào đang chạy từ trong thư mục cache không (như công cụ do `uvx` cài). Có thì bỏ qua.
 2. Ghi vào log việc sắp làm (không ghi được thì không xoá). Sau đó kiểm tra lại toàn bộ chốt chặn, và đối chiếu mã ổ đĩa cùng inode với lúc quét. Khác thì bỏ qua mục đó.
 3. Thực hiện:
    - `trash`: đưa **nội dung bên trong** thư mục cache vào Trash và giữ lại thư mục gốc. Với `--permanent` thì xoá thẳng, đi theo file descriptor và không theo symlink.

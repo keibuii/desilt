@@ -366,7 +366,7 @@ impl MacPlatform {
 
 Thứ tự thuộc tính trong bộ đệm: độ dài (u32), `attribute_set_t` trả về, `ERROR` nếu có, `NAME`, `DEVID`, `OBJTYPE`, `FILEID`, rồi của file: `LINKCOUNT` (u32), `ALLOCSIZE` (i64), rồi mở rộng: `PRIVATESIZE` (i64), `CLONEID` (u64), `CLONE_REFCNT` (u32). Các trường xếp liền nhau, không căn 8 byte. Trường nào không có trong tập trả về thì không có trong bộ đệm. `libc` 0.2 thiếu `ATTR_CMNEXT_CLONEID = 0x100` và `ATTR_CMNEXT_CLONE_REFCNT = 0x1000` thì tự khai báo, kèm nguồn `man 2 getattrlist`.
 
-Làm thành hai lượt, mỗi lượt có commit và review riêng: **8a** gồm `bulk.rs`, `meter.rs` và test trên ổ ảo; **8b** gồm `apps.rs`, `space.rs`, `prechecks.rs` và `MacPlatform`.
+Làm thành ba lượt, mỗi lượt có commit và review riêng: **8a** gồm `bulk.rs`, `meter.rs` và test trên ổ ảo; **8b** gồm `apps.rs`, `space.rs`, `prechecks.rs` và `MacPlatform`; **8c** là bước 6, thêm sau khi review 8b tìm ra trường hợp có thật.
 
 - [ ] **Bước 1: Viết test đơn vị:**
   - `inode_links_and_size_match_metadata`: so với `std::fs::metadata` cho 50 file.
@@ -394,6 +394,12 @@ if !has_edited_clone { assert!(freed.abs_diff(predicted.likely.0) <= max(4 * MIB
   - `apps`: `proc_listallpids` và `proc_pidpath`. Tên có đuôi `.app` khớp với một thành phần bất kỳ của đường dẫn. Tên khác khớp với tên file chạy. Nếu file chạy là `node`, `bun`, `deno` hoặc `python*` thì đọc thêm tham số qua `sysctl KERN_PROCARGS2`, và khớp với một trong ba thứ: từ đầu tiên của tham số thứ nhất, tham số đứng sau `-m`, hoặc tên file (bỏ phần mở rộng) của mọi tham số không bắt đầu bằng `-`. Tên theo sau bởi `-` cũng khớp: `rust-analyzer-2026-12-21` do Zed cài, `npm-cli.js` do `npm` tự gọi. Tên có đuôi `.app` thì phải khớp chính xác. So cả đường dẫn lẫn tên tiến trình (`pbi_name`): khi một file có nhiều hard link, như `pnpm`, `pn`, `pnpx`, `pnx`, macOS trả đường dẫn của tên được tra cứu gần nhất, không phải tên lúc khởi động. Tiến trình của người dùng khác không đọc được thì bỏ qua.
   - `space`: `statfs`, `f_bavail * f_bsize`. Snapshot: `/usr/bin/tmutil listlocalsnapshots <ổ chứa home>`, có dòng nào khác dòng tiêu đề là có, vì tool sao lưu khác cũng tạo snapshot. Không hỏi được thì coi như có, để không hiện "likely".
 - [ ] **Bước 5:** Test qua, bộ kiểm tra. Commit 8a: `fix(core): skip a cache that vanishes before it is measured`, `feat(platform): scan folders in parallel with clone data`. Commit 8b: `feat(platform): see running apps, snapshots and prechecks`.
+- [ ] **Bước 6 (8c): Giữ lại cache mà một chương trình đang chạy từ trong đó.** Ví dụ có thật: `uvx` cài công cụ vào `~/.cache/uv/archive-v0/<mã>/` rồi chạy `bin/python` ở đó. `bin/python` là symlink, nên đường dẫn file chạy lại nằm ở `~/.local/share/uv/python/`, và không tiến trình nào tên là `uv`. Chỉ tham số cho thấy nó dùng cache. Trình duyệt của Playwright thì ngược lại: file chạy nằm ngay trong cache, dưới nhiều tên khác nhau.
+  - Cổng: `RunningApps` có thêm `fn any_running_from(&self, folders: &[PathBuf]) -> Result<bool, PortError>`. Đúng khi file chạy của một tiến trình nằm trong một thư mục, hoặc khi một tham số của tiến trình thuộc người dùng này có chứa đường dẫn của thư mục đó, theo sau là `/` hoặc hết tham số (nên `--dir=<đường dẫn>` cũng tính). So không phân biệt hoa thường ASCII. Bỏ qua chính tiến trình đang hỏi. Không đọc được thì báo lỗi, theo đúng quy tắc của `any_running`.
+  - `Hold::InUse`, đứng sau `AppRunning`. `survey` hỏi cho mọi mục có `targets`, và lỗi được coi là đang dùng.
+  - Test `core`: `holds_a_cache_that_a_program_runs_from`, `holds_when_it_cannot_tell_whether_a_program_runs_from_it`, `does_not_ask_without_targets`, `running_app_is_reported_before_in_use`.
+  - Test `platform`: `sees_a_program_inside_the_folder`, `sees_an_interpreter_started_through_a_link_in_the_folder`, `sees_a_folder_named_in_an_option`, `does_not_take_a_longer_name_for_the_folder` (`/x/uv-old` không phải `/x/uv`), `ignores_the_process_that_asks`.
+  - Commit: `feat(core): hold a cache that a program runs from`.
 
 ### Task 9: Lệnh `scan` và `explain`
 

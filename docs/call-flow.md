@@ -44,7 +44,7 @@ sequenceDiagram
             end
         end
         S->>R: prechecks.passes
-        S->>R: apps.any_running
+        S->>R: apps.any_running, any_running_from
         S->>C: on_item(item)
     end
     S-->>C: Survey
@@ -79,7 +79,7 @@ sequenceDiagram
         C->>R: space.available, trước khi xoá
         C->>K: clean::execute(plan, policy, read, write)
         loop từng bước: run_step
-            K->>R: apps.any_running, kiểm tra lại
+            K->>R: apps.any_running, any_running_from, kiểm tra lại
             K->>W: journal.started, không ghi được thì không xoá
             K->>R: paths.facts, đọc lại từ ổ đĩa
             K->>G: clear(approved, fresh, policy)
@@ -119,7 +119,7 @@ flowchart LR
 | Một mục bị từ chối hoặc không đọc được | Là dữ liệu: `Item.hold`. Các mục khác vẫn chạy. |
 | Hai mục trỏ vào cùng một thư mục, hoặc thư mục này nằm trong thư mục kia | Cả hai bị giữ lại với lý do `Overlaps`: không đếm dung lượng hai lần, và không xoá nhầm cache của ứng dụng đang chạy |
 | Đường dẫn bị thay bằng thứ khác sau khi quét | `Skipped(ChangedSinceScan)`, không xoá |
-| Ứng dụng vừa được mở | `Skipped(AppRunning)`, không xoá |
+| Ứng dụng vừa được mở, hoặc một chương trình vừa chạy từ trong cache | `Skipped(AppRunning)` hoặc `Skipped(InUse)`, không xoá |
 | Không ghi được log | `Failed`, không xoá |
 | Một bước xoá lỗi | `Failed`, các bước sau vẫn chạy |
 | Lỗi khiến cả lệnh không chạy được | `Err` đi thẳng lên `main` |

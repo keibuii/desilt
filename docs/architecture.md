@@ -97,7 +97,7 @@ Giới hạn cần biết: trình biên dịch bảo đảm mọi lần xoá **c
 | `PathInspector` | đọc | Đường dẫn này là gì: inode, chủ sở hữu, có qua symlink không |
 | `CacheLocator` | đọc | Cache của luật này đang nằm ở đâu |
 | `UsageMeter` | đọc | Các file bên trong chiếm bao nhiêu |
-| `RunningApps` | đọc | Ứng dụng có đang chạy không |
+| `RunningApps` | đọc | Ứng dụng có đang chạy không, có chương trình nào chạy từ trong một thư mục không |
 | `DiskSpace` | đọc | Ổ đĩa còn trống bao nhiêu, có snapshot không |
 | `Prechecks` | đọc | Cấu hình của công cụ có cho phép xoá an toàn không |
 | `Remover` | ghi | Đưa vào Trash, hoặc xoá thẳng |
