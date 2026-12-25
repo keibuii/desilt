@@ -179,7 +179,7 @@ pub fn clear(approved: &ApprovedPath, fresh: PathFacts, policy: &Policy) -> Resu
 
 ### Task 4: Luật, đóng gói lúc build
 
-**Files:** Create: `crates/core/src/rule.rs`, `crates/core/src/rule/file.rs`, `crates/core/build.rs`, `rules/macos/edge-cache/{rule.toml,fixture.toml}`
+**Files:** Create: `crates/core/src/rule.rs`, `crates/core/src/rule/{types,check,file}.rs`, `crates/core/build.rs`, `rules/macos/edge-cache/{rule.toml,fixture.toml}`
 
 **Interfaces:** Produces:
 
@@ -195,7 +195,7 @@ pub struct Safety { pub running: Vec<String>, pub allow_git: Option<String>, pub
 pub struct RuleText { pub name: String, pub recreated_by: String, pub cost: String, pub after: Option<String> }
 pub struct Evidence { pub source: String, pub verified: Verified }
 pub struct Rule { pub id: RuleId, pub tier: Tier, pub location: Location, pub action: Action, pub safety: Safety, pub text: RuleText, pub evidence: Evidence }
-pub struct OwnerTool { pub program: &'static str, pub ask: &'static [&'static str], pub clean: &'static [&'static str] }
+pub struct OwnerTool { pub program: &'static str, pub ask: &'static [&'static str], pub clean: &'static [&'static str], pub precheck: Option<Precheck> }
 pub const OWNER_TOOLS: [OwnerTool; 4];   // uv, npm, pip3, pnpm: the only commands a rule may name, arguments included
 pub fn parse(folder: &str, toml: &str) -> Result<Rule, RuleError>;   // folder must equal id
 pub fn embedded() -> Vec<Rule>;                                       // sorted by id
@@ -234,11 +234,12 @@ Dạng lệnh: `location.ask = { program = "npm", args = [...], subdir = "_cacac
   - `rejects_an_empty_source_or_running_list`: nguồn phải bắt đầu bằng `https://`.
   - `rejects_a_program_that_is_not_allowed`: `rm`, ở cả `ask` và `command`.
   - `rejects_arguments_that_are_not_allowed`: `npm exec -- rm -rf x`, `uv run x`, thừa hoặc thiếu một tham số, đổi chỗ lệnh hỏi và lệnh dọn. Lệnh và tham số phải khớp đúng một dòng của `OWNER_TOOLS`, nếu không một file luật có thể chạy bất cứ thứ gì.
+  - Luật dạng lệnh phải khai báo đúng `precheck` của công cụ: `uv` thiếu `uv-link-mode-not-symlink` là lỗi, vì dọn cache khi `uv` dùng symlink sẽ làm hỏng gói đã cài. Đường dẫn chỉ gồm ký tự ASCII.
   - `rejects_a_vague_verified_text`: chỉ nhận `pending` hoặc `<ứng dụng> <phiên bản>, macOS <phiên bản>, <YYYY-MM-DD>`.
   - `rejects_wide_patterns`: `{home}/**`, `{home}/*`, `/tmp/x`, `{user_caches}`, `{user_caches}/a*`. Dấu `*` phải đứng riêng thành một cấp, có ít nhất một thư mục có tên đứng trước dưới `{user_caches}` và ít nhất hai dưới `{home}`. `{home}/Library/Caches/...` bị từ chối, phải viết `{user_caches}`.
   - `rejects_a_folder_name_that_differs_from_the_id`
   - `every_embedded_rule_parses`: `embedded()` không rỗng.
-- [ ] **Bước 2:** Chạy, thấy lỗi. **Bước 3:** Viết code. Mọi kiểu ở trên, `RuleError` và `parse` nằm trong `rule/file.rs`, file này không dùng gì khác của crate. `rule.rs` xuất lại chúng và thêm `embedded`, `find`. `build.rs` dùng lại `src/rule/file.rs` qua `#[path]`, đọc `../../rules/macos/*/rule.toml`, gọi cùng phép kiểm tra, rồi ghi bảng `include_str!` vào `OUT_DIR`. Sai thì build thất bại, thông báo gồm tên file và lý do. Có `cargo::rerun-if-changed`.
+- [ ] **Bước 2:** Chạy, thấy lỗi. **Bước 3:** Viết code. `rule/types.rs` chứa các kiểu và `OWNER_TOOLS`, `rule/check.rs` chứa các phép kiểm tra và `RuleError`, `rule/file.rs` chứa kiểu `serde` thô và `parse`. Ba file này chỉ dùng lẫn nhau, không dùng gì khác của crate. `rule.rs` xuất lại chúng và thêm `embedded`, `find`. `build.rs` dùng lại cả ba file qua `#[path]`, đọc `../../rules/macos/*/rule.toml`, gọi cùng phép kiểm tra, rồi ghi bảng `include_str!` vào `OUT_DIR`. Sai thì build thất bại, thông báo gồm tên file và lý do. Có `cargo::rerun-if-changed`.
 - [ ] **Bước 4:** Test qua. Xoá tạm dòng `source` của `edge-cache`: `cargo build` phải thất bại và nêu đúng tên file. Hoàn lại.
 - [ ] **Bước 5:** `fixture.toml` với `must_go` và `must_stay` như ví dụ trong quy ước code. Bộ kiểm tra. Commit `feat(core): embed validated rules at build time`.
 
