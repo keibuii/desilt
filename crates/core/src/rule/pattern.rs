@@ -1,5 +1,7 @@
 //! The checks on the paths a trash rule may name.
 
+use std::ffi::OsStr;
+
 use super::check::{RuleError, refuse};
 use super::types::{Location, OWNER_TOOLS};
 
@@ -16,6 +18,19 @@ pub(super) fn check_paths(paths: Vec<String>) -> Result<Location, RuleError> {
         check_outside_tool_caches(path)?;
     }
     Ok(Location::Paths(paths))
+}
+
+/// Whether one level of a pattern stands for a folder of this name: any name for `*`, a longer
+/// name with that beginning for `name-*`, and else the name itself. ASCII case is ignored, as
+/// macOS does by default.
+pub fn level_matches(level: &str, name: &OsStr) -> bool {
+    let name = name.as_encoded_bytes();
+    let Some(beginning) = level.strip_suffix('*') else {
+        return name.eq_ignore_ascii_case(level.as_bytes());
+    };
+    let goes_on = beginning.is_empty() || name.len() > beginning.len();
+    let start = name.get(..beginning.len());
+    goes_on && start.is_some_and(|start| start.eq_ignore_ascii_case(beginning.as_bytes()))
 }
 
 /// Refuses a pattern that could match more than the folders of one application.
@@ -44,7 +59,7 @@ fn find_pattern_problem(path: &str) -> Option<String> {
     if let Some(problem) = rest.split('/').find_map(find_name_problem) {
         return Some(problem.to_owned());
     }
-    let too_early = rest.split('/').take(named).any(|part| part == "*");
+    let too_early = rest.split('/').take(named).any(|part| part.contains('*'));
     too_early.then(|| format!("`*` may only come after {named} named folder(s) here"))
 }
 
@@ -55,15 +70,22 @@ fn find_name_problem(part: &str) -> Option<&'static str> {
         "" => Some("it has an empty part: remove `//` or the trailing `/`"),
         "." | ".." => Some("`.` and `..` are not allowed"),
         "*" => None,
-        _ if part.contains('*') => {
-            Some("`*` must stand alone for one whole folder level, so `**` is not allowed")
-        }
+        _ if part.contains('*') && !is_beginning(part) => Some(
+            "`*` must stand alone for one whole folder level, or end a name as in `name-*` or \
+             `name_*`, so `**` is not allowed",
+        ),
         _ if part.contains(['{', '}']) => Some("a `{...}` placeholder may only be the first part"),
         _ if part.contains(is_read_by_globs) => {
             Some("a name may not contain control characters, `?`, `[`, `]` or `\\`")
         }
         _ => None,
     }
+}
+
+/// Whether `part` reads `name-*` or `name_*`, with no other `*`.
+fn is_beginning(part: &str) -> bool {
+    let beginning = part.strip_suffix('*');
+    beginning.is_some_and(|text| text.ends_with(['-', '_']) && !text.contains('*'))
 }
 
 /// A trash rule may not reach into a tool's cache: it would pass by the tool's precheck.
@@ -85,7 +107,7 @@ fn check_outside_tool_caches(path: &str) -> Result<(), RuleError> {
 /// Whether `pattern` and `folder` are the same, or one lies inside the other.
 fn overlaps(pattern: &str, folder: &str) -> bool {
     let mut levels = pattern.split('/').zip(folder.split('/'));
-    levels.all(|(part, name)| part == "*" || part.eq_ignore_ascii_case(name))
+    levels.all(|(part, name)| level_matches(part, name.as_ref()))
 }
 
 /// Whether a path below home is in `Library/Caches`, which macOS matches in any letter case.
@@ -100,7 +122,7 @@ mod tests {
     use super::super::file::parse;
     use super::super::file::samples::{COMMAND, TRASH, assert_refused, changed, refusal};
     use super::super::types::Location;
-    use super::overlaps;
+    use super::{level_matches, overlaps};
 
     fn with_path(path: &str) -> String {
         changed(TRASH, "{user_caches}/Microsoft Edge", path)
@@ -166,6 +188,87 @@ mod tests {
             let rule = parse("edge-cache", &with_path(path)).unwrap();
             assert_eq!(rule.location, Location::Paths(vec![path.to_owned()]));
         }
+    }
+
+    #[test]
+    fn accepts_a_level_that_names_the_beginning_of_a_folder() {
+        for path in [
+            "{user_caches}/ms-playwright/chromium-*",
+            "{user_caches}/ms-playwright/chromium_headless_shell-*",
+            "{user_caches}/a/b_*/c",
+            "{home}/.cache/app/v-*",
+        ] {
+            let rule = parse("edge-cache", &with_path(path)).unwrap();
+            assert_eq!(rule.location, Location::Paths(vec![path.to_owned()]));
+        }
+    }
+
+    #[test]
+    fn refuses_every_other_use_of_a_star_and_names_the_allowed_forms() {
+        for name in [
+            "*x",
+            "a*b",
+            "a**",
+            "chromium*",
+            "a-**",
+            "a-*b",
+            "*-",
+            "*-*",
+            "a.*",
+        ] {
+            let path = format!("{{user_caches}}/app/{name}");
+            let message = refusal(TRASH, "{user_caches}/Microsoft Edge", &path);
+            for form in ["one whole folder level", "`name-*`", "`name_*`"] {
+                assert!(message.contains(form), "{path}: {message}");
+            }
+        }
+        for name in ["{x}-*", "a?-*", "[a]_*"] {
+            let path = format!("{{user_caches}}/app/{name}");
+            assert!(parse("edge-cache", &with_path(&path)).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_beginning_may_not_stand_for_a_level_that_has_to_be_named() {
+        for path in [
+            "{user_caches}/ms-*",
+            "{user_caches}/ms-*/x",
+            "{home}/.cache-*/x",
+            "{home}/Library/pnpm-*",
+            "{home}/Library/Cach-*/x",
+        ] {
+            let message = refusal(TRASH, "{user_caches}/Microsoft Edge", path);
+            assert!(message.contains("named folder"), "{path}: {message}");
+        }
+    }
+
+    #[test]
+    fn a_level_matches_the_names_it_stands_for() {
+        let matches = |level, name: &str| level_matches(level, name.as_ref());
+        assert!(matches("*", "anything"));
+        assert!(matches("Cache", "cache"));
+        assert!(!matches("Cache", "Cache2"));
+        for name in ["chromium-1200", "Chromium-x", "chromium-tip-of-tree-1"] {
+            assert!(matches("chromium-*", name), "{name}");
+        }
+        for name in [
+            "chromium-",
+            "chromium",
+            "chromium_1",
+            "mcp-chromium-profile",
+            "",
+        ] {
+            assert!(!matches("chromium-*", name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_rule_that_names_a_beginning_overlaps_only_what_it_can_match() {
+        assert!(overlaps("{home}/a/b-*/c", "{home}/a/B-1"));
+        assert!(overlaps("{home}/a/b-*", "{home}/a/b-1/c"));
+        assert!(!overlaps("{home}/a/b-*", "{home}/a/b"));
+        assert!(!overlaps("{home}/a/b-*", "{home}/a/b-"));
+        assert!(!overlaps("{home}/a/b-*", "{home}/a/c-1"));
     }
 
     #[test]

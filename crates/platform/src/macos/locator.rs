@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use desilt_core::ports::{CacheLocator, PortError};
-use desilt_core::rule::{Location, OwnerCommand};
+use desilt_core::rule::{Location, OwnerCommand, level_matches};
 
 use super::port_error;
 use crate::tools::Tools;
@@ -43,7 +43,7 @@ impl MacLocator {
         Ok(found)
     }
 
-    /// What is there for one pattern. Only a level that is exactly `*` is not literal.
+    /// What is there for one pattern. Only a level with a `*` is not literal.
     fn expand(&self, pattern: &str) -> Result<Vec<PathBuf>, PortError> {
         let (root, below) = self.split_root(pattern)?;
         let mut reached = vec![root];
@@ -92,17 +92,23 @@ fn only_last_path(output: &str) -> Option<PathBuf> {
 
 /// The paths one level below `bases`.
 fn step(bases: Vec<PathBuf>, level: &str) -> Result<Vec<PathBuf>, PortError> {
-    if level != "*" {
+    if !level.contains('*') {
         return Ok(bases.into_iter().map(|base| base.join(level)).collect());
     }
     let mut matched = Vec::new();
     for base in bases {
-        matched.extend(folders_and_links(&base)?);
+        let found = folders_and_links(&base)?.into_iter();
+        matched.extend(found.filter(|path| is_named(path, level)));
     }
     Ok(matched)
 }
 
-/// What a `*` matches in `dir`, sorted. A link is kept, so that the guard refuses it by name.
+fn is_named(path: &Path, level: &str) -> bool {
+    path.file_name()
+        .is_some_and(|name| level_matches(level, name))
+}
+
+/// What a `*` can match in `dir`, sorted. A link is kept, so that the guard refuses it by name.
 fn folders_and_links(dir: &Path) -> Result<Vec<PathBuf>, PortError> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -215,6 +221,20 @@ mod tests {
         symlink(root.join("gone"), root.join("a")).unwrap();
         let found = find(&fake, &["{home}/.cache/app/*"]);
         let expected = ["a", "c", "d"].map(|name| root.join(name));
+        assert_eq!(found, Ok(expected.to_vec()));
+    }
+
+    #[test]
+    fn matches_folders_and_links_by_the_beginning_of_their_name() {
+        let fake = Fakes::new();
+        let root = folder(&fake, ".cache/app");
+        for name in ["v-1", "V-2", "v-", "v", "v_3", "old-v-4", "other"] {
+            folder(&fake, &format!(".cache/app/{name}"));
+        }
+        fs::write(root.join("v-file"), "").unwrap();
+        symlink(root.join("other"), root.join("v-link")).unwrap();
+        let found = find(&fake, &["{home}/.cache/app/v-*"]);
+        let expected = ["V-2", "v-1", "v-link"].map(|name| root.join(name));
         assert_eq!(found, Ok(expected.to_vec()));
     }
 
