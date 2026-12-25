@@ -4,6 +4,8 @@ tier = "rebuild"
 action.command = { program = "uv", args = ["cache", "clean"], partial = false }
 location.ask = { program = "uv", args = ["cache", "dir"] }
 
+# uv's preview feature `centralized-project-envs` keeps the environments of projects in this
+# cache. uv makes them again, but without packages added by hand: one more reason for REBUILD.
 [safety]
 running = ["uv", "uvx"]
 precheck = "uv-link-mode-not-symlink"
