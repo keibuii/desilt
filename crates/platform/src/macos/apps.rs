@@ -697,6 +697,27 @@ mod tests {
         seen(&[fake], name).unwrap()
     }
 
+    /// The installer writes the file that marks a browser as installed last, so what it has
+    /// unpacked may not be removed under it.
+    #[test]
+    fn the_playwright_rule_sees_an_install_under_way() {
+        let rules = desilt_core::rule::embedded();
+        let rule = desilt_core::rule::find(&rules, "playwright-browsers").unwrap();
+        let installer = [
+            "/p/node_modules/.bin/playwright",
+            "/p/node_modules/playwright-core/lib/server/registry/oopBrowserDownload.js",
+            "/p/node_modules/playwright-core/lib/server/registry/oopDownloadBrowserMain.js",
+        ];
+        for script in installer {
+            let fake = Fake {
+                arguments: Ok(vec!["node", script]),
+                ..Fake::program(ELSEWHERE)
+            };
+            let seen = any_running_in(&Table(vec![fake]), ME, &rule.safety.running);
+            assert_eq!(seen, Ok(true), "{script}");
+        }
+    }
+
     #[test]
     fn reads_a_title_written_over_the_arguments() {
         let renamed = ["npm install left-pad", "", "", ""];

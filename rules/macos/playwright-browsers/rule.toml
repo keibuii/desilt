@@ -3,7 +3,7 @@ os = "macos"
 tier = "rebuild"
 action = "trash"
 # Only the browsers. The same folder also holds profiles with logins, of Playwright MCP
-# (`mcp-*-profile`) and of playwright-cli (`daemon`).
+# (`mcp-*-profile`, and `mcp-<browser>-<hash>` from 0.0.34 on) and of playwright-cli (`daemon`).
 location.paths = [
     "{user_caches}/ms-playwright/chromium-*",
     "{user_caches}/ms-playwright/chromium_headless_shell-*",
@@ -13,12 +13,12 @@ location.paths = [
 ]
 
 [safety]
-running = ["chrome-headless-shell", "Google Chrome for Testing.app", "Chromium.app", "Nightly.app", "Playwright.app"]
+running = ["playwright", "oopBrowserDownload", "oopDownloadBrowserMain", "chrome-headless-shell", "Google Chrome for Testing.app", "Chromium.app", "Nightly.app", "Playwright.app"]
 
 [text]
 name = "Playwright browsers"
 recreated_by = "Playwright downloads them again when you ask it to install them"
-cost = "Browser tests do not run until the browsers are installed again"
+cost = "Anything that uses Playwright stops working until each project installs its browsers again"
 after = "npx playwright install"
 
 [evidence]

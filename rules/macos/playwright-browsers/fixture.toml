@@ -10,6 +10,9 @@ must_stay = [
     "Library/Caches/ms-playwright/mcp-chromium-profile/Default/Cookies",
     "Library/Caches/ms-playwright/mcp-firefox-profile/cookies.sqlite",
     "Library/Caches/ms-playwright/mcp-webkit-profile/Cookies.binarycookies",
+    # The name Playwright MCP gives a profile from 0.0.34 on: mcp-<browser>-<hash>.
+    "Library/Caches/ms-playwright/mcp-chrome-1a2b3c4/Default/Cookies",
+    "Library/Caches/ms-playwright/mcp-chromium-1a2b3c4/Default/Cookies",
     "Library/Caches/ms-playwright/daemon/x/ud-y/Default/Cookies",
     "Library/Caches/ms-playwright/.links/x",
     "Library/Caches/ms-playwright-mcp/x",
