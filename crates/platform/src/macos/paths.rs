@@ -1,12 +1,13 @@
 //! Reads the facts about a path, and builds the policy the guard holds them against.
 
 use std::fs::{self, Metadata};
-use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use desilt_core::guard::{FileIdentity, PathFacts, Policy};
 use desilt_core::ports::{PathInspector, PortError};
+
+use super::port_error;
 
 // The lists are part of the program, so that a rule file cannot widen what may be removed.
 // Each entry is relative to home.
@@ -221,14 +222,6 @@ fn identity(metadata: &Metadata) -> FileIdentity {
 fn effective_user() -> u32 {
     // SAFETY: `geteuid` takes nothing, touches no memory and cannot fail.
     unsafe { libc::geteuid() }
-}
-
-fn port_error(error: io::Error) -> PortError {
-    match error.kind() {
-        io::ErrorKind::NotFound => PortError::NotFound,
-        io::ErrorKind::PermissionDenied => PortError::Denied,
-        _ => PortError::Other(error.to_string()),
-    }
 }
 
 #[cfg(test)]
