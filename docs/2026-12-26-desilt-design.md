@@ -147,7 +147,7 @@ verified = "Edge <version>, macOS <version>, <date>"
 Nằm trong code, chạy sau khi luật đã khớp. Luật không thể vượt qua. Từ chối một đường dẫn nếu:
 
 - Nó không nằm trong một thư mục cache đã biết: bên trong `~/Library/Caches` và `~/.cache`, hoặc `~/.npm/_cacache`, `~/Library/pnpm/store`, `~/.cargo/registry/cache`, `~/.cargo/registry/src`. Danh sách này nằm trong code. Cache mà người dùng đã chuyển sang chỗ khác thì chỉ hiển thị, không xoá. (Thêm ngày 2026-12-26, khi viết chốt chặn: danh sách cấm không thể kể hết những chỗ quan trọng như mã nguồn, Dropbox hay `~/.aws`.)
-- Nó trùng, nằm trong, hoặc **chứa** một vị trí được bảo vệ: Documents, Desktop, Downloads, Pictures, Movies, Music, iCloud Drive, `Library/CloudStorage`, Keychains, Mail, Messages, `.ssh`, `.gnupg`, và `Library/Application Support`.
+- Nó trùng, nằm trong, hoặc **chứa** một vị trí được bảo vệ: Documents, Desktop, Downloads, Pictures, Movies, Music, iCloud Drive, `Library/CloudStorage`, Keychains, Mail, Messages, `.ssh`, `.gnupg`, và `Library/Application Support`. Kèm hai chỗ có dữ liệu thật nằm trong thư mục cache: `~/Library/Caches/JetBrains` và `~/.cache/huggingface/token`.
 - Nó là thư mục home, hoặc nằm ngoài home.
 - Nó hoặc một thư mục cha bên dưới home là symlink.
 - Nó nằm ở ổ đĩa khác hoặc thuộc về người dùng khác.
