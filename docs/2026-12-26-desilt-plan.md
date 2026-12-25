@@ -414,7 +414,7 @@ if !has_edited_clone { assert!(freed.abs_diff(predicted.likely.0) <= max(4 * MIB
 
 | `Hold` | `reason` trong JSON | Câu in ra |
 |---|---|---|
-| `AppRunning` | `app_running` | `skipped while <tên trong running, bỏ .app, nối bằng " or "> is running` |
+| `AppRunning` | `app_running` | `skipped while <tên trong running, bỏ .app, nối bằng " or "> is running`, quá ba tên thì `skipped while <tên đầu> or a related program is running` |
 | `InUse` | `in_use` | `skipped while a program runs from this folder` |
 | `Refused` | `refused` | theo từng lý do: `Protected` là `skipped: this folder is protected`, `Symlink` là `skipped: it is a link to another place`, `ContainsRepository` là `skipped: it holds a Git repository`, các lý do khác tương tự |
 | `Unreadable` | `unreadable` | `skipped: N entries inside could not be read`, không có số đếm thì `skipped: not everything in it could be read` |
@@ -464,7 +464,7 @@ if !has_edited_clone { assert!(freed.abs_diff(predicted.likely.0) <= max(4 * MIB
 | `pip-cache` | safe | hỏi `pip3 cache dir` | `pip3 cache purge` | `pip3`, `pip` |
 | `pnpm-store` | safe | hỏi `pnpm store path` | `pnpm store prune`, `partial = true` | `pnpm`, `pn`, `pnpx`, `pnx` |
 | `cargo-registry` | safe | `{home}/.cargo/registry/cache`, `{home}/.cargo/registry/src` | trash | `cargo`, `rust-analyzer` |
-| `playwright-browsers` | rebuild | `{user_caches}/ms-playwright/` với `chromium-*`, `chromium_headless_shell-*`, `firefox-*`, `webkit-*`, `ffmpeg-*` | trash, `after = "npx playwright install"` | `chrome-headless-shell`, `Google Chrome for Testing.app`, `Chromium.app`, `Nightly.app`, `Playwright.app` |
+| `playwright-browsers` | rebuild | `{user_caches}/ms-playwright/` với `chromium-*`, `chromium_headless_shell-*`, `firefox-*`, `webkit-*`, `ffmpeg-*` | trash, `after = "npx playwright install"` | `playwright`, `oopBrowserDownload`, `oopDownloadBrowserMain`, `chrome-headless-shell`, `Google Chrome for Testing.app`, `Chromium.app`, `Nightly.app`, `Playwright.app` |
 
 Một cấp thư mục trong luật được viết là `tên-*`: phần đầu cố định, kết thúc bằng `-` hoặc `_`, rồi một dấu `*` ở cuối. Nhờ vậy luật Playwright chỉ lấy trình duyệt, không lấy hồ sơ đã đăng nhập nằm cạnh đó (`mcp-*-profile`, `daemon/`).
 

@@ -139,7 +139,7 @@ verified = "Edge <version>, macOS <version>, <date>"
 - `action` là `trash` hoặc `command`. Với `command`, luật khai báo chương trình và tham số cố định. Danh sách lệnh được phép, **gồm cả tham số**, nằm trong code. File luật chỉ chọn một lệnh trong danh sách đó, không tự đặt ra lệnh mới.
 - Luật `command` dùng `location.ask` thay cho `location.paths`: lệnh hỏi chính công cụ đó xem cache đang ở đâu (ví dụ `uv cache dir`). Chốt chặn và phép tính dung lượng chạy trên đường dẫn trả về, không chạy trên đường dẫn đoán. Không hỏi được, hoặc chốt chặn từ chối, thì mục đó chỉ hiển thị.
 - Luật có thể khai báo `precheck`, tên của một phép kiểm tra viết sẵn trong code. Không đạt thì mục đó chỉ hiển thị.
-- `paths` chỉ cho `*` trong một cấp thư mục, không cho `**`.
+- `paths` chỉ cho `*` thay cho cả một cấp thư mục, hoặc ở cuối một phần đầu cố định kết thúc bằng `-` hay `_`, ví dụ `chromium-*`. Không cho `**`, và không cho `*` ở chỗ khác trong tên.
 - Luật được đóng gói lúc build. Bản 1 không tải luật từ mạng và không đọc luật do người dùng tự viết, vì một luật xấu tương đương với một lệnh xoá từ xa.
 
 ### 5.2 Chốt chặn an toàn
