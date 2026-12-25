@@ -23,6 +23,11 @@ const PAUSE: Duration = Duration::from_millis(2);
 /// Programs that run a script, so that their own name tells nothing. So does every name that
 /// begins with `python` or `pypy`.
 const INTERPRETERS: [&str; 3] = ["node", "bun", "deno"];
+/// The one variable of an environment that is read. The `python` of a framework build, as those
+/// of Homebrew, python.org and Apple are, starts `Python.app` in its own place with that path
+/// as argument 0, and only keeps in this variable how it was run: CPython, `Mac/Tools/pythonw.c`.
+/// So a python run from an environment in a cache shows the cache nowhere else.
+const LAUNCHER: &[u8] = b"__PYVENV_LAUNCHER__=";
 
 /// The processes of this Mac.
 ///
@@ -41,7 +46,8 @@ const INTERPRETERS: [&str; 3] = ["node", "bun", "deno"];
 ///
 /// A process works from inside a folder when the file it runs is in it. A process of this user
 /// also does when the path it was run from is in it, or one of its arguments holds the path of
-/// the folder. The environment is not looked at. The folders are compared as they are given, so
+/// the folder. A framework python names the path it was run from in `__PYVENV_LAUNCHER__`; no
+/// other part of the environment is looked at. The folders are compared as they are given, so
 /// a process is not seen when it uses another spelling of the path, as through a link, or a
 /// relative path, or only has a file in the folder open. Nor is it when it has written over the
 /// arguments that named the folder and was not run from inside. The process that asks is left
@@ -236,10 +242,12 @@ impl Search<'_> {
         };
         // A link in the folder that leads out of it shows here, whatever the arguments became.
         // Test: sees_a_program_by_the_path_it_was_run_from.
-        let run_from = Path::new(OsStr::from_bytes(line.path));
+        let mut run_from = std::iter::once(line.path).chain(line.launchers());
         let mut arguments = line.arguments.iter();
-        Ok(folders::lies_in(run_from, folders)
-            || arguments.any(|one| folders::names_one_of(one, folders)))
+        Ok(
+            run_from.any(|path| folders::lies_in(Path::new(OsStr::from_bytes(path)), folders))
+                || arguments.any(|one| folders::names_one_of(one, folders)),
+        )
     }
 
     /// How `pid` was run, read into `buffer`. `None` when the process can be passed over.
@@ -320,6 +328,17 @@ struct CommandLine<'a> {
     /// The path of the executable as it was run, with its links not followed.
     path: &'a [u8],
     arguments: Vec<&'a [u8]>,
+    /// All that follows the path: the arguments and then the environment.
+    after_path: &'a [u8],
+}
+
+impl<'a> CommandLine<'a> {
+    /// The values of [`LAUNCHER`]. Looked for among the arguments too, as where they end is not
+    /// certain.
+    fn launchers(&self) -> impl Iterator<Item = &'a [u8]> {
+        let entries = self.after_path.split(|&byte| byte == 0);
+        entries.filter_map(|entry| entry.strip_prefix(LAUNCHER))
+    }
 }
 
 /// Reads what `KERN_PROCARGS2` returns: the count, the path of the executable,
@@ -328,6 +347,10 @@ struct CommandLine<'a> {
 ///
 /// A program may write over this area, as `node` does for `process.title`, so the count is only
 /// an upper limit.
+///
+/// Some of the environment can be counted as arguments, which only holds more caches. An empty
+/// first argument is taken for padding, so the count reaches one entry further. A title that
+/// fills the whole area has a single zero after it, and then the environment.
 fn parse_arguments(raw: &[u8]) -> Option<CommandLine<'_>> {
     let (count, rest) = raw.split_first_chunk()?;
     let count = usize::try_from(i32::from_ne_bytes(*count)).unwrap_or(0);
@@ -340,6 +363,7 @@ fn parse_arguments(raw: &[u8]) -> Option<CommandLine<'_>> {
     Some(CommandLine {
         path,
         arguments: without_zero.take(count).collect(),
+        after_path: rest,
     })
 }
 
@@ -588,6 +612,8 @@ mod tests {
         arguments: Result<Vec<&'static str>, i32>,
         /// The path that is kept in front of the arguments.
         run_as: &'static str,
+        /// One more entry of the environment, after the others.
+        environment: &'static str,
     }
 
     const ELSEWHERE: &str = "/usr/local/bin/node";
@@ -599,6 +625,7 @@ mod tests {
                 info: Ok((ME, "")),
                 arguments: Ok(Vec::new()),
                 run_as: ELSEWHERE,
+                environment: "",
             }
         }
     }
@@ -635,6 +662,8 @@ mod tests {
             let arguments = fake.arguments.clone();
             let arguments = arguments.map_err(io::Error::from_raw_os_error)?;
             *buffer = raw_run_as(fake.run_as, &arguments);
+            buffer.extend(fake.environment.as_bytes());
+            buffer.push(0);
             Ok(())
         }
     }
@@ -707,6 +736,7 @@ mod tests {
         let bare = CommandLine {
             path: b"/bin/x",
             arguments: Vec::new(),
+            after_path: b"\0\0",
         };
         assert_eq!(parse_arguments(b"\x05\0\0\0/bin/x\0\0"), Some(bare));
     }
@@ -795,6 +825,7 @@ mod tests {
             info: Ok((ME, process)),
             arguments: Ok(Vec::new()),
             run_as: ELSEWHERE,
+            environment: "",
         };
         let analyzer = [gone("rust-analyzer-2026-12-21")];
         assert_eq!(seen(&analyzer, "rust-analyzer"), Ok(true));
@@ -809,6 +840,7 @@ mod tests {
             info: Ok((ME, "Google Chrome")),
             arguments: Ok(Vec::new()),
             run_as: ELSEWHERE,
+            environment: "",
         };
         assert_eq!(
             seen(std::slice::from_ref(&gone), "Google Chrome.app"),
@@ -830,6 +862,7 @@ mod tests {
             info,
             arguments: Err(libc::EINVAL),
             run_as: ELSEWHERE,
+            environment: "",
         };
         let fakes = [
             unreadable(libc::ESRCH, Err(libc::ESRCH)),
@@ -856,6 +889,7 @@ mod tests {
             info: Ok((ME, "x")),
             arguments: Ok(Vec::new()),
             run_as: ELSEWHERE,
+            environment: "",
         };
         let silent = Fake {
             arguments: Err(libc::EINVAL),
@@ -866,6 +900,7 @@ mod tests {
             info: Err(libc::EIO),
             arguments: Ok(Vec::new()),
             run_as: ELSEWHERE,
+            environment: "",
         };
         // A sandbox that hides other processes answers so for those of this user too.
         let sandboxed = Fake {
@@ -873,6 +908,7 @@ mod tests {
             info: Err(libc::EPERM),
             arguments: Ok(Vec::new()),
             run_as: ELSEWHERE,
+            environment: "",
         };
         let unnamed = Fake {
             info: Err(libc::EIO),
@@ -927,24 +963,65 @@ mod tests {
     /// Set for the run of this test binary that only waits.
     const WAITING: &str = "DC_TEST_WAITING";
 
-    #[test]
+    /// Waits for input, and says so, when this run is to do only that.
+    fn waited_as_asked() -> bool {
+        if std::env::var_os(WAITING).is_none() {
+            return false;
+        }
+        io::stdin().read_line(&mut String::new()).unwrap();
+        true
+    }
+
+    /// `program`, a name of this test binary, to run `test` again and only wait. Its first
+    /// argument is not its path.
     #[expect(clippy::disallowed_methods, reason = "runs this test again, to wait")]
+    fn waiting(program: &Path, test: &str) -> Command {
+        let mut command = Command::new(program);
+        let name = format!("macos::apps::tests::{test}");
+        command.arg0("waiting").args(["--exact", &name]);
+        command.env(WAITING, "1");
+        command
+    }
+
+    /// Started through a link, so that only the path of its file leads where this binary is.
+    #[test]
     fn sees_a_program_inside_the_folder() {
-        if std::env::var_os(WAITING).is_some() {
-            io::stdin().read_line(&mut String::new()).unwrap();
+        if waited_as_asked() {
             return;
         }
         let own = std::env::current_exe().unwrap();
-        let name = "macos::apps::tests::sees_a_program_inside_the_folder";
-        let mut again = Command::new(&own);
-        // Under another name, so that only the path of its file tells where it is.
-        again
-            .arg0("waiting")
-            .args(["--exact", name])
-            .env(WAITING, "1");
-        let _waiting = Started::spawn(&mut again);
+        let folder = tempfile::tempdir().unwrap();
+        let link = folder.path().join("linked");
+        symlink(&own, &link).unwrap();
+        let mut command = waiting(&link, "sees_a_program_inside_the_folder");
 
-        assert!(runs_from(own.parent().unwrap()));
+        let child = Started::spawn(&mut command);
+
+        // Asked of this one process, as others of the binary may be running.
+        let table = Search {
+            table: &System,
+            user: effective_user(),
+        };
+        let folders = [own.parent().unwrap().to_owned()];
+        let pid = child.0.id() as i32;
+        assert!(table.runs_from(pid, &folders, &mut Vec::new()).unwrap());
+    }
+
+    /// As the python of a framework build, started from an environment in a cache: its file,
+    /// the path it was run from and its arguments are all elsewhere.
+    #[test]
+    fn sees_a_launcher_named_in_the_environment() {
+        if waited_as_asked() {
+            return;
+        }
+        let own = std::env::current_exe().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let mut command = waiting(&own, "sees_a_launcher_named_in_the_environment");
+        command.env("__PYVENV_LAUNCHER__", folder.path().join("bin/python"));
+
+        let _child = Started::spawn(&mut command);
+
+        assert!(runs_from(folder.path()));
     }
 
     /// As a tool that `uvx` installed does: its python is a link to one elsewhere.
@@ -1112,6 +1189,49 @@ mod tests {
         assert_eq!(seen(&[fake], "npm"), Ok(false));
     }
 
+    /// A framework python, outside, that was run as `launcher` says.
+    fn launched(arguments: &[&'static str], environment: &'static str) -> Fake {
+        Fake {
+            environment,
+            ..given(arguments)
+        }
+    }
+
+    const IN_UV: &str = "__PYVENV_LAUNCHER__=/x/uv/bin/python";
+
+    #[test]
+    fn matches_the_launcher_of_a_framework_python() {
+        let running = launched(&["/y/Python", "-c", "serve()"], IN_UV);
+        assert_eq!(inside(running, "/x/uv"), Ok(true));
+        let renamed = launched(&["serving requests", "", ""], IN_UV);
+        assert_eq!(inside(renamed, "/x/uv"), Ok(true));
+    }
+
+    #[test]
+    fn matches_the_launcher_variable_and_no_other() {
+        for environment in [
+            "__PYVENV_LAUNCHER__=/x/uv-old/bin/python",
+            "VIRTUAL_ENV=/x/uv/bin/python",
+            "OLD__PYVENV_LAUNCHER__=/x/uv/bin/python",
+        ] {
+            let found = inside(launched(&["/y/Python"], environment), "/x/uv");
+            assert_eq!(found, Ok(false), "{environment}");
+        }
+        let other = Fake {
+            info: Ok((ME + 1, "")),
+            ..launched(&["/y/Python"], IN_UV)
+        };
+        assert_eq!(inside(other, "/x/uv"), Ok(false));
+    }
+
+    // Padding and an empty first argument look alike, so the count reaches one entry further.
+    #[test]
+    fn counts_an_entry_of_the_environment_after_an_empty_first_argument() {
+        let line = raw(&["", "x"]);
+        let found = parse_arguments(&line).unwrap().arguments;
+        assert_eq!(found, [&b"x"[..], b"npm=environment"]);
+    }
+
     #[test]
     fn does_not_match_the_environment() {
         // What `raw` puts after the arguments.
@@ -1153,6 +1273,7 @@ mod tests {
             info: Err(libc::EIO),
             arguments: Ok(Vec::new()),
             run_as: ELSEWHERE,
+            environment: "",
         };
         let table = Table(vec![odd]);
         assert_eq!(any_running_from_in(&table, ME, NOBODY, &[]), Ok(false));
@@ -1165,6 +1286,7 @@ mod tests {
             info: Err(libc::EIO),
             arguments: Ok(Vec::new()),
             run_as: ELSEWHERE,
+            environment: "",
         };
         assert_eq!(any_running_in(&Table(vec![odd]), ME, &[]), Ok(false));
     }
