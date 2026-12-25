@@ -1,6 +1,6 @@
 //! The checks on the single values of a rule, and why one is refused.
 
-use super::types::{Action, Location, OWNER_TOOLS, OwnerCommand, OwnerTool, Verified};
+use super::types::{Action, Location, OWNER_TOOLS, OwnerCommand, OwnerTool, Precheck, Verified};
 
 /// What a `location.paths` entry may start with, and how many folders it must name after that
 /// before the first `*`.
@@ -48,6 +48,11 @@ pub(super) fn checked_paths(paths: Vec<String>) -> Result<Location, RuleError> {
 
 /// Refuses a pattern that could match more than the folders of one application.
 fn check_pattern(path: &str) -> Result<(), RuleError> {
+    // macOS folds some other letters into ASCII ones, such as the long s in `Cache\u{17f}`.
+    if !path.is_ascii() {
+        let reason = format!("has {path:?}, but a path may only use ASCII characters");
+        return Err(invalid("location.paths", reason));
+    }
     if path.strip_prefix("{home}/").is_some_and(is_in_caches) {
         let reason = format!("has {path:?}: use `{{user_caches}}` for `~/Library/Caches`");
         return Err(invalid("location.paths", reason));
@@ -88,6 +93,10 @@ fn is_folder_name(part: &str) -> bool {
 }
 
 pub(super) fn check_subdir(subdir: Option<&str>) -> Result<(), RuleError> {
+    if subdir.is_some_and(|subdir| !subdir.is_ascii()) {
+        let reason = "may only use ASCII characters";
+        return Err(invalid("location.ask.subdir", reason));
+    }
     let stays_inside = |subdir: &str| subdir.split('/').all(is_folder_name);
     if subdir.is_none_or(stays_inside) {
         return Ok(());
@@ -143,6 +152,38 @@ fn same_program(cleans: &str, asked: &str) -> Result<(), RuleError> {
     }
     let reason = format!("is \"{cleans}\" but must be \"{asked}\", as in `location.ask.program`");
     Err(invalid("action.command.program", reason))
+}
+
+/// A rule declares exactly the precheck of the tool it names, and a trash rule none.
+pub(super) fn check_precheck(
+    location: &Location,
+    declared: Option<Precheck>,
+) -> Result<(), RuleError> {
+    let required = match location {
+        Location::Paths(_) => None,
+        Location::Ask { command, .. } => OWNER_TOOLS
+            .iter()
+            .find(|tool| tool.program == command.program)
+            .and_then(|tool| tool.precheck),
+    };
+    if declared == required {
+        return Ok(());
+    }
+    let reason = match required {
+        Some(check) => format!(
+            "is required for this tool: add `precheck = \"{}\"`",
+            precheck_name(check)
+        ),
+        None => "must be removed: this rule's way of cleaning has no precheck".to_owned(),
+    };
+    Err(invalid("safety.precheck", reason))
+}
+
+/// How a rule file spells a precheck.
+fn precheck_name(check: Precheck) -> &'static str {
+    match check {
+        Precheck::UvLinkModeNotSymlink => "uv-link-mode-not-symlink",
+    }
 }
 
 pub(super) fn check_source(source: &str) -> Result<(), RuleError> {
@@ -224,7 +265,7 @@ pub(super) fn filled_list(
 mod tests {
     use super::super::file::parse;
     use super::super::file::samples::{COMMAND, TRASH, assert_refused, changed, refusal};
-    use super::super::types::{Location, OWNER_TOOLS, Verified};
+    use super::super::types::{Location, OWNER_TOOLS, Precheck, Verified};
 
     fn with_path(path: &str) -> String {
         changed(TRASH, "{user_caches}/Microsoft Edge", path)
@@ -263,6 +304,8 @@ mod tests {
         assert!(refusal(COMMAND, ask.0, ask.1).contains("uv, npm, pip3, pnpm"));
     }
 
+    const UV_PRECHECK: &str = "precheck = \"uv-link-mode-not-symlink\"\n";
+
     fn command_rule(program: &str, ask: &str, clean: &str) -> String {
         let list = |words: &str| format!("{:?}", words.split(' ').collect::<Vec<_>>());
         let (ask, clean) = (list(ask), list(clean));
@@ -273,11 +316,15 @@ mod tests {
             "program = \"npm\", args = [\"config\", \"get\", \"cache\"]",
             &format!("program = \"{program}\", args = {ask}"),
         );
-        changed(
+        let rule = changed(
             &rule,
             "program = \"npm\", args = [\"cache\", \"clean\", \"--force\"]",
             &format!("program = \"{program}\", args = {clean}"),
-        )
+        );
+        match program {
+            "uv" => changed(&rule, "[safety]\n", &format!("[safety]\n{UV_PRECHECK}")),
+            _ => rule,
+        }
     }
 
     #[test]
@@ -327,6 +374,51 @@ mod tests {
         );
         let ask = refusal(COMMAND, "\"get\", ", "");
         assert!(ask.contains("[\"config\", \"get\", \"cache\"]"), "{ask}");
+    }
+
+    #[test]
+    fn a_command_rule_declares_the_precheck_of_its_tool() {
+        let uv = command_rule("uv", "cache dir", "cache clean");
+        let rule = parse("npm-cache", &uv).unwrap();
+        assert_eq!(rule.safety.precheck, Some(Precheck::UvLinkModeNotSymlink));
+
+        let without = changed(&uv, UV_PRECHECK, "");
+        let message = parse("npm-cache", &without).unwrap_err().to_string();
+        assert!(message.contains("safety.precheck"), "{message}");
+        let line = "add `precheck = \"uv-link-mode-not-symlink\"`";
+        assert!(message.contains(line), "{message}");
+
+        for (program, ask, clean) in [
+            ("npm", "config get cache", "cache clean --force"),
+            ("pip3", "cache dir", "cache purge"),
+            ("pnpm", "store path", "store prune"),
+        ] {
+            let rule = command_rule(program, ask, clean);
+            let with = changed(&rule, "[safety]\n", &format!("[safety]\n{UV_PRECHECK}"));
+            let message = parse("npm-cache", &with).expect_err(program).to_string();
+            assert!(message.contains("safety.precheck"), "{program}: {message}");
+        }
+    }
+
+    #[test]
+    fn a_trash_rule_declares_no_precheck() {
+        let with = format!("[safety]\n{UV_PRECHECK}");
+        assert_refused(TRASH, "safety.precheck", &[("[safety]\n", &with)]);
+    }
+
+    #[test]
+    fn rejects_a_path_that_is_not_ascii() {
+        for path in [
+            "{home}/Library/Cache\u{17f}/*",
+            "{home}/Library/Cache\u{17f}/Firefox",
+            "{user_caches}/Caf\u{e9}",
+        ] {
+            let message = refusal(TRASH, "{user_caches}/Microsoft Edge", path);
+            assert!(message.contains("location.paths"), "{path}: {message}");
+            assert!(message.contains("ASCII"), "{path}: {message}");
+        }
+        let subdir = ("subdir = \"_cacache\"", "subdir = \"_cach\u{e9}\"");
+        assert_refused(COMMAND, "location.ask.subdir", &[subdir]);
     }
 
     #[test]

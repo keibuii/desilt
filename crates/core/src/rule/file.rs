@@ -6,8 +6,8 @@
 use serde::Deserialize;
 
 use super::check::{
-    RuleError, check_identity, check_pairing, check_source, check_subdir, checked_paths, filled,
-    filled_if_present, filled_list, invalid, owner_command, verified,
+    RuleError, check_identity, check_pairing, check_precheck, check_source, check_subdir,
+    checked_paths, filled, filled_if_present, filled_list, invalid, owner_command, verified,
 };
 use super::types::{Action, Evidence, Location, Precheck, Rule, RuleId, RuleText, Safety, Tier};
 
@@ -93,12 +93,14 @@ pub fn parse(folder: &str, toml: &str) -> Result<Rule, RuleError> {
     let location = location(raw.location)?;
     let action = action(raw.action)?;
     check_pairing(&location, &action)?;
+    let safety = safety(raw.safety)?;
+    check_precheck(&location, safety.precheck)?;
     Ok(Rule {
         id: RuleId(raw.id),
         tier: tier(raw.tier),
         location,
         action,
-        safety: safety(raw.safety)?,
+        safety,
         text: text(raw.text)?,
         evidence: evidence(raw.evidence)?,
     })
@@ -224,7 +226,6 @@ location.ask = { program = "npm", args = ["config", "get", "cache"], subdir = "_
 [safety]
 running = ["npm"]
 allow_git = "npm keeps clones of git dependencies here"
-precheck = "uv-link-mode-not-symlink"
 
 [text]
 name = "npm cache"
@@ -309,7 +310,7 @@ mod tests {
         assert_eq!(rule.tier, Tier::Rebuild);
         assert_eq!(rule.location, ask);
         assert_eq!(rule.action, clean);
-        assert_eq!(rule.safety.precheck, Some(Precheck::UvLinkModeNotSymlink));
+        assert_eq!(rule.safety.precheck, None);
         assert!(rule.safety.allow_git.is_some());
         assert_eq!(rule.text.after.as_deref(), Some("Nothing else to do"));
         let tried = "npm 11, macOS 27, 2026-12-26".to_owned();

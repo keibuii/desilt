@@ -6,6 +6,8 @@ pub struct OwnerTool {
     pub program: &'static str,
     pub ask: &'static [&'static str],
     pub clean: &'static [&'static str],
+    /// What a rule for this tool must declare, because cleaning is not safe without it.
+    pub precheck: Option<Precheck>,
 }
 
 /// Everything a rule can make this program execute. A rule file cannot extend it.
@@ -14,21 +16,25 @@ pub const OWNER_TOOLS: [OwnerTool; 4] = [
         program: "uv",
         ask: &["cache", "dir"],
         clean: &["cache", "clean"],
+        precheck: Some(Precheck::UvLinkModeNotSymlink),
     },
     OwnerTool {
         program: "npm",
         ask: &["config", "get", "cache"],
         clean: &["cache", "clean", "--force"],
+        precheck: None,
     },
     OwnerTool {
         program: "pip3",
         ask: &["cache", "dir"],
         clean: &["cache", "purge"],
+        precheck: None,
     },
     OwnerTool {
         program: "pnpm",
         ask: &["store", "path"],
         clean: &["store", "prune"],
+        precheck: None,
     },
 ];
 
