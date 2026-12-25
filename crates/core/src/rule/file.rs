@@ -1,14 +1,15 @@
 //! The format of a rule file.
 //!
-//! `build.rs` compiles this file, `check` and `types` too, so that a bad rule fails the build.
+//! `build.rs` compiles this file and its siblings `check`, `pattern` and `types` too, so that a bad rule fails the build.
 //! They may therefore use each other, through `super`, and nothing else from this crate.
 
 use serde::Deserialize;
 
 use super::check::{
-    RuleError, check_identity, check_pairing, check_precheck, check_source, check_subdir,
-    checked_paths, filled, filled_if_present, filled_list, invalid, owner_command, verified,
+    RuleError, check_identity, check_pairing, check_source, check_tool_facts, filled,
+    filled_if_present, filled_list, invalid, owner_command, verified,
 };
+use super::pattern::checked_paths;
 use super::types::{Action, Evidence, Location, Precheck, Rule, RuleId, RuleText, Safety, Tier};
 
 #[derive(Deserialize)]
@@ -94,7 +95,7 @@ pub fn parse(folder: &str, toml: &str) -> Result<Rule, RuleError> {
     let action = action(raw.action)?;
     check_pairing(&location, &action)?;
     let safety = safety(raw.safety)?;
-    check_precheck(&location, safety.precheck)?;
+    check_tool_facts(&location, &action, safety.precheck)?;
     Ok(Rule {
         id: RuleId(raw.id),
         tier: tier(raw.tier),
@@ -127,7 +128,6 @@ fn location(raw: RawLocation) -> Result<Location, RuleError> {
 fn asked_location(raw: RawAsk) -> Result<Location, RuleError> {
     let fields = ["location.ask.program", "location.ask.args"];
     let command = owner_command(fields, raw.program, raw.args, |tool| tool.ask)?;
-    check_subdir(raw.subdir.as_deref())?;
     Ok(Location::Ask {
         command,
         subdir: raw.subdir,

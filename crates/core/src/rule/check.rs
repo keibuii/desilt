@@ -2,10 +2,6 @@
 
 use super::types::{Action, Location, OWNER_TOOLS, OwnerCommand, OwnerTool, Precheck, Verified};
 
-/// What a `location.paths` entry may start with, and how many folders it must name after that
-/// before the first `*`.
-const PATH_ROOTS: [(&str, usize); 2] = [("{home}/", 2), ("{user_caches}/", 1)];
-
 /// Why a rule file is refused.
 #[derive(Debug, thiserror::Error)]
 pub enum RuleError {
@@ -36,74 +32,13 @@ pub(super) fn check_identity(folder: &str, id: &str, os: &str) -> Result<(), Rul
     Ok(())
 }
 
-pub(super) fn checked_paths(paths: Vec<String>) -> Result<Location, RuleError> {
-    if paths.is_empty() {
-        return Err(invalid("location.paths", "needs at least one path"));
-    }
-    for path in &paths {
-        check_pattern(path)?;
-    }
-    Ok(Location::Paths(paths))
-}
-
-/// Refuses a pattern that could match more than the folders of one application.
-fn check_pattern(path: &str) -> Result<(), RuleError> {
-    // macOS folds some other letters into ASCII ones, such as the long s in `Cache\u{17f}`.
-    if !path.is_ascii() {
-        let reason = format!("has {path:?}, but a path may only use ASCII characters");
-        return Err(invalid("location.paths", reason));
-    }
-    if path.strip_prefix("{home}/").is_some_and(is_in_caches) {
-        let reason = format!("has {path:?}: use `{{user_caches}}` for `~/Library/Caches`");
-        return Err(invalid("location.paths", reason));
-    }
-    let below_root = PATH_ROOTS
-        .iter()
-        .find_map(|(root, named)| Some((path.strip_prefix(root)?, *named)));
-    let narrow = below_root.is_some_and(|(rest, named)| {
-        let all_allowed = rest.split('/').all(is_pattern_part);
-        all_allowed && rest.split('/').take(named).all(|part| part != "*")
-    });
-    if narrow {
-        return Ok(());
-    }
-    let reason = format!(
-        "has \"{path}\", but a path must start with `{{home}}/` or `{{user_caches}}/`. `*` may \
-         stand for one whole folder level, after two named folders under `{{home}}` or one under \
-         `{{user_caches}}`. `**`, `.`, `..`, empty parts, a trailing `/` and other `{{...}}` \
-         placeholders are not allowed"
-    );
-    Err(invalid("location.paths", reason))
-}
-
-/// Whether a path below home is in `Library/Caches`, which macOS matches in any letter case.
-fn is_in_caches(below_home: &str) -> bool {
-    let mut parts = below_home.split('/');
-    let mut next_is = |name| parts.next().is_some_and(|p| p.eq_ignore_ascii_case(name));
-    next_is("Library") && next_is("Caches")
-}
-
-fn is_pattern_part(part: &str) -> bool {
-    part == "*" || is_folder_name(part)
-}
-
-/// Whether `part` names exactly one folder, with nothing to expand.
-fn is_folder_name(part: &str) -> bool {
-    !matches!(part, "" | "." | "..") && !part.contains(['*', '{', '}'])
-}
-
-pub(super) fn check_subdir(subdir: Option<&str>) -> Result<(), RuleError> {
-    if subdir.is_some_and(|subdir| !subdir.is_ascii()) {
-        let reason = "may only use ASCII characters";
-        return Err(invalid("location.ask.subdir", reason));
-    }
-    let stays_inside = |subdir: &str| subdir.split('/').all(is_folder_name);
-    if subdir.is_none_or(stays_inside) {
-        return Ok(());
-    }
-    let reason = "must be a relative path such as `_cacache`, without `*`, `.`, `..`, \
-                  empty parts, a trailing `/` or `{...}`";
-    Err(invalid("location.ask.subdir", reason))
+fn find_tool(field: &'static str, program: &str) -> Result<OwnerTool, RuleError> {
+    let tool = OWNER_TOOLS.into_iter().find(|tool| tool.program == program);
+    tool.ok_or_else(|| {
+        let programs = OWNER_TOOLS.map(|tool| tool.program).join(", ");
+        let reason = format!("is \"{program}\", but only these may run: {programs}");
+        invalid(field, reason)
+    })
 }
 
 /// Accepts only the arguments that `allowed` picks from the tool's entry in [`OWNER_TOOLS`].
@@ -115,12 +50,8 @@ pub(super) fn owner_command(
     allowed: fn(&OwnerTool) -> &'static [&'static str],
 ) -> Result<OwnerCommand, RuleError> {
     let [program_field, args_field] = fields;
-    let Some(tool) = OWNER_TOOLS.iter().find(|tool| tool.program == program) else {
-        let programs = OWNER_TOOLS.map(|tool| tool.program).join(", ");
-        let reason = format!("is \"{program}\", but only these may run: {programs}");
-        return Err(invalid(program_field, reason));
-    };
-    let expected = allowed(tool);
+    let tool = find_tool(program_field, &program)?;
+    let expected = allowed(&tool);
     if args != expected {
         let reason = format!("is {args:?}, but for {program} it must be {expected:?}");
         return Err(invalid(args_field, reason));
@@ -154,18 +85,26 @@ fn same_program(cleans: &str, asked: &str) -> Result<(), RuleError> {
     Err(invalid("action.command.program", reason))
 }
 
-/// A rule declares exactly the precheck of the tool it names, and a trash rule none.
-pub(super) fn check_precheck(
+/// A command rule states exactly what its tool needs, and a trash rule names no precheck.
+pub(super) fn check_tool_facts(
     location: &Location,
-    declared: Option<Precheck>,
+    action: &Action,
+    precheck: Option<Precheck>,
 ) -> Result<(), RuleError> {
-    let required = match location {
-        Location::Paths(_) => None,
-        Location::Ask { command, .. } => OWNER_TOOLS
-            .iter()
-            .find(|tool| tool.program == command.program)
-            .and_then(|tool| tool.precheck),
-    };
+    match (location, action) {
+        (Location::Ask { command, subdir }, Action::Command { partial, .. }) => {
+            let tool = find_tool("location.ask.program", &command.program)?;
+            check_precheck(tool.precheck, precheck)?;
+            check_subdir(tool.subdir, subdir.as_deref())?;
+            check_partial(tool.partial, *partial)
+        }
+        (Location::Paths(_), _) | (Location::Ask { .. }, Action::Trash) => {
+            check_precheck(None, precheck)
+        }
+    }
+}
+
+fn check_precheck(required: Option<Precheck>, declared: Option<Precheck>) -> Result<(), RuleError> {
     if declared == required {
         return Ok(());
     }
@@ -177,6 +116,25 @@ pub(super) fn check_precheck(
         None => "must be removed: this rule's way of cleaning has no precheck".to_owned(),
     };
     Err(invalid("safety.precheck", reason))
+}
+
+fn check_subdir(required: Option<&str>, declared: Option<&str>) -> Result<(), RuleError> {
+    if declared == required {
+        return Ok(());
+    }
+    let reason = match required {
+        Some(name) => format!("is required for this tool: add `subdir = {name:?}`"),
+        None => "must be removed: this tool's whole cache folder is cleaned".to_owned(),
+    };
+    Err(invalid("location.ask.subdir", reason))
+}
+
+fn check_partial(required: bool, declared: bool) -> Result<(), RuleError> {
+    if declared == required {
+        return Ok(());
+    }
+    let reason = format!("must be `partial = {required}` for this tool");
+    Err(invalid("action.command.partial", reason))
 }
 
 /// How a rule file spells a precheck.
@@ -265,11 +223,7 @@ pub(super) fn filled_list(
 mod tests {
     use super::super::file::parse;
     use super::super::file::samples::{COMMAND, TRASH, assert_refused, changed, refusal};
-    use super::super::types::{Location, OWNER_TOOLS, Precheck, Verified};
-
-    fn with_path(path: &str) -> String {
-        changed(TRASH, "{user_caches}/Microsoft Edge", path)
-    }
+    use super::super::types::{OWNER_TOOLS, Precheck, Verified};
 
     #[test]
     fn rejects_an_empty_source_or_running_list() {
@@ -306,6 +260,8 @@ mod tests {
 
     const UV_PRECHECK: &str = "precheck = \"uv-link-mode-not-symlink\"\n";
 
+    const NPM_SUBDIR: &str = ", subdir = \"_cacache\"";
+
     fn command_rule(program: &str, ask: &str, clean: &str) -> String {
         let list = |words: &str| format!("{:?}", words.split(' ').collect::<Vec<_>>());
         let (ask, clean) = (list(ask), list(clean));
@@ -322,8 +278,16 @@ mod tests {
             &format!("program = \"{program}\", args = {clean}"),
         );
         match program {
-            "uv" => changed(&rule, "[safety]\n", &format!("[safety]\n{UV_PRECHECK}")),
-            _ => rule,
+            "npm" => rule,
+            "uv" => {
+                let rule = changed(&rule, NPM_SUBDIR, "");
+                changed(&rule, "[safety]\n", &format!("[safety]\n{UV_PRECHECK}"))
+            }
+            "pnpm" => {
+                let rule = changed(&rule, NPM_SUBDIR, "");
+                changed(&rule, "partial = false", "partial = true")
+            }
+            _ => changed(&rule, NPM_SUBDIR, ""),
         }
     }
 
@@ -401,24 +365,50 @@ mod tests {
     }
 
     #[test]
-    fn a_trash_rule_declares_no_precheck() {
-        let with = format!("[safety]\n{UV_PRECHECK}");
-        assert_refused(TRASH, "safety.precheck", &[("[safety]\n", &with)]);
+    fn a_command_rule_states_the_subdir_and_partial_of_its_tool() {
+        let uv = command_rule("uv", "cache dir", "cache clean");
+        let npm = command_rule("npm", "config get cache", "cache clean --force");
+        let pnpm = command_rule("pnpm", "store path", "store prune");
+        let with_subdir = "args = [\"cache\", \"dir\"], subdir = \"archive-v0\"";
+        let cases = [
+            (
+                &uv,
+                "args = [\"cache\", \"dir\"]",
+                with_subdir,
+                "location.ask.subdir",
+            ),
+            (&npm, NPM_SUBDIR, "", "location.ask.subdir"),
+            (&npm, "\"_cacache\"", "\"_logs\"", "location.ask.subdir"),
+            (
+                &npm,
+                "partial = false",
+                "partial = true",
+                "action.command.partial",
+            ),
+            (
+                &uv,
+                "partial = false",
+                "partial = true",
+                "action.command.partial",
+            ),
+            (
+                &pnpm,
+                "partial = true",
+                "partial = false",
+                "action.command.partial",
+            ),
+        ];
+        for (rule, from, to, field) in cases {
+            let outcome = parse("npm-cache", &changed(rule, from, to));
+            let message = outcome.expect_err(to).to_string();
+            assert!(message.contains(field), "{from:?} -> {to:?}: {message}");
+        }
     }
 
     #[test]
-    fn rejects_a_path_that_is_not_ascii() {
-        for path in [
-            "{home}/Library/Cache\u{17f}/*",
-            "{home}/Library/Cache\u{17f}/Firefox",
-            "{user_caches}/Caf\u{e9}",
-        ] {
-            let message = refusal(TRASH, "{user_caches}/Microsoft Edge", path);
-            assert!(message.contains("location.paths"), "{path}: {message}");
-            assert!(message.contains("ASCII"), "{path}: {message}");
-        }
-        let subdir = ("subdir = \"_cacache\"", "subdir = \"_cach\u{e9}\"");
-        assert_refused(COMMAND, "location.ask.subdir", &[subdir]);
+    fn a_trash_rule_declares_no_precheck() {
+        let with = format!("[safety]\n{UV_PRECHECK}");
+        assert_refused(TRASH, "safety.precheck", &[("[safety]\n", &with)]);
     }
 
     #[test]
@@ -434,68 +424,6 @@ mod tests {
         let ask = format!("location.ask = {{ {npm_ask} }}");
         let paths = "location.paths = [\"{user_caches}/Microsoft Edge\"]";
         assert_refused(TRASH, "location.paths", &[(paths, &ask)]);
-    }
-
-    const WIDE_PATTERNS: &[&str] = &[
-        "{home}/**",
-        "{home}/*",
-        "/tmp/x",
-        "{user_caches}",
-        "{user_caches}/",
-        "{user_caches}/a*",
-        "{user_caches}/*/cache",
-        "{user_caches}/a/**",
-        "{home}/a/../..",
-        "{home}/..",
-        "{home}/.",
-        "{user_caches}/a//b",
-        "{user_caches}/a/",
-        "{user_caches}/{home}",
-        "{user_caches}/a}",
-        "{downloads}/a",
-        "~/Library/Caches/a",
-        "{home}a",
-        "{home}/.cache/*",
-        "{home}/Library/*",
-        "{home}/Library/*/x",
-        "{home}/Library/Caches",
-        "{home}/Library/Caches/*",
-        "{home}/Library/Caches/Firefox",
-        "{home}/library/caches/Firefox",
-        "{home}/LIBRARY/CACHES/a/*",
-    ];
-
-    #[test]
-    fn rejects_wide_patterns() {
-        for path in WIDE_PATTERNS {
-            let outcome = parse("edge-cache", &with_path(path));
-            let message = outcome.expect_err(path).to_string();
-            assert!(message.contains("location.paths"), "{path}: {message}");
-        }
-        let empty = ("[\"{user_caches}/Microsoft Edge\"]", "[]");
-        assert_refused(TRASH, "location.paths", &[empty]);
-    }
-
-    #[test]
-    fn says_to_use_user_caches_for_the_caches_folder() {
-        for path in ["{home}/Library/Caches/Firefox", "{home}/library/CACHES"] {
-            let message = refusal(TRASH, "{user_caches}/Microsoft Edge", path);
-            assert!(message.contains("use `{user_caches}`"), "{path}: {message}");
-        }
-    }
-
-    #[test]
-    fn accepts_patterns_below_a_named_folder() {
-        let narrow = [
-            "{user_caches}/Firefox/Profiles/*/cache2",
-            "{home}/.cargo/registry/cache",
-            "{home}/.cargo/registry/*",
-            "{home}/Library/CachesOfMine",
-        ];
-        for path in narrow {
-            let rule = parse("edge-cache", &with_path(path)).unwrap();
-            assert_eq!(rule.location, Location::Paths(vec![path.to_owned()]));
-        }
     }
 
     #[test]

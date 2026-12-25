@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 mod rule {
     pub mod check;
     pub mod file;
+    pub mod pattern;
     pub mod types;
 }
 

@@ -8,6 +8,12 @@ pub struct OwnerTool {
     pub clean: &'static [&'static str],
     /// What a rule for this tool must declare, because cleaning is not safe without it.
     pub precheck: Option<Precheck>,
+    /// The folder to clean inside the one `ask` reports.
+    pub subdir: Option<&'static str>,
+    /// Whether `clean` keeps part of the cache.
+    pub partial: bool,
+    /// Where the tool keeps its cache by default. A trash rule may not reach into these.
+    pub folders: &'static [&'static str],
 }
 
 /// Everything a rule can make this program execute. A rule file cannot extend it.
@@ -17,24 +23,36 @@ pub const OWNER_TOOLS: [OwnerTool; 4] = [
         ask: &["cache", "dir"],
         clean: &["cache", "clean"],
         precheck: Some(Precheck::UvLinkModeNotSymlink),
+        subdir: None,
+        partial: false,
+        folders: &["{home}/.cache/uv"],
     },
     OwnerTool {
         program: "npm",
         ask: &["config", "get", "cache"],
         clean: &["cache", "clean", "--force"],
         precheck: None,
+        subdir: Some("_cacache"),
+        partial: false,
+        folders: &["{home}/.npm"],
     },
     OwnerTool {
         program: "pip3",
         ask: &["cache", "dir"],
         clean: &["cache", "purge"],
         precheck: None,
+        subdir: None,
+        partial: false,
+        folders: &["{user_caches}/pip", "{home}/.cache/pip"],
     },
     OwnerTool {
         program: "pnpm",
         ask: &["store", "path"],
         clean: &["store", "prune"],
         precheck: None,
+        subdir: None,
+        partial: true,
+        folders: &["{home}/Library/pnpm"],
     },
 ];
 

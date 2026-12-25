@@ -2,6 +2,7 @@
 
 mod check;
 mod file;
+mod pattern;
 mod types;
 
 pub use check::RuleError;
