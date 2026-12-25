@@ -280,6 +280,8 @@ pub fn survey(rules: &[Rule], policy: &Policy, read: &ReadPorts<'_>, on_item: &m
   - `holds_an_unverified_rule`: `Verified::Pending` là `NotVerified`.
   - `holds_a_missing_tool`, `holds_a_failed_precheck`.
   - `holds_a_folder_that_contains_a_repository`: `contains_git`, hành động `Trash`, không có `allow_git` là `Refused(ContainsRepository)`. Với hành động `Command` thì không bị giữ.
+  - `holds_a_trash_folder_that_was_not_fully_read`: `unreadable` lớn hơn 0, hành động `Trash`, không có `allow_git` thì là `Unreadable(Denied)`, vì phần không đọc được có thể chứa một repo. Luật dạng lệnh và luật có `allow_git` thì chỉ hiện số thư mục không đọc được.
+  - `holds_a_folder_inside_one_the_guard_refused`: so trùng với mọi đường dẫn đã đọc thông tin, kể cả đường dẫn bị chốt chặn từ chối.
   - `one_refused_rule_does_not_stop_the_others`
   - `holds_a_folder_already_listed_by_another_rule`: luật thứ hai trỏ vào cùng thư mục, vào thư mục con, rồi vào thư mục cha của target thuộc luật thứ nhất. Cả ba lần luật thứ hai là `Overlaps(<id luật thứ nhất>)`, không gọi `measure`, và luật thứ nhất không đổi. Thư mục `a/bc` không bị coi là nằm trong `a/b`.
   - `the_owner_tool_claims_its_folder_before_a_trash_rule`: luật `trash` đứng trước theo id nhưng trùng thư mục mà công cụ trả về thì luật `trash` mới là mục bị giữ. `survey` xét các luật dạng lệnh trước. Lý do: người dùng có thể đã chuyển cache của `uv` sang chỗ khác, nơi phép kiểm tra lúc build không biết tới.
@@ -459,7 +461,7 @@ pub struct WritePorts<'a> { remover, tools, journal }                           
 
 - [ ] **Bước 1: Viết test:**
   - `building_a_plan_removes_nothing`
-  - `a_held_item_never_enters_a_plan`, kể cả khi được nêu tên trong `chosen`.
+  - `a_held_item_never_enters_a_plan`, kể cả khi được nêu tên trong `chosen`. Mục bị giữ vẫn có `targets` (ví dụ mục chứa repo git), nên phải xét `hold`, không xét `targets`.
   - `the_total_counts_a_clone_group_shared_by_two_items`
   - `permanent_changes_trash_but_not_owner_commands`
   - `skips_a_path_replaced_after_the_scan`, `skips_an_app_opened_after_the_scan`, `removes_nothing_when_the_log_cannot_be_written`: cổng xoá không được gọi.
