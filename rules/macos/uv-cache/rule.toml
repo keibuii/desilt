@@ -1,0 +1,19 @@
+id = "uv-cache"
+os = "macos"
+tier = "rebuild"
+action.command = { program = "uv", args = ["cache", "clean"], partial = false }
+location.ask = { program = "uv", args = ["cache", "dir"] }
+
+[safety]
+running = ["uv", "uvx"]
+precheck = "uv-link-mode-not-symlink"
+allow_git = "uv keeps its own copies of Git dependencies here, and nobody works in them"
+
+[text]
+name = "uv download cache"
+recreated_by = "uv downloads or builds packages again when a project or tool needs them"
+cost = "The next install or uvx run takes longer and needs a network connection"
+
+[evidence]
+source = "https://docs.astral.sh/uv/concepts/cache/"
+verified = "pending"

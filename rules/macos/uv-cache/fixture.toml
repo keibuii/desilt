@@ -1,0 +1,9 @@
+reports = ".cache/uv"
+must_go = [".cache/uv/archive-v0/x", ".cache/uv/git-v0/checkouts/x/.git/HEAD"]
+must_stay = [
+    ".local/share/uv/python/cpython-3.13/bin/python3",
+    ".local/share/uv/tools/ruff/bin/ruff",
+    ".local/bin/uv",
+    ".config/uv/uv.toml",
+    ".cache/pip/x",
+]
