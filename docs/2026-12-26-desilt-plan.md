@@ -282,6 +282,7 @@ pub fn survey(rules: &[Rule], policy: &Policy, read: &ReadPorts<'_>, on_item: &m
   - `holds_a_folder_that_contains_a_repository`: `contains_git`, hành động `Trash`, không có `allow_git` là `Refused(ContainsRepository)`. Với hành động `Command` thì không bị giữ.
   - `one_refused_rule_does_not_stop_the_others`
   - `holds_a_folder_already_listed_by_another_rule`: luật thứ hai trỏ vào cùng thư mục, vào thư mục con, rồi vào thư mục cha của target thuộc luật thứ nhất. Cả ba lần luật thứ hai là `Overlaps(<id luật thứ nhất>)`, không gọi `measure`, và luật thứ nhất không đổi. Thư mục `a/bc` không bị coi là nằm trong `a/b`.
+  - `the_owner_tool_claims_its_folder_before_a_trash_rule`: luật `trash` đứng trước theo id nhưng trùng thư mục mà công cụ trả về thì luật `trash` mới là mục bị giữ. `survey` xét các luật dạng lệnh trước. Lý do: người dùng có thể đã chuyển cache của `uv` sang chỗ khác, nơi phép kiểm tra lúc build không biết tới.
   - `an_overlap_with_a_held_item_is_still_held`: luật thứ nhất là `AppRunning` thì luật thứ hai vẫn là `Overlaps`, nếu không nó sẽ dọn cache của ứng dụng đang chạy.
   - `does_not_measure_a_partial_command`: `partial` thì không gọi `measure`.
   - `lists_large_unknown_folders_only`: ba thư mục con của `cache_roots` gồm 317 MB không rõ, 40 MB không rõ, và thư mục cha của một target. Chỉ mục đầu xuất hiện. Ngưỡng là 100 MB.
