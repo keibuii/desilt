@@ -8,6 +8,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -60,6 +61,10 @@ const QUIET: &[(&str, &str)] = &[
 const OUTPUT_LIMIT: usize = 64 * 1024;
 /// How often to look whether a tool has exited.
 const POLL: Duration = Duration::from_millis(5);
+/// Held while a program is started, and for nothing else. macOS has no way to create a pipe that
+/// is closed on exec in one step, so a program started at that moment could keep another's pipe
+/// open, and its answer would seem to never end.
+static STARTING: Mutex<()> = Mutex::new(());
 
 /// Where programs are looked for, and the home they are run in.
 #[derive(Clone)]
@@ -143,10 +148,17 @@ impl Tools {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()
+            .process_group(0);
+        spawn(&mut sandboxed)
             .map_err(|error| failure(program, format!("its sandbox did not start: {error}")))
     }
+}
+
+/// Starts one program at a time, whichever [`Tools`] asks.
+fn spawn(command: &mut Command) -> io::Result<Child> {
+    // The lock guards no data, so one that is poisoned is as good as any.
+    let _one_at_a_time = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
+    command.spawn()
 }
 
 /// Whether `file` is a regular file, or leads to one, that may be executed.
@@ -172,13 +184,14 @@ fn opens_a_dialog(file: &Path, xcode_select: &Path) -> bool {
 /// Whether `xcode_select` says in time that they are installed.
 #[expect(clippy::disallowed_methods, reason = "this is platform::tools")]
 fn has_developer_tools(xcode_select: &Path) -> bool {
-    let asked = Command::new(xcode_select)
+    let mut command = Command::new(xcode_select);
+    command
         .arg("-p")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .process_group(0)
-        .spawn();
+        .process_group(0);
+    let asked = spawn(&mut command);
     let finished = asked
         .ok()
         .map(|child| finish(child, "xcode-select", XCODE_SELECT_LIMIT));

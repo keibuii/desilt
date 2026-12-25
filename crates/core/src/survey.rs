@@ -128,7 +128,7 @@ pub fn survey(
 ) -> Survey {
     // Every path is read before any item is judged, so that an overlap holds both sides,
     // whatever the order of the rules.
-    let sightings: Vec<_> = rules.iter().map(|rule| sight(rule, read)).collect();
+    let sightings = sight_all(rules, read);
     let pass = Pass {
         policy,
         read: *read,
@@ -160,12 +160,30 @@ struct Seen {
     facts: Result<PathFacts, PortError>,
 }
 
-fn sight<'r>(rule: &'r Rule, read: &ReadPorts<'_>) -> Sighting<'r> {
+/// In the order of the rules. All are located at once, as asking a tool takes a while.
+fn sight_all<'r>(rules: &'r [Rule], read: &ReadPorts<'_>) -> Vec<Sighting<'r>> {
+    let locations: Vec<_> = rules.iter().map(|rule| &rule.location).collect();
+    let mut answers = read.locator.locate_all(&locations);
+    // With one too few or too many, which rule an answer belongs to is unknown.
+    if answers.len() != rules.len() {
+        let text = "the locator did not give one answer for each rule".to_owned();
+        answers = vec![Err(PortError::Other(text)); rules.len()];
+    }
+    let located = rules.iter().zip(answers);
+    located
+        .map(|(rule, paths)| sight(rule, paths, read))
+        .collect()
+}
+
+fn sight<'r>(
+    rule: &'r Rule,
+    paths: Result<Vec<PathBuf>, PortError>,
+    read: &ReadPorts<'_>,
+) -> Sighting<'r> {
     let look = |path: PathBuf| Seen {
         facts: read.paths.facts(&path),
         path,
     };
-    let paths = read.locator.locate(&rule.location);
     Sighting {
         rule,
         paths: paths.map(|paths| paths.into_iter().map(look).collect()),

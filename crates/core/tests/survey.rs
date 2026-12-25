@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use desilt_core::guard::{PathFacts, Refusal};
-use desilt_core::ports::{DisplaySize, Measurement, PortError};
-use desilt_core::rule::{Precheck, Rule, RuleId, Tier};
+use desilt_core::ports::{CacheLocator, DisplaySize, Measurement, PortError, ReadPorts};
+use desilt_core::rule::{Location, Precheck, Rule, RuleId, Tier};
 use desilt_core::survey::{Hold, Item, Survey, Unrecognized, has_snapshots, survey};
 use desilt_core::usage::{Bytes, CloneInfo, FileRecord, Usage};
 use support::{
@@ -905,4 +905,78 @@ fn skips_what_cannot_be_listed_or_sized_among_unknown_folders() {
     let denied = Err(PortError::Denied);
     fakes.disk.children.insert(root, denied);
     assert!(run(&fakes, &[]).0.unrecognized.is_empty());
+}
+
+#[test]
+fn asks_for_every_location_at_once_and_keeps_the_order() {
+    let rules = [trash_rule("a"), uv_rule(), npm_rule()];
+    let mut fakes = Fakes::new();
+    fakes.finds(&rules[0], &[cache("a")]);
+    fakes.locates(&rules[1], Err(PortError::TimedOut("uv".to_owned())));
+    fakes.finds(&rules[2], &[cache("npm")]);
+
+    let (survey, _) = run(&fakes, &rules);
+
+    let all = rules.iter().map(|rule| rule.location.clone()).collect();
+    let calls = fakes.calls().into_iter();
+    let at_once: Vec<_> = calls.filter(|c| matches!(c, Call::LocateAll(_))).collect();
+    assert_eq!(at_once, vec![Call::LocateAll(all)]);
+    let found: Vec<_> = survey.items.iter().map(targets).collect();
+    assert_eq!(found, vec![vec![cache("a")], vec![], vec![cache("npm")]]);
+    let failed = Hold::ToolFailed("uv".to_owned(), PortError::TimedOut("uv".to_owned()));
+    assert_eq!(holds(&survey), vec![None, Some(failed), None]);
+}
+
+/// A locator that gives one answer, whatever it is asked.
+struct OneAnswer;
+
+impl CacheLocator for OneAnswer {
+    fn locate(&self, location: &Location) -> Result<Vec<PathBuf>, PortError> {
+        panic!("asked for {location:?} alone");
+    }
+
+    fn locate_all(&self, _: &[&Location]) -> Vec<Result<Vec<PathBuf>, PortError>> {
+        vec![Ok(vec![cache("b")])]
+    }
+}
+
+// Which rule an answer belongs to is then unknown.
+#[test]
+fn holds_every_rule_when_there_is_not_one_answer_for_each() {
+    let rules = [trash_rule("a"), trash_rule("b")];
+    let fakes = Fakes::new();
+    let read = ReadPorts {
+        locator: &OneAnswer,
+        ..fakes.read()
+    };
+
+    let survey = survey(&rules, &policy(), &read, &mut |_| {});
+
+    let text = "the locator did not give one answer for each rule";
+    let lost = Some(Hold::Unreadable(PortError::Other(text.to_owned())));
+    assert_eq!(holds(&survey), vec![lost.clone(), lost]);
+    assert_eq!(fakes.measured(), Vec::<PathBuf>::new());
+}
+
+/// A locator that only says how to look for one location.
+struct OneByOne;
+
+impl CacheLocator for OneByOne {
+    fn locate(&self, location: &Location) -> Result<Vec<PathBuf>, PortError> {
+        match location {
+            Location::Paths(patterns) => Ok(patterns.iter().map(PathBuf::from).collect()),
+            Location::Ask { command, .. } => Err(PortError::ToolMissing(command.program.clone())),
+        }
+    }
+}
+
+#[test]
+fn a_locator_answers_for_several_locations_in_their_order() {
+    let locations = [npm_rule().location, trash_rule("a").location];
+    let found = OneByOne.locate_all(&locations.each_ref());
+    let expected = [
+        Err(PortError::ToolMissing("npm".to_owned())),
+        Ok(vec![PathBuf::from("{user_caches}/a")]),
+    ];
+    assert_eq!(found, expected);
 }

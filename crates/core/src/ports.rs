@@ -54,6 +54,14 @@ pub trait PathInspector {
 pub trait CacheLocator {
     /// The folders of the cache. Empty when it is not on this Mac.
     fn locate(&self, location: &Location) -> Result<Vec<PathBuf>, PortError>;
+    /// What [`CacheLocator::locate`] answers for each location, in their order and one answer
+    /// for each. An implementation may look for several at the same time.
+    fn locate_all(&self, locations: &[&Location]) -> Vec<Result<Vec<PathBuf>, PortError>> {
+        locations
+            .iter()
+            .map(|location| self.locate(location))
+            .collect()
+    }
 }
 
 /// Adds up sizes.
