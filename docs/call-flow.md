@@ -25,9 +25,9 @@ sequenceDiagram
     participant G as core::guard
     participant R as ReadPorts
     C->>S: survey(rules, policy, read, on_item)
-    loop từng luật: locate
-        S->>R: locator.locate
-        R-->>S: các đường dẫn cache
+    S->>R: locator.locate_all, hỏi mọi công cụ cùng lúc
+    R-->>S: các đường dẫn cache, theo thứ tự luật
+    loop từng đường dẫn
         S->>R: paths.facts
         R-->>S: PathFacts
     end

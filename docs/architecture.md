@@ -96,7 +96,7 @@ Giới hạn cần biết: trình biên dịch bảo đảm mọi lần xoá **c
 | Cổng | Gói | Trả lời câu hỏi |
 |---|---|---|
 | `PathInspector` | đọc | Đường dẫn này là gì: inode, chủ sở hữu, có qua symlink không |
-| `CacheLocator` | đọc | Cache của luật này đang nằm ở đâu |
+| `CacheLocator` | đọc | Cache của từng luật đang nằm ở đâu, hỏi mọi công cụ cùng lúc |
 | `UsageMeter` | đọc | Các file bên trong chiếm bao nhiêu |
 | `RunningApps` | đọc | Ứng dụng có đang chạy không, có chương trình nào chạy từ trong một thư mục không |
 | `DiskSpace` | đọc | Ổ đĩa còn trống bao nhiêu, có snapshot không |
