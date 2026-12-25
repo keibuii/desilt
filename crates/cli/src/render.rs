@@ -22,6 +22,9 @@ pub use document::json;
 pub use explain::rule;
 pub use lines::{item, survey};
 
+/// The most programs that the sentence about running ones names.
+const NAMED_AT_MOST: usize = 3;
+
 /// What the lines of one scan share.
 pub struct Layout<'a> {
     /// Written as `~`.
@@ -112,9 +115,15 @@ fn refusal_message(refusal: Refusal) -> &'static str {
     }
 }
 
+/// Up to [`NAMED_AT_MOST`] programs are all named. A longer list would make the line too long,
+/// and `explain` has the whole of it.
 fn running_message(names: &[String]) -> String {
-    let names = app_names(names).join(" or ");
-    format!("skipped while {names} is running")
+    let names = app_names(names);
+    let named = match names.as_slice() {
+        [first, ..] if names.len() > NAMED_AT_MOST => format!("{first} or a related program"),
+        _ => names.join(" or "),
+    };
+    format!("skipped while {named} is running")
 }
 
 fn app_names(names: &[String]) -> Vec<&str> {

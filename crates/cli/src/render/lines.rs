@@ -354,6 +354,29 @@ verified = "pending"
     }
 
     #[test]
+    fn names_only_the_first_program_when_there_are_more_than_three() {
+        let held = |names: &[&str]| {
+            let mut rule = rules().remove(0);
+            rule.safety.running = names.iter().map(|&name| name.to_owned()).collect();
+            let targets = vec![target(&[(5, Some(5))])];
+            line(&found(rule, targets, Some(Hold::AppRunning)), false)
+        };
+
+        let three = held(&["one", "Two.app", "three"]);
+        let four = held(&["First.app", "two", "three", "four"]);
+
+        assert!(
+            three.contains("skipped while one or Two or three is running"),
+            "{three}"
+        );
+        assert!(
+            four.contains("skipped while First or a related program is running"),
+            "{four}"
+        );
+        assert!(!four.contains("two"), "{four}");
+    }
+
+    #[test]
     fn says_why_an_item_is_held() {
         let sentences = [
             (
