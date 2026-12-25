@@ -230,7 +230,7 @@ Dạng lệnh: `location.ask = { program = "npm", args = [...], subdir = "_cacac
 
 `running` là tên gói `.app` hoặc tên file chạy. `verified = "pending"` là hợp lệ, nhưng luật đó chỉ hiển thị chứ không chọn để xoá được (Task 5).
 
-- [ ] **Bước 1: Viết test** cho `parse`, mỗi ca sửa một chỗ của file mẫu:
+- [x] **Bước 1: Viết test** cho `parse`, mỗi ca sửa một chỗ của file mẫu:
   - `reads_a_complete_rule`
   - `rejects_a_misspelled_field`: đổi `running` thành `runing`.
   - `rejects_an_empty_source_or_running_list`: nguồn phải bắt đầu bằng `https://`.
@@ -243,9 +243,9 @@ Dạng lệnh: `location.ask = { program = "npm", args = [...], subdir = "_cacac
   - `rejects_wide_patterns`: `{home}/**`, `{home}/*`, `/tmp/x`, `{user_caches}`, `{user_caches}/a*`. Dấu `*` phải đứng riêng thành một cấp, có ít nhất một thư mục có tên đứng trước dưới `{user_caches}` và ít nhất hai dưới `{home}`. `{home}/Library/Caches/...` bị từ chối, phải viết `{user_caches}`.
   - `rejects_a_folder_name_that_differs_from_the_id`
   - `every_embedded_rule_parses`: `embedded()` không rỗng.
-- [ ] **Bước 2:** Chạy, thấy lỗi. **Bước 3:** Viết code. `rule/types.rs` chứa các kiểu và `OWNER_TOOLS`, `rule/check.rs` chứa các phép kiểm tra và `RuleError`, `rule/file.rs` chứa kiểu `serde` thô và `parse`. Ba file này chỉ dùng lẫn nhau, không dùng gì khác của crate. `rule.rs` xuất lại chúng và thêm `embedded`, `find`. `build.rs` dùng lại cả ba file qua `#[path]`, đọc `../../rules/macos/*/rule.toml`, gọi cùng phép kiểm tra, rồi ghi bảng `include_str!` vào `OUT_DIR`. Sai thì build thất bại, thông báo gồm tên file và lý do. Có `cargo::rerun-if-changed`.
-- [ ] **Bước 4:** Test qua. Xoá tạm dòng `source` của `edge-cache`: `cargo build` phải thất bại và nêu đúng tên file. Hoàn lại.
-- [ ] **Bước 5:** `fixture.toml` với `must_go` và `must_stay` như ví dụ trong quy ước code. Bộ kiểm tra. Commit `feat(core): embed validated rules at build time`.
+- [x] **Bước 2:** Chạy, thấy lỗi. **Bước 3:** Viết code. `rule/types.rs` chứa các kiểu và `OWNER_TOOLS`, `rule/check.rs` chứa các phép kiểm tra và `RuleError`, `rule/file.rs` chứa kiểu `serde` thô và `parse`. Ba file này chỉ dùng lẫn nhau, không dùng gì khác của crate. `rule.rs` xuất lại chúng và thêm `embedded`, `find`. `build.rs` dùng lại cả ba file qua `#[path]`, đọc `../../rules/macos/*/rule.toml`, gọi cùng phép kiểm tra, rồi ghi bảng `include_str!` vào `OUT_DIR`. Sai thì build thất bại, thông báo gồm tên file và lý do. Có `cargo::rerun-if-changed`.
+- [x] **Bước 4:** Test qua. Xoá tạm dòng `source` của `edge-cache`: `cargo build` phải thất bại và nêu đúng tên file. Hoàn lại.
+- [x] **Bước 5:** `fixture.toml` với `must_go` và `must_stay` như ví dụ trong quy ước code. Bộ kiểm tra. Commit `feat(core): embed validated rules at build time`.
 
 ### Task 5: Cổng và khảo sát
 
