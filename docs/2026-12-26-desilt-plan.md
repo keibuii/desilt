@@ -421,8 +421,11 @@ if !has_edited_clone { assert!(freed.abs_diff(predicted.likely.0) <= max(4 * MIB
 | `Overlaps(id)` | `overlaps` | `skipped: shares a folder with <tên luật kia>` |
 | `PrecheckFailed` | `precheck_failed` | `skipped: uv may be set to link packages into its cache` |
 | `NotVerified` | `not_verified` | `shown only: removing it has not been tested yet` |
+| `ToolFailed(tool, lỗi)` | `tool_failed` | `skipped: npm did not say where its cache is: <lỗi>`. Công cụ có cài nhưng hỏi không được: báo lỗi, quá giờ, hoặc trả lời không hiểu được |
 | `ToolMissing(tool)` | `tool_missing` | không in thành mục, gộp vào một dòng cuối: `Not checked, not installed: npm, pnpm` |
 
+- Mọi dung lượng làm tròn xuống, vì "at least" là lời hứa. Phần chưa đo chính xác ghi `up to N more, not measured exactly`.
+- JSON: mỗi mục có thêm `unreadable` (số mục không đọc được) và `unmeasured` (byte).
 - JSON: `hold` là `null` hoặc `{reason, message}`. Chỉ in một lần khi quét xong. Đường dẫn giữ đầy đủ.
 - Bản in cho người đọc: thư mục home viết là `~`, ký tự điều khiển trong tên lấy từ đĩa được viết thành mã thoát, để một tên file không thể điều khiển terminal.
 - `likely` phụ thuộc snapshot, mà `Survey` chỉ biết ở cuối. Vì vậy tách thành `pub fn has_snapshots(read: &ReadPorts<'_>) -> bool` trong `core` (lỗi tính là có), gọi trước `survey`, và bỏ trường `Survey::has_snapshots`.
