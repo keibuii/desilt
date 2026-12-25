@@ -416,8 +416,8 @@ if !has_edited_clone { assert!(freed.abs_diff(predicted.likely.0) <= max(4 * MIB
 |---|---|---|
 | `AppRunning` | `app_running` | `skipped while <tên trong running, bỏ .app, nối bằng " or "> is running` |
 | `InUse` | `in_use` | `skipped while a program runs from this folder` |
-| `Refused` | `refused` | `skipped: this folder is protected` |
-| `Unreadable` | `unreadable` | `skipped: not everything in it could be read` |
+| `Refused` | `refused` | theo từng lý do: `Protected` là `skipped: this folder is protected`, `Symlink` là `skipped: it is a link to another place`, `ContainsRepository` là `skipped: it holds a Git repository`, các lý do khác tương tự |
+| `Unreadable` | `unreadable` | `skipped: N entries inside could not be read`, không có số đếm thì `skipped: not everything in it could be read` |
 | `Overlaps(id)` | `overlaps` | `skipped: shares a folder with <tên luật kia>` |
 | `PrecheckFailed` | `precheck_failed` | `skipped: uv may be set to link packages into its cache` |
 | `NotVerified` | `not_verified` | `shown only: removing it has not been tested yet` |
@@ -426,6 +426,8 @@ if !has_edited_clone { assert!(freed.abs_diff(predicted.likely.0) <= max(4 * MIB
 - JSON: `hold` là `null` hoặc `{reason, message}`. Chỉ in một lần khi quét xong. Đường dẫn giữ đầy đủ.
 - Bản in cho người đọc: thư mục home viết là `~`, ký tự điều khiển trong tên lấy từ đĩa được viết thành mã thoát, để một tên file không thể điều khiển terminal.
 - `likely` phụ thuộc snapshot, mà `Survey` chỉ biết ở cuối. Vì vậy tách thành `pub fn has_snapshots(read: &ReadPorts<'_>) -> bool` trong `core` (lỗi tính là có), gọi trước `survey`, và bỏ trường `Survey::has_snapshots`.
+- Mục nào được chọn sẵn do `core` quyết định, để `scan` và `clean` giống nhau: `Item::is_preselected`, đúng khi luật là SAFE, không bị giữ, và xoá thì lấy lại được gì đó. Cache rỗng hoặc toàn dữ liệu dùng chung với file bên ngoài thì không chọn sẵn.
+- `size_for_display` trả `DisplaySize { size, unreadable }`. Có phần không đọc được thì dòng đó ghi thêm `, not everything in it could be read`.
 
 - [ ] **Bước 1: Viết test**, chạy binary với `HOME` là thư mục tạm và `PATH` chỉ có công cụ giả:
   - `prints_groups_like_the_design`: có `SAFE: comes back by itself`, `REBUILD: you may have to download or build again`, `NOT RECOGNIZED: shown only, never deleted`, và dòng `Selected: at least`.
@@ -486,7 +488,7 @@ pub struct Step { pub rule: Rule, pub operation: Operation, pub target: Approved
 pub struct Plan { pub steps: Vec<Step>, pub expected: Reclaimable }
 pub enum Status { Done, Skipped(Hold), Failed(PortError) }
 pub struct Outcome { pub rule: RuleId, pub target: ApprovedPath, pub status: Status }
-pub fn preselected(survey: &Survey) -> Vec<RuleId>;                                    // Safe and not held
+pub fn preselected(survey: &Survey) -> Vec<RuleId>;                                    // the ids of the items with `is_preselected`
 pub fn build(survey: &Survey, chosen: &[RuleId], removal: Removal) -> Plan;
 pub fn execute(plan: Plan, policy: &Policy, read: &ReadPorts<'_>, write: &WritePorts<'_>) -> Vec<Outcome>;
 // ports.rs
