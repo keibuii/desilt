@@ -6,10 +6,10 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use desilt_core::guard::Refusal;
-use desilt_core::ports::PortError;
-use desilt_core::rule::{Precheck, Rule, RuleId};
+use desilt_core::ports::{DisplaySize, Measurement, PortError};
+use desilt_core::rule::{Precheck, Rule, RuleId, Tier};
 use desilt_core::survey::{Hold, Item, Survey, Unrecognized, has_snapshots, survey};
-use desilt_core::usage::Bytes;
+use desilt_core::usage::{Bytes, CloneInfo, FileRecord, Usage};
 use support::{
     Call, Fakes, cache, facts, measurement, npm_rule, pnpm_rule, policy, trash_rule, unverified,
     uv_rule,
@@ -629,7 +629,14 @@ fn with_children(fakes: &mut Fakes, sizes: &[(&str, u64)]) {
     let root = policy().cache_roots.remove(0);
     fakes.disk.children.insert(root, Ok(children));
     for &(name, size) in sizes {
-        fakes.disk.sizes.insert(cache(name), Ok(Bytes(size)));
+        fakes.disk.sizes.insert(cache(name), Ok(whole(size)));
+    }
+}
+
+fn whole(size: u64) -> DisplaySize {
+    DisplaySize {
+        size: Bytes(size),
+        unreadable: 0,
     }
 }
 
@@ -637,7 +644,99 @@ fn unknown(name: &str, size: u64) -> Unrecognized {
     Unrecognized {
         path: cache(name),
         size: Bytes(size),
+        unreadable: 0,
     }
+}
+
+#[test]
+fn carries_what_could_not_be_read_of_an_unknown_folder() {
+    let mut fakes = Fakes::new();
+    with_children(&mut fakes, &[("big", 317_000_000)]);
+    let partly = DisplaySize {
+        unreadable: 3,
+        ..whole(317_000_000)
+    };
+    fakes.disk.sizes.insert(cache("big"), Ok(partly));
+
+    let (survey, _) = run(&fakes, &[]);
+
+    assert_eq!(survey.unrecognized[0].unreadable, 3);
+}
+
+/// The item of `rule` after its folder was measured as holding these `(allocated, private)`.
+fn holding(rule: Rule, files: &[(u64, Option<u64>)]) -> Item {
+    let mut usage = Usage::default();
+    for (inode, &(allocated, private)) in files.iter().enumerate() {
+        usage.add(&FileRecord {
+            inode: inode as u64,
+            links: 1,
+            allocated: Bytes(allocated),
+            private: private.map(Bytes),
+            clone: None,
+        });
+    }
+    let measured = Measurement {
+        usage,
+        ..Measurement::default()
+    };
+    let (item, _) = one(rule, |fakes| {
+        fakes.disk.measurements.insert(cache("x"), Ok(measured));
+    });
+    item
+}
+
+#[test]
+fn preselects_a_safe_item_that_can_free_something() {
+    let holding = |files| holding(trash_rule("a"), files).is_preselected();
+
+    assert!(holding(&[(5, Some(5))]));
+    // Nobody knows how much of it is shared.
+    assert!(holding(&[(5, None)]));
+    assert!(!holding(&[]));
+    // Everything is shared with files outside.
+    assert!(!holding(&[(5, Some(0))]));
+}
+
+#[test]
+fn preselects_an_item_whose_clones_share_data_only_among_themselves() {
+    let mut usage = Usage::default();
+    for inode in [1, 2] {
+        usage.add(&FileRecord {
+            inode,
+            links: 1,
+            allocated: Bytes(5),
+            private: Some(Bytes(0)),
+            clone: Some(CloneInfo { id: 1, copies: 2 }),
+        });
+    }
+    let measured = Measurement {
+        usage,
+        ..Measurement::default()
+    };
+
+    let (item, _) = one(trash_rule("a"), |fakes| {
+        fakes.disk.measurements.insert(cache("x"), Ok(measured));
+    });
+
+    assert!(item.is_preselected());
+}
+
+#[test]
+fn preselects_neither_a_held_item_nor_a_rebuild_one() {
+    let held = holding(unverified(trash_rule("a")), &[(5, Some(5))]);
+    let mut rebuild = trash_rule("a");
+    rebuild.tier = Tier::Rebuild;
+    let rebuild = holding(rebuild, &[(5, Some(5))]);
+
+    assert!(!held.is_preselected());
+    assert!(!rebuild.is_preselected());
+}
+
+#[test]
+fn preselects_a_partial_command_though_it_is_not_measured() {
+    let (item, _) = one(pnpm_rule(), |_| {});
+
+    assert!(item.is_preselected(), "{item:?}");
 }
 
 #[test]

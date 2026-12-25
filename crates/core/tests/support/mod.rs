@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 use desilt_core::guard::{ApprovedPath, FileIdentity, PathFacts, Policy};
 use desilt_core::ports::{
-    CacheLocator, DiskSpace, Measurement, PathInspector, PortError, Prechecks, ReadPorts,
-    RunningApps, UsageMeter,
+    CacheLocator, DiskSpace, DisplaySize, Measurement, PathInspector, PortError, Prechecks,
+    ReadPorts, RunningApps, UsageMeter,
 };
 use desilt_core::rule::{self, Location, Precheck, Rule, Verified};
 use desilt_core::usage::{Bytes, FileRecord, Usage};
@@ -146,7 +146,7 @@ pub struct Disk {
     pub facts: Answers<PathFacts>,
     pub measurements: Answers<Measurement>,
     pub children: Answers<Vec<PathBuf>>,
-    pub sizes: Answers<Bytes>,
+    pub sizes: Answers<DisplaySize>,
 }
 
 /// What the fake system says.
@@ -283,7 +283,7 @@ impl UsageMeter for Fakes {
         answer(&self.disk.measurements, path, "measure")
     }
 
-    fn size_for_display(&self, dir: &Path) -> Result<Bytes, PortError> {
+    fn size_for_display(&self, dir: &Path) -> Result<DisplaySize, PortError> {
         self.record(Call::SizeForDisplay(dir.to_owned()));
         answer(&self.disk.sizes, dir, "size_for_display")
     }

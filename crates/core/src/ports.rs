@@ -33,6 +33,14 @@ pub struct Measurement {
     pub contains_git: bool,
 }
 
+/// The size of a folder that is only shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DisplaySize {
+    pub size: Bytes,
+    /// How many entries inside could not be read, and so are not counted.
+    pub unreadable: u64,
+}
+
 /// Reads what is at a path.
 pub trait PathInspector {
     /// What the path itself leads to.
@@ -54,7 +62,7 @@ pub trait UsageMeter {
     /// itself is gone, and the survey then leaves it out.
     fn measure(&self, target: &ApprovedPath) -> Result<Measurement, PortError>;
     /// The size of any folder, to show it and for nothing else.
-    fn size_for_display(&self, dir: &Path) -> Result<Bytes, PortError>;
+    fn size_for_display(&self, dir: &Path) -> Result<DisplaySize, PortError>;
 }
 
 /// Sees which applications run.

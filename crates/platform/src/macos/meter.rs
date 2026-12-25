@@ -9,8 +9,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use desilt_core::guard::ApprovedPath;
-use desilt_core::ports::{Measurement, PortError, UsageMeter};
-use desilt_core::usage::Bytes;
+use desilt_core::ports::{DisplaySize, Measurement, PortError, UsageMeter};
 
 use super::bulk::{Entry, EntryKind, read_folder};
 use super::port_error;
@@ -37,8 +36,11 @@ impl UsageMeter for MacMeter {
         walk(target.as_path(), self.threads)
     }
 
-    fn size_for_display(&self, dir: &Path) -> Result<Bytes, PortError> {
-        walk(dir, self.threads).map(|found| found.usage.allocated())
+    fn size_for_display(&self, dir: &Path) -> Result<DisplaySize, PortError> {
+        walk(dir, self.threads).map(|found| DisplaySize {
+            size: found.usage.allocated(),
+            unreadable: found.unreadable,
+        })
     }
 }
 
@@ -250,7 +252,7 @@ mod tests {
 
     use desilt_core::guard::approve;
     use desilt_core::ports::PathInspector;
-    use desilt_core::usage::Reclaimable;
+    use desilt_core::usage::{Bytes, Reclaimable};
     use tempfile::TempDir;
 
     use super::*;
@@ -305,7 +307,7 @@ mod tests {
             self.measure_with(4)
         }
 
-        fn display_size(&self, dir: &Path) -> Result<Bytes, PortError> {
+        fn display_size(&self, dir: &Path) -> Result<DisplaySize, PortError> {
             MacMeter { threads: 4 }.size_for_display(dir)
         }
     }
@@ -316,6 +318,31 @@ mod tests {
             likely: Bytes(bytes),
             unmeasured: Bytes(0),
         }
+    }
+
+    fn whole(bytes: u64) -> DisplaySize {
+        DisplaySize {
+            size: Bytes(bytes),
+            unreadable: 0,
+        }
+    }
+
+    #[test]
+    fn a_size_to_show_says_what_it_leaves_out() {
+        let fixture = Fixture::new();
+        fixture.file("a");
+        let locked = fixture.folder("locked");
+        set_mode(&locked, 0o000);
+
+        let found = fixture.display_size(&fixture.cache);
+
+        // Given back first, so that the temporary folder can be removed.
+        set_mode(&locked, 0o700);
+        let expected = DisplaySize {
+            unreadable: 1,
+            ..whole(MIB)
+        };
+        assert_eq!(found, Ok(expected));
     }
 
     fn set_mode(path: &Path, mode: u32) {
@@ -334,7 +361,7 @@ mod tests {
         assert_eq!(found.usage.reclaimable(), all(3 * MIB));
         assert_eq!(found.unreadable, 0);
         assert!(!found.contains_git);
-        assert_eq!(fixture.display_size(&fixture.cache), Ok(Bytes(3 * MIB)));
+        assert_eq!(fixture.display_size(&fixture.cache), Ok(whole(3 * MIB)));
     }
 
     #[test]

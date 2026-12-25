@@ -229,11 +229,9 @@ location.ask = { program = "npm", args = ["config", "get", "cache"], subdir = "_
         for folder in &locked {
             fs::set_permissions(folder, Permissions::from_mode(0o700)).unwrap();
         }
-        assert!(printed.contains("skipped: not everything in it could be read"));
-        assert!(
-            printed.contains("2 entries inside could not be read"),
-            "{printed}"
-        );
+        let line = "skipped: 2 entries inside could not be read\n";
+        assert!(printed.contains(line), "{printed}");
+        assert_eq!(printed.matches("could not be read").count(), 1, "{printed}");
     }
 
     #[test]
@@ -267,6 +265,7 @@ location.ask = { program = "npm", args = ["config", "get", "cache"], subdir = "_
         let path = fake.home.join("Library/Caches/colima");
         assert_eq!(colima["path"], path.to_str().unwrap());
         assert!(colima["size"].as_u64().unwrap() >= 101_000_000);
+        assert_eq!(colima["unreadable"], 0);
         assert!(json.get("personal").is_none(), "{json}");
     }
 
@@ -274,6 +273,8 @@ location.ask = { program = "npm", args = ["config", "get", "cache"], subdir = "_
     fn personal_adds_downloads_and_trash_or_says_no_access() {
         let fake = Fake::new();
         fake.file("Downloads/installer", 3_000_000);
+        let locked = fake.folder("Downloads/locked");
+        fs::set_permissions(&locked, Permissions::from_mode(0o000)).unwrap();
         let trash = fake.folder(".Trash");
         fs::set_permissions(&trash, Permissions::from_mode(0o000)).unwrap();
 
@@ -281,18 +282,23 @@ location.ask = { program = "npm", args = ["config", "get", "cache"], subdir = "_
         let printed = fake.run(Vec::new(), &["scan", "--personal"]);
         let json = fake.run(Vec::new(), &["scan", "--personal", "--json"]);
 
-        fs::set_permissions(&trash, Permissions::from_mode(0o700)).unwrap();
+        for folder in [&trash, &locked] {
+            fs::set_permissions(folder, Permissions::from_mode(0o700)).unwrap();
+        }
         assert!(!without.contains("Downloads"), "{without}");
         assert!(
             printed.contains("PERSONAL: shown only, never deleted"),
             "{printed}"
         );
-        assert!(printed.contains("~/Downloads 3 MB"), "{printed}");
+        let downloads = "~/Downloads 3 MB, not everything in it could be read\n";
+        assert!(printed.contains(downloads), "{printed}");
         assert!(printed.contains("~/.Trash no access"), "{printed}");
         assert!(printed.contains("Selected: at least 0 B\n"), "{printed}");
         let json: Value = serde_json::from_str(&json).unwrap();
         assert!(json["personal"][0]["size"].as_u64().unwrap() >= 3_000_000);
+        assert_eq!(json["personal"][0]["unreadable"], 1);
         assert_eq!(json["personal"][1]["size"], Value::Null);
+        assert_eq!(json["personal"][1]["unreadable"], Value::Null);
         assert_eq!(json["personal"][1]["error"], "no_access");
     }
 

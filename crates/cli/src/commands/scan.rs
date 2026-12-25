@@ -4,10 +4,9 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use desilt_core::ports::{PortError, ReadPorts};
+use desilt_core::ports::{DisplaySize, PortError, ReadPorts};
 use desilt_core::rule::{Rule, Tier};
 use desilt_core::survey::{self, Item, Survey};
-use desilt_core::usage::Bytes;
 
 use crate::args::ScanArgs;
 use crate::render::{self, Layout};
@@ -20,7 +19,7 @@ const PERSONAL: [&str; 2] = ["Downloads", ".Trash"];
 #[derive(Debug)]
 pub struct PersonalFolder {
     pub path: PathBuf,
-    pub size: Result<Bytes, PortError>,
+    pub size: Result<DisplaySize, PortError>,
 }
 
 /// Prints each item as soon as it is found, or all of it as JSON at the end.

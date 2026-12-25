@@ -4,9 +4,10 @@
 use std::io::{self, Write};
 use std::path::Path;
 
-use desilt_core::ports::PortError;
+use desilt_core::guard::Refusal;
+use desilt_core::ports::{DisplaySize, PortError};
 use desilt_core::rule::{Action, Location, Precheck, Rule, RuleId, Tier, Verified};
-use desilt_core::survey::{Hold, Item, Survey};
+use desilt_core::survey::{Hold, Item, Survey, Unrecognized};
 use desilt_core::usage::{Bytes, Reclaimable, Usage};
 use serde_json::{Value, json};
 
@@ -48,7 +49,7 @@ pub fn item(
         heading(out, tier, width)?;
         *previous = Some(tier);
     }
-    let mark = if is_marked(item) { "x" } else { " " };
+    let mark = if item.is_preselected() { "x" } else { " " };
     let name = &item.rule.text.name;
     let size = size_of(item).map(|size| size.at_least.to_string());
     let size = size.unwrap_or_else(|| "unknown".to_owned());
@@ -80,11 +81,6 @@ fn name_width(rules: &[Rule]) -> usize {
     longest.map_or(NAME_WIDTH, |longest| NAME_WIDTH.max(longest + 4))
 }
 
-/// Selected without being asked for.
-fn is_marked(item: &Item) -> bool {
-    item.rule.tier == Tier::Safe && item.hold.is_none()
-}
-
 fn keeps_a_part(rule: &Rule) -> bool {
     matches!(rule.action, Action::Command { partial: true, .. })
 }
@@ -107,7 +103,7 @@ fn size_of(item: &Item) -> Option<Reclaimable> {
 fn notes(item: &Item, layout: &Layout<'_>) -> Vec<String> {
     let mut notes = Vec::new();
     let hold = item.hold.as_ref();
-    notes.extend(hold.map(|hold| hold_message(hold, &item.rule, layout.rules)));
+    notes.extend(hold.map(|hold| hold_message(hold, item, layout.rules)));
     if keeps_a_part(&item.rule) {
         notes.push("what it frees is known only after cleaning".to_owned());
     }
@@ -119,7 +115,10 @@ fn notes(item: &Item, layout: &Layout<'_>) -> Vec<String> {
             notes.push(format!("an estimated {more} more, not measured exactly"));
         }
     }
-    notes.extend(unread(item));
+    // A hold for what could not be read has said it already.
+    if !matches!(hold, Some(Hold::Unreadable(_))) {
+        notes.extend(unread(item));
+    }
     // Only for what may be removed.
     let after = item.rule.text.after.as_ref().filter(|_| hold.is_none());
     notes.extend(after.map(|after| format!("run `{after}` afterwards")));
@@ -167,19 +166,37 @@ fn comparison(size: Reclaimable, allocated: Bytes, snapshots: bool) -> Option<St
 }
 
 /// Why an item may not be selected, in words that stay true when a check could not be made.
-fn hold_message(hold: &Hold, rule: &Rule, rules: &[Rule]) -> String {
+fn hold_message(hold: &Hold, item: &Item, rules: &[Rule]) -> String {
+    let rule = &item.rule;
     let fixed = match hold {
         Hold::AppRunning => return running_message(&rule.safety.running),
         Hold::Overlaps(other) if *other != rule.id => return overlap_message(other, rules),
         Hold::ToolMissing(tool) => return format!("not checked: {tool} is not installed"),
         Hold::Overlaps(_) => "skipped: its folders lie inside one another",
         Hold::InUse => "skipped while a program runs from this folder",
-        Hold::Refused(_) => "skipped: this folder is protected",
-        Hold::Unreadable(_) => "skipped: not everything in it could be read",
+        Hold::Refused(refusal) => refusal_message(*refusal),
+        Hold::Unreadable(_) => match unread(item) {
+            Some(count) => return format!("skipped: {count}"),
+            None => "skipped: not everything in it could be read",
+        },
         Hold::PrecheckFailed => "skipped: uv may be set to link packages into its cache",
         Hold::NotVerified => "shown only: removing it has not been tested yet",
     };
     fixed.to_owned()
+}
+
+fn refusal_message(refusal: Refusal) -> &'static str {
+    match refusal {
+        Refusal::Protected => "skipped: this folder is protected",
+        Refusal::Symlink => "skipped: it is a link to another place",
+        Refusal::ContainsRepository => "skipped: it holds a Git repository",
+        Refusal::OtherVolume => "skipped: it is on another volume",
+        Refusal::NotOwned => "skipped: it belongs to another user",
+        Refusal::OutsideHome => "skipped: it is outside your home folder",
+        Refusal::NotACacheFolder => "skipped: it is not in a known cache folder",
+        Refusal::NotPlainPath => "skipped: its path is not a plain one",
+        Refusal::ChangedSinceScan => "skipped: it changed since the scan",
+    }
 }
 
 fn running_message(names: &[String]) -> String {
@@ -225,7 +242,8 @@ pub fn survey(
     }
     for folder in &survey.unrecognized {
         let path = shown(&folder.path, layout.home);
-        writeln!(out, "      {path} {}", folder.size)?;
+        let left_out = left_out(folder.unreadable);
+        writeln!(out, "      {path} {}{left_out}", folder.size)?;
     }
     if !personal.is_empty() {
         writeln!(out, "\nPERSONAL: shown only, never deleted")?;
@@ -237,16 +255,24 @@ pub fn survey(
     summary(out, &survey.items)
 }
 
-fn personal_size(size: &Result<Bytes, PortError>) -> String {
+/// What follows a size that does not count everything.
+fn left_out(unreadable: u64) -> &'static str {
+    match unreadable {
+        0 => "",
+        _ => ", not everything in it could be read",
+    }
+}
+
+fn personal_size(size: &Result<DisplaySize, PortError>) -> String {
     match size {
-        Ok(size) => size.to_string(),
+        Ok(found) => format!("{}{}", found.size, left_out(found.unreadable)),
         Err(PortError::Denied) => "no access (your terminal may need Full Disk Access)".to_owned(),
         Err(_) => "could not be read".to_owned(),
     }
 }
 
 fn summary(out: &mut dyn Write, items: &[Item]) -> io::Result<()> {
-    let marked = items.iter().filter(|item| is_marked(item));
+    let marked = items.iter().filter(|item| item.is_preselected());
     let sizes = marked.filter_map(size_of).map(|size| size.at_least.0);
     let selected = Bytes(sizes.fold(0, u64::saturating_add));
     writeln!(out, "\nSelected: at least {selected}")?;
@@ -272,10 +298,7 @@ pub fn json(
     layout: &Layout<'_>,
 ) -> io::Result<()> {
     let items = survey.items.iter().map(|item| json_item(item, layout));
-    let unknown = survey
-        .unrecognized
-        .iter()
-        .map(|folder| json!({ "path": folder.path.to_string_lossy(), "size": folder.size.0 }));
+    let unknown = survey.unrecognized.iter().map(json_unrecognized);
     let mut document = json!({
         "has_snapshots": layout.snapshots,
         "items": items.collect::<Vec<_>>(),
@@ -292,7 +315,7 @@ fn json_item(item: &Item, layout: &Layout<'_>) -> Value {
     let size = size_of(item);
     let likely = size.filter(|_| !layout.snapshots);
     let hold = item.hold.as_ref().map(|hold| {
-        let message = hold_message(hold, &item.rule, layout.rules);
+        let message = hold_message(hold, item, layout.rules);
         json!({ "reason": reason(hold), "message": message })
     });
     let paths = item.targets.iter();
@@ -307,6 +330,14 @@ fn json_item(item: &Item, layout: &Layout<'_>) -> Value {
     })
 }
 
+fn json_unrecognized(folder: &Unrecognized) -> Value {
+    json!({
+        "path": folder.path.to_string_lossy(),
+        "size": folder.size.0,
+        "unreadable": folder.unreadable,
+    })
+}
+
 fn json_personal(folder: &PersonalFolder) -> Value {
     let error = folder.size.as_ref().err().map(|error| match error {
         PortError::Denied => "no_access",
@@ -314,7 +345,8 @@ fn json_personal(folder: &PersonalFolder) -> Value {
     });
     json!({
         "path": folder.path.to_string_lossy(),
-        "size": folder.size.as_ref().ok().map(|size| size.0),
+        "size": folder.size.as_ref().ok().map(|found| found.size.0),
+        "unreadable": folder.size.as_ref().ok().map(|found| found.unreadable),
         "error": error,
     })
 }
@@ -452,10 +484,9 @@ fn printable(text: &str) -> String {
 mod tests {
     use std::path::PathBuf;
 
-    use desilt_core::guard::{self, FileIdentity, PathFacts, Policy, Refusal};
-    use desilt_core::ports::PortError;
+    use desilt_core::guard::{self, FileIdentity, PathFacts, Policy};
     use desilt_core::rule::{self, RuleId};
-    use desilt_core::survey::{Hold, Target, Unrecognized};
+    use desilt_core::survey::Target;
     use desilt_core::usage::{Bytes, CloneInfo, FileRecord, Usage};
 
     use super::*;
@@ -619,10 +650,6 @@ verified = "pending"
             ),
             (Hold::InUse, "skipped while a program runs from this folder"),
             (
-                Hold::Refused(Refusal::Protected),
-                "skipped: this folder is protected",
-            ),
-            (
                 Hold::Unreadable(PortError::Denied),
                 "skipped: not everything in it could be read",
             ),
@@ -652,10 +679,96 @@ verified = "pending"
     }
 
     #[test]
+    fn says_what_a_refusal_is() {
+        let sentences = [
+            (Refusal::Protected, "this folder is protected"),
+            (Refusal::Symlink, "it is a link to another place"),
+            (Refusal::ContainsRepository, "it holds a Git repository"),
+            (Refusal::OtherVolume, "it is on another volume"),
+            (Refusal::NotOwned, "it belongs to another user"),
+            (Refusal::OutsideHome, "it is outside your home folder"),
+            (
+                Refusal::NotACacheFolder,
+                "it is not in a known cache folder",
+            ),
+            (Refusal::NotPlainPath, "its path is not a plain one"),
+            (Refusal::ChangedSinceScan, "it changed since the scan"),
+        ];
+        for (refusal, sentence) in sentences {
+            let line = held(Hold::Refused(refusal));
+            assert!(line.ends_with(&format!("skipped: {sentence}\n")), "{line}");
+        }
+    }
+
+    #[test]
+    fn says_once_how_much_could_not_be_read() {
+        let unreadable = |count, hold| {
+            let mut target = target(&[(5, Some(5))]);
+            target.unreadable = count;
+            line(&found(rules().remove(0), vec![target], Some(hold)), false)
+        };
+        let denied = || Hold::Unreadable(PortError::Denied);
+
+        let one = unreadable(1, denied());
+        assert!(
+            one.ends_with("   skipped: 1 entry inside could not be read\n"),
+            "{one}"
+        );
+        let two = unreadable(2, denied());
+        assert!(
+            two.ends_with("   skipped: 2 entries inside could not be read\n"),
+            "{two}"
+        );
+        let uncounted = unreadable(0, denied());
+        assert!(uncounted.ends_with("skipped: not everything in it could be read\n"));
+        // Under another reason the count is still said.
+        let other = unreadable(2, Hold::InUse);
+        assert!(
+            other.contains("; 2 entries inside could not be read"),
+            "{other}"
+        );
+    }
+
+    #[test]
+    fn says_when_a_size_to_show_leaves_something_out() {
+        let partly = |unreadable| DisplaySize {
+            size: Bytes(317 * MB),
+            unreadable,
+        };
+        let personal = [("Downloads", 2), (".Trash", 0)].map(|(name, unreadable)| PersonalFolder {
+            path: Path::new(HOME).join(name),
+            size: Ok(partly(unreadable)),
+        });
+        let found = Survey {
+            items: Vec::new(),
+            unrecognized: vec![Unrecognized {
+                path: PathBuf::from("/Users/u/.cache/big"),
+                size: Bytes(317 * MB),
+                unreadable: 1,
+            }],
+        };
+        let rules = rules();
+        let mut out = Vec::new();
+
+        survey(&mut out, &found, &personal, &layout(&rules, false)).unwrap();
+
+        let printed = String::from_utf8(out).unwrap();
+        for folder in ["~/.cache/big", "~/Downloads"] {
+            let line = format!("{folder} 317 MB, not everything in it could be read\n");
+            assert!(printed.contains(&line), "{printed}");
+        }
+        assert!(printed.contains("~/.Trash 317 MB\n"), "{printed}");
+    }
+
+    #[test]
     fn marks_only_a_safe_item_without_a_hold() {
         let rules = rules();
-        let safe = line(&found(rules[0].clone(), vec![target(&[])], None), false);
-        let rebuild = line(&found(rules[1].clone(), vec![target(&[])], None), false);
+        let full = || vec![target(&[(5, Some(5))])];
+        let safe = line(&found(rules[0].clone(), full(), None), false);
+        let rebuild = line(&found(rules[1].clone(), full(), None), false);
+        let shared = vec![target(&[(5 * MB, Some(0))])];
+        let shared = line(&found(rules[0].clone(), shared, None), false);
+        assert!(shared.contains("[ ] Alpha cache"), "{shared}");
 
         assert!(safe.starts_with("SAFE: comes back by itself"), "{safe}");
         assert!(safe.contains("  at least\n  [x] Alpha cache"), "{safe}");
@@ -799,6 +912,7 @@ verified = "pending"
             unrecognized: vec![Unrecognized {
                 path,
                 size: Bytes(317 * MB),
+                unreadable: 0,
             }],
         });
 

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::guard::{self, ApprovedPath, PathFacts, Policy, Refusal};
 use crate::ports::{Measurement, PortError, ReadPorts};
-use crate::rule::{Action, Rule, RuleId, Verified};
+use crate::rule::{Action, Rule, RuleId, Tier, Verified};
 use crate::usage::{Bytes, Usage};
 
 /// The smallest folder without a rule that is worth showing.
@@ -48,12 +48,35 @@ pub struct Item {
     pub hold: Option<Hold>,
 }
 
+impl Item {
+    /// Whether the item is selected before the user chooses: it is safe, nothing holds it,
+    /// and removing it can free something. Otherwise the cache would be lost for nothing.
+    pub fn is_preselected(&self) -> bool {
+        self.rule.tier == Tier::Safe && self.hold.is_none() && self.can_free_something()
+    }
+
+    fn can_free_something(&self) -> bool {
+        // Nothing of it is measured, and its tool removes what it no longer needs.
+        if let Action::Command { partial: true, .. } = self.rule.action {
+            return true;
+        }
+        let mut usage = Usage::default();
+        for target in &self.targets {
+            usage.merge(&target.usage);
+        }
+        let found = usage.reclaimable();
+        found.likely > Bytes(0) || found.unmeasured > Bytes(0)
+    }
+}
+
 /// A large folder in a cache root that no rule found. It has no [`ApprovedPath`], so it
 /// cannot become part of a plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unrecognized {
     pub path: PathBuf,
     pub size: Bytes,
+    /// How many entries inside could not be read, and so are not in `size`.
+    pub unreadable: u64,
 }
 
 /// The result of one scan.
@@ -354,8 +377,12 @@ fn find_unrecognized(
         .flatten();
     let unknown = children.filter(|child| !located.iter().any(|path| overlaps(child, path)));
     let sized = unknown.filter_map(|path| {
-        let size = read.meter.size_for_display(&path).ok()?;
-        Some(Unrecognized { path, size })
+        let found = read.meter.size_for_display(&path).ok()?;
+        Some(Unrecognized {
+            path,
+            size: found.size,
+            unreadable: found.unreadable,
+        })
     });
     let mut large: Vec<_> = sized
         .filter(|folder| folder.size >= UNRECOGNIZED_MINIMUM)
