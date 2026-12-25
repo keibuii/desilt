@@ -10,7 +10,7 @@ running = ["pnpm", "pn", "pnpx", "pnx"]
 [text]
 name = "pnpm package store"
 recreated_by = "pnpm downloads a removed package again when a project needs it"
-cost = "Needs pnpm 12 or later. Only what no project uses is removed"
+cost = "Needs pnpm 12 or later. What nothing uses any more is removed, and downloaded again if needed"
 
 [evidence]
 source = "https://pnpm.io/cli/store"
