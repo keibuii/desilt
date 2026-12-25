@@ -37,7 +37,8 @@ pub struct Measurement {
 pub trait PathInspector {
     /// What the path itself leads to.
     fn facts(&self, path: &Path) -> Result<PathFacts, PortError>;
-    /// The direct children of a folder.
+    /// The direct subfolders of a folder. Symlinks and files are left out, so that sizing
+    /// them never follows a link.
     fn children(&self, dir: &Path) -> Result<Vec<PathBuf>, PortError>;
 }
 

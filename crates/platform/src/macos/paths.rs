@@ -1,0 +1,509 @@
+//! Reads the facts about a path, and builds the policy the guard holds them against.
+
+use std::fs::{self, Metadata};
+use std::io;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+use desilt_core::guard::{FileIdentity, PathFacts, Policy};
+use desilt_core::ports::{PathInspector, PortError};
+
+// The lists are part of the program, so that a rule file cannot widen what may be removed.
+// Each entry is relative to home.
+
+/// User data. The last two lie inside cache folders: JetBrains keeps `LocalHistory` in its
+/// cache, and `huggingface/token` is a login.
+const PROTECTED: &[&str] = &[
+    "Documents",
+    "Desktop",
+    "Downloads",
+    "Pictures",
+    "Movies",
+    "Music",
+    ".ssh",
+    ".gnupg",
+    ".Trash",
+    "Library/Application Support",
+    "Library/CloudStorage",
+    "Library/Mobile Documents",
+    "Library/Keychains",
+    "Library/Mail",
+    "Library/Messages",
+    "Library/Containers",
+    "Library/Group Containers",
+    "Library/Preferences",
+    "Library/Caches/JetBrains",
+    ".cache/huggingface/token",
+];
+const CACHE_ROOTS: &[&str] = &["Library/Caches", ".cache"];
+const CACHE_FOLDERS: &[&str] = &[
+    ".npm/_cacache",
+    "Library/pnpm/store",
+    ".cargo/registry/cache",
+    ".cargo/registry/src",
+];
+
+/// Reads paths as they relate to one home folder.
+pub struct MacPaths {
+    pub home: PathBuf,
+}
+
+impl PathInspector for MacPaths {
+    fn facts(&self, path: &Path) -> Result<PathFacts, PortError> {
+        // `canonicalize` would silently read it from the current folder.
+        if !path.is_absolute() {
+            let text = format!("`{}` is not an absolute path", path.display());
+            return Err(PortError::Other(text));
+        }
+        let (path, crosses_symlink) = resolve(path, &self.home)?;
+        let metadata = fs::symlink_metadata(&path).map_err(port_error)?;
+        Ok(PathFacts {
+            identity: identity(&metadata),
+            owned_by_user: metadata.uid() == effective_user(),
+            path,
+            crosses_symlink,
+        })
+    }
+
+    /// Symlinks are not listed, whatever they lead to.
+    fn children(&self, dir: &Path) -> Result<Vec<PathBuf>, PortError> {
+        let mut folders = Vec::new();
+        for entry in fs::read_dir(dir).map_err(port_error)? {
+            let entry = entry.map_err(port_error)?;
+            if entry.file_type().map_err(port_error)?.is_dir() {
+                folders.push(entry.path());
+            }
+        }
+        Ok(folders)
+    }
+}
+
+/// The policy for a home folder.
+pub fn policy_for(home: &Path) -> Result<Policy, PortError> {
+    let unusable = || PortError::Other(format!("`{}` cannot be a home folder", home.display()));
+    if !home.is_absolute() {
+        return Err(unusable());
+    }
+    let home = fs::canonicalize(home).map_err(port_error)?;
+    let metadata = fs::metadata(&home).map_err(port_error)?;
+    // With `/` as home, the caches of the system would count as the user's.
+    if !metadata.is_dir() || home.parent().is_none() {
+        return Err(unusable());
+    }
+    let below_home = |names: &[&str]| names.iter().map(|name| home.join(name)).collect();
+    Ok(Policy {
+        protected: below_home(PROTECTED),
+        cache_roots: below_home(CACHE_ROOTS),
+        cache_folders: below_home(CACHE_FOLDERS),
+        home_device: metadata.dev(),
+        home,
+    })
+}
+
+/// The path to report for `path`, and whether a symlink was crossed to reach it: one below home,
+/// or one somewhere else that leads into home.
+fn resolve(path: &Path, home: &Path) -> Result<(PathBuf, bool), PortError> {
+    let canonical = |path: &Path| fs::canonicalize(path).map_err(port_error);
+    let Some(ancestor) = home_ancestor(path, home)? else {
+        let real = canonical(path)?;
+        let led_into_home = real.starts_with(canonical(home)?);
+        return Ok((real, led_into_home));
+    };
+    let below: PathBuf = path
+        .components()
+        .skip(ancestor.components().count())
+        .collect();
+    if !has_symlink(ancestor, &below)? {
+        return Ok((canonical(path)?, false));
+    }
+    // Not the target of the link, which may lie outside home and hide that there is a link.
+    Ok((canonical(home)?.join(below), true))
+}
+
+/// The first ancestor of `path`, counted from the root, that is the home folder. It is found by
+/// identity, because home can be spelled in another case, Unicode form or through a symlink.
+fn home_ancestor<'a>(path: &'a Path, home: &Path) -> Result<Option<&'a Path>, PortError> {
+    let home = identity(&fs::metadata(home).map_err(port_error)?);
+    let ancestors: Vec<&Path> = path.ancestors().collect();
+    for ancestor in ancestors.into_iter().rev() {
+        if identity(&fs::metadata(ancestor).map_err(port_error)?) == home {
+            return Ok(Some(ancestor));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether any name of `below`, followed from `start`, is a symlink.
+fn has_symlink(start: &Path, below: &Path) -> Result<bool, PortError> {
+    let mut reached = start.to_path_buf();
+    for name in below.components() {
+        reached.push(name);
+        if fs::symlink_metadata(&reached)
+            .map_err(port_error)?
+            .is_symlink()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn identity(metadata: &Metadata) -> FileIdentity {
+    FileIdentity {
+        device: metadata.dev(),
+        inode: metadata.ino(),
+    }
+}
+
+/// The user whose rights this process has.
+fn effective_user() -> u32 {
+    // SAFETY: `geteuid` takes nothing, touches no memory and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
+fn port_error(error: io::Error) -> PortError {
+    match error.kind() {
+        io::ErrorKind::NotFound => PortError::NotFound,
+        io::ErrorKind::PermissionDenied => PortError::Denied,
+        _ => PortError::Other(error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    use desilt_core::guard::{Refusal, approve};
+    use tempfile::TempDir;
+
+    use super::*;
+
+    const COMPOSED: &str = "H\u{1b0}\u{1a1}ng B\u{f9}i";
+    const DECOMPOSED: &str = "Hu\u{31b}o\u{31b}ng Bu\u{300}i";
+    const CACHE: &str = "Library/Caches/X";
+
+    /// A fake home inside a temporary folder of its own.
+    struct Fixture {
+        temp: TempDir,
+        home: PathBuf,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            Self::named("home")
+        }
+
+        fn named(name: &str) -> Self {
+            let temp = tempfile::tempdir().unwrap();
+            let home = temp.path().join(name);
+            fs::create_dir(&home).unwrap();
+            Self { temp, home }
+        }
+
+        /// A folder below home. An absolute `path` must lie in the temporary folder.
+        fn folder(&self, path: impl AsRef<Path>) -> PathBuf {
+            let folder = self.home.join(path);
+            assert!(folder.starts_with(self.temp.path()));
+            fs::create_dir_all(&folder).unwrap();
+            folder
+        }
+
+        /// A link below home, which may only point inside the temporary folder.
+        fn link(&self, target: &Path, path: impl AsRef<Path>) -> PathBuf {
+            let link = self.home.join(path);
+            assert!(target.starts_with(self.temp.path()));
+            assert!(link.starts_with(self.temp.path()));
+            symlink(target, &link).unwrap();
+            link
+        }
+
+        fn real_home(&self) -> PathBuf {
+            fs::canonicalize(&self.home).unwrap()
+        }
+
+        fn facts(&self, path: impl AsRef<Path>) -> Result<PathFacts, PortError> {
+            let paths = MacPaths {
+                home: self.home.clone(),
+            };
+            paths.facts(&self.home.join(path))
+        }
+
+        fn refusal(&self, path: impl AsRef<Path>) -> Option<Refusal> {
+            let facts = self.facts(path).unwrap();
+            approve(facts, &policy_for(&self.home).unwrap()).err()
+        }
+    }
+
+    #[test]
+    fn accepts_a_home_with_accents_and_spaces() {
+        let fake = Fixture::named(COMPOSED);
+        fake.folder(CACHE);
+        assert_eq!(fake.refusal(CACHE), None);
+    }
+
+    #[test]
+    fn accepts_a_home_typed_in_another_unicode_form() {
+        let fake = Fixture::named(COMPOSED);
+        fake.folder(CACHE);
+        let typed = fake.temp.path().join(DECOMPOSED);
+        let paths = MacPaths {
+            home: typed.clone(),
+        };
+        let policy = policy_for(&typed).unwrap();
+        assert_eq!(policy.home, fake.real_home());
+        for cache in [typed.join(CACHE), fake.home.join(CACHE)] {
+            let facts = paths.facts(&cache).unwrap();
+            assert_eq!(facts.path, fake.real_home().join(CACHE), "{cache:?}");
+            assert!(approve(facts, &policy).is_ok(), "{cache:?}");
+        }
+    }
+
+    #[test]
+    fn accepts_a_home_reached_through_a_symlink() {
+        let fake = Fixture::new();
+        fake.folder(CACHE);
+        let through = fake.link(&fake.home, fake.temp.path().join("alias"));
+        let paths = MacPaths {
+            home: through.clone(),
+        };
+        let policy = policy_for(&through).unwrap();
+        assert_eq!(policy.home, fake.real_home());
+        for cache in [through.join(CACHE), fake.home.join(CACHE)] {
+            let facts = paths.facts(&cache).unwrap();
+            assert_eq!(facts.path, fake.real_home().join(CACHE), "{cache:?}");
+            assert!(!facts.crosses_symlink, "{cache:?}");
+            assert!(approve(facts, &policy).is_ok(), "{cache:?}");
+        }
+    }
+
+    #[test]
+    fn reports_the_on_disk_spelling() {
+        let fake = Fixture::new();
+        fake.folder("Library/Caches/x");
+        let facts = fake.facts("library/caches/X").unwrap();
+        assert_eq!(facts.path, fake.real_home().join("Library/Caches/x"));
+    }
+
+    #[test]
+    fn flags_a_cache_moved_away_with_a_symlink() {
+        let fake = Fixture::new();
+        fake.folder("Library/Caches");
+        let moved = fake.folder("elsewhere");
+        fake.link(&moved, CACHE);
+        let facts = fake.facts(CACHE).unwrap();
+        assert!(facts.crosses_symlink);
+        assert_eq!(facts.path, fake.real_home().join(CACHE));
+        assert_eq!(fake.refusal(CACHE), Some(Refusal::Symlink));
+    }
+
+    // With a trailing `/` the system would follow the link.
+    #[test]
+    fn flags_a_symlink_written_with_a_trailing_slash() {
+        let fake = Fixture::new();
+        fake.folder("Library/Caches");
+        fake.link(&fake.folder("elsewhere"), CACHE);
+        for spelling in ["Library/Caches/X/", "Library/Caches/X/."] {
+            assert_eq!(fake.refusal(spelling), Some(Refusal::Symlink), "{spelling}");
+        }
+    }
+
+    #[test]
+    fn flags_a_symlinked_parent() {
+        let fake = Fixture::new();
+        fake.folder("Library");
+        fake.folder("elsewhere/X");
+        fake.link(&fake.home.join("elsewhere"), "Library/Caches");
+        assert!(fake.facts(CACHE).unwrap().crosses_symlink);
+        assert_eq!(fake.refusal(CACHE), Some(Refusal::Symlink));
+    }
+
+    #[test]
+    fn flags_a_dangling_symlink_as_a_symlink() {
+        let fake = Fixture::new();
+        fake.folder("Library/Caches");
+        fake.link(&fake.home.join("gone"), CACHE);
+        assert_eq!(fake.refusal(CACHE), Some(Refusal::Symlink));
+    }
+
+    #[test]
+    fn calls_a_link_that_leads_outside_home_a_symlink() {
+        let fake = Fixture::new();
+        fake.folder("Library/Caches");
+        let outside = fake.folder(fake.temp.path().join("outside"));
+        fake.link(&outside, CACHE);
+        assert_eq!(fake.refusal(CACHE), Some(Refusal::Symlink));
+    }
+
+    #[test]
+    fn flags_a_link_below_home_that_leads_back_to_home() {
+        let fake = Fixture::new();
+        fake.folder(CACHE);
+        fake.link(&fake.home, "Library/Caches/back");
+        let around = "Library/Caches/back/Library/Caches/X";
+        assert!(fake.facts(around).unwrap().crosses_symlink);
+        assert_eq!(fake.refusal(around), Some(Refusal::Symlink));
+    }
+
+    #[test]
+    fn flags_a_link_from_outside_into_home() {
+        let fake = Fixture::new();
+        let cache = fake.folder(CACHE);
+        let to_cache = fake.link(&cache, fake.temp.path().join("to-cache"));
+        let caches = fake.home.join("Library/Caches");
+        let to_caches = fake.link(&caches, fake.temp.path().join("to-caches"));
+        for path in [to_cache, to_caches.join("X")] {
+            let facts = fake.facts(&path).unwrap();
+            assert!(facts.crosses_symlink, "{path:?}");
+            assert_eq!(facts.path, fake.real_home().join(CACHE), "{path:?}");
+            assert_eq!(fake.refusal(&path), Some(Refusal::Symlink), "{path:?}");
+        }
+    }
+
+    #[test]
+    fn reports_a_path_outside_home_as_it_is() {
+        let fake = Fixture::new();
+        let outside = fake.folder(fake.temp.path().join("outside"));
+        let facts = fake.facts(&outside).unwrap();
+        assert_eq!(facts.path, fs::canonicalize(&outside).unwrap());
+        assert!(!facts.crosses_symlink);
+        assert_eq!(fake.refusal(&outside), Some(Refusal::OutsideHome));
+    }
+
+    #[test]
+    fn ignores_symlinks_above_home() {
+        let fake = Fixture::new();
+        fake.folder(CACHE);
+        let parent = fake.temp.path().to_path_buf();
+        let above = fake.link(&parent, parent.join("above"));
+        let home = above.join("home");
+        let paths = MacPaths { home: home.clone() };
+        let facts = paths.facts(&home.join(CACHE)).unwrap();
+        assert!(!facts.crosses_symlink);
+        assert_eq!(facts.path, fake.real_home().join(CACHE));
+    }
+
+    #[test]
+    fn reads_the_identity_of_a_link_and_not_of_its_target() {
+        let fake = Fixture::new();
+        let target = fake.folder("elsewhere");
+        fake.link(&target, "link");
+        let link = fake.facts("link").unwrap();
+        assert_ne!(link.identity, fake.facts("elsewhere").unwrap().identity);
+    }
+
+    #[test]
+    fn tells_whether_the_user_owns_the_path() {
+        let fake = Fixture::new();
+        assert!(fake.facts(&fake.home).unwrap().owned_by_user);
+        // Part of the system, so it belongs to root.
+        assert!(!fake.facts("/usr").unwrap().owned_by_user);
+    }
+
+    #[test]
+    fn protects_user_data_kept_inside_caches() {
+        let fake = Fixture::new();
+        fake.folder("Library/Caches/JetBrains/IdeaIC/LocalHistory");
+        fake.folder(".cache/huggingface/hub");
+        fs::write(fake.home.join(".cache/huggingface/token"), "secret").unwrap();
+        for path in [
+            "Library/Caches/JetBrains/IdeaIC/LocalHistory",
+            "Library/Caches/JetBrains",
+            ".cache/huggingface",
+        ] {
+            assert_eq!(fake.refusal(path), Some(Refusal::Protected), "{path}");
+        }
+        assert_ne!(
+            fake.refusal(".cache/huggingface/hub"),
+            Some(Refusal::Protected)
+        );
+    }
+
+    #[test]
+    fn policy_paths_are_absolute() {
+        let fake = Fixture::new();
+        let policy = policy_for(&fake.home).unwrap();
+        let home = fake.real_home();
+        assert_eq!(policy.home, home);
+        let lists = [
+            &policy.protected,
+            &policy.cache_roots,
+            &policy.cache_folders,
+        ];
+        for entry in lists.into_iter().flatten() {
+            assert!(entry.is_absolute() && entry.starts_with(&home), "{entry:?}");
+        }
+        assert_eq!(policy.protected.len(), 20);
+        assert_eq!(policy.cache_roots.len(), 2);
+        assert_eq!(policy.cache_folders.len(), 4);
+    }
+
+    #[test]
+    fn rejects_a_home_that_is_not_a_folder_below_the_root() {
+        let fake = Fixture::new();
+        let file = fake.home.join("file");
+        fs::write(&file, "").unwrap();
+        for home in ["", ".", "home", "/", "/.."].map(Path::new) {
+            let error = policy_for(home).err();
+            assert!(matches!(error, Some(PortError::Other(_))), "{home:?}");
+        }
+        assert!(matches!(policy_for(&file), Err(PortError::Other(_))));
+        let missing = fake.home.join("missing");
+        assert_eq!(policy_for(&missing).err(), Some(PortError::NotFound));
+    }
+
+    #[test]
+    fn missing_path_is_not_found() {
+        let fake = Fixture::new();
+        for path in [CACHE, "missing"] {
+            assert_eq!(fake.facts(path).err(), Some(PortError::NotFound), "{path}");
+        }
+    }
+
+    #[test]
+    fn refuses_a_relative_path() {
+        let fake = Fixture::new();
+        let paths = MacPaths {
+            home: fake.home.clone(),
+        };
+        // `src` exists in the folder the tests run in.
+        for path in ["src", "", "."] {
+            let error = paths.facts(Path::new(path)).err();
+            assert!(matches!(error, Some(PortError::Other(_))), "{path:?}");
+        }
+    }
+
+    #[test]
+    fn reports_a_permission_error_as_denied() {
+        let fake = Fixture::new();
+        fake.folder("locked/inside");
+        let locked = fake.home.join("locked");
+        fs::set_permissions(&locked, Permissions::from_mode(0o000)).unwrap();
+        let paths = MacPaths {
+            home: fake.home.clone(),
+        };
+        let facts = fake.facts("locked/inside").err();
+        let children = paths.children(&locked).err();
+        // Given back first, so that the temporary folder can be removed.
+        fs::set_permissions(&locked, Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(facts, Some(PortError::Denied));
+        assert_eq!(children, Some(PortError::Denied));
+    }
+
+    #[test]
+    fn lists_only_the_direct_subfolders_as_children() {
+        let fake = Fixture::new();
+        let root = fake.folder("Library/Caches");
+        let folder = fake.folder("Library/Caches/folder/deeper");
+        fs::write(root.join("file"), "").unwrap();
+        fake.link(&folder, "Library/Caches/link");
+        fake.link(&root.join("file"), "Library/Caches/file-link");
+        fake.link(&root.join("gone"), "Library/Caches/dangling");
+        let paths = MacPaths {
+            home: fake.home.clone(),
+        };
+        assert_eq!(paths.children(&root), Ok(vec![root.join("folder")]));
+        let missing = paths.children(&root.join("missing"));
+        assert_eq!(missing, Err(PortError::NotFound));
+    }
+}
