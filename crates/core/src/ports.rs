@@ -1,0 +1,87 @@
+//! What the use cases need from the system. `platform` implements these, tests fake them.
+//!
+//! Every port here only reads.
+
+use std::path::{Path, PathBuf};
+
+use crate::guard::{ApprovedPath, PathFacts};
+use crate::rule::{Location, Precheck};
+use crate::usage::{Bytes, Usage};
+
+/// Why a port could not answer.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PortError {
+    #[error("not found")]
+    NotFound,
+    #[error("permission denied")]
+    Denied,
+    #[error("`{0}` is not installed")]
+    ToolMissing(String),
+    #[error("`{0}` did not answer in time")]
+    TimedOut(String),
+    #[error("{0}")]
+    Other(String),
+}
+
+/// What was found inside a folder.
+#[derive(Debug, Clone, Default)]
+pub struct Measurement {
+    pub usage: Usage,
+    /// How many entries inside could not be read, and so are not counted.
+    pub unreadable: u64,
+    /// Whether a Git repository was seen inside.
+    pub contains_git: bool,
+}
+
+/// Reads what is at a path.
+pub trait PathInspector {
+    /// What the path itself leads to.
+    fn facts(&self, path: &Path) -> Result<PathFacts, PortError>;
+    /// The direct children of a folder.
+    fn children(&self, dir: &Path) -> Result<Vec<PathBuf>, PortError>;
+}
+
+/// Finds where a cache is.
+pub trait CacheLocator {
+    /// The folders of the cache. Empty when it is not on this Mac.
+    fn locate(&self, location: &Location) -> Result<Vec<PathBuf>, PortError>;
+}
+
+/// Adds up sizes.
+pub trait UsageMeter {
+    /// Looks at everything inside an approved path.
+    fn measure(&self, target: &ApprovedPath) -> Result<Measurement, PortError>;
+    /// The size of any folder, to show it and for nothing else.
+    fn size_for_display(&self, dir: &Path) -> Result<Bytes, PortError>;
+}
+
+/// Sees which applications run.
+pub trait RunningApps {
+    /// Whether any of these `.app` bundles or executables is running.
+    fn any_running(&self, names: &[String]) -> Result<bool, PortError>;
+}
+
+/// Reads the state of the disk.
+pub trait DiskSpace {
+    /// The free space.
+    fn available(&self) -> Result<Bytes, PortError>;
+    /// Whether local snapshots may be holding removed data.
+    fn has_snapshots(&self) -> Result<bool, PortError>;
+}
+
+/// Runs the checks that rules name.
+pub trait Prechecks {
+    /// Whether the check allows cleaning.
+    fn passes(&self, precheck: Precheck) -> Result<bool, PortError>;
+}
+
+/// Every port that only reads.
+#[derive(Clone, Copy)]
+pub struct ReadPorts<'a> {
+    pub paths: &'a dyn PathInspector,
+    pub locator: &'a dyn CacheLocator,
+    pub meter: &'a dyn UsageMeter,
+    pub apps: &'a dyn RunningApps,
+    pub space: &'a dyn DiskSpace,
+    pub prechecks: &'a dyn Prechecks,
+}
