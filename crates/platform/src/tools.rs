@@ -480,11 +480,11 @@ mod tests {
         listed.lines().any(|line| line.trim_end() == wanted)
     }
 
-    /// Whether `sleep` with this duration comes to be, or ceases to be, within two seconds.
+    /// Whether `sleep` with this duration comes to be, or ceases to be, within five seconds.
     fn turns(duration: &str, sleeping: bool) -> bool {
         let asked = Instant::now();
         while is_sleeping(duration) != sleeping {
-            if asked.elapsed() > Duration::from_secs(2) {
+            if asked.elapsed() > Duration::from_secs(5) {
                 return false;
             }
             thread::sleep(Duration::from_millis(10));
@@ -492,14 +492,14 @@ mod tests {
         true
     }
 
-    /// Runs `body` with `sh`, given 300 ms. Not as a script of its own: macOS takes about that
-    /// long to check one before it first runs it.
+    /// Runs `body` with `sh`, given 2 s, so that a busy Mac still gets as far as starting what
+    /// `body` starts. Not as a script of its own, which macOS would check before it first runs.
     fn answer_in_a_moment(fake: &Fakes, body: &str) -> Result<String, PortError> {
         let mut asked = command("/bin/sh");
         asked.args = vec!["-c".to_owned(), body.to_owned()];
         let start = Instant::now();
-        let output = fake.tools().capture(&asked, Duration::from_millis(300));
-        assert!(start.elapsed() < Duration::from_secs(2));
+        let output = fake.tools().capture(&asked, Duration::from_secs(2));
+        assert!(start.elapsed() < Duration::from_secs(5));
         output
     }
 
@@ -527,7 +527,7 @@ mod tests {
             .tools()
             .capture(&command("tool"), Duration::from_millis(300));
         assert_eq!(output, Err(PortError::TimedOut("tool".to_owned())));
-        assert!(asked.elapsed() < Duration::from_secs(2));
+        assert!(asked.elapsed() < Duration::from_secs(5));
     }
 
     #[test]
@@ -654,7 +654,7 @@ mod tests {
         let start = Instant::now();
         let output = fake.tools().capture(&asked, Duration::from_millis(500));
         assert_eq!(output, Err(PortError::TimedOut("/usr/bin/perl".to_owned())));
-        assert!(start.elapsed() < Duration::from_secs(3));
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

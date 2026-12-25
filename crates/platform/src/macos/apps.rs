@@ -20,14 +20,18 @@ use super::process::{self, ProcessInfo};
 const ATTEMPTS: u32 = 10;
 const PAUSE: Duration = Duration::from_millis(2);
 /// Programs that run a script, so that their own name tells nothing. So does every name that
-/// begins with `python`.
+/// begins with `python` or `pypy`.
 const INTERPRETERS: [&str; 3] = ["node", "bun", "deno"];
 
 /// The processes of this Mac.
 ///
-/// A name ending in `.app` matches any part of the path of a running executable, and any other
-/// name matches the file name. Behind an interpreter the arguments are matched as well. Names
-/// compare without ASCII case.
+/// A name ending in `.app` matches any part of the path of a running executable. Any other name
+/// matches the file name, also when that goes on after a `-`, as in `rust-analyzer-2026-12-21`.
+/// Behind an interpreter the arguments are matched in the same way. Names compare without ASCII
+/// case.
+///
+/// An application built on Electron can run a script as `node` does. It is not seen as an
+/// interpreter.
 pub struct MacApps;
 
 impl RunningApps for MacApps {
@@ -109,15 +113,16 @@ impl Program {
             (Program::File(path), Some(_)) => path
                 .components()
                 .any(|part| same(part.as_os_str().as_bytes(), name)),
-            (Program::File(_), None) => same(self.file_name(), name),
-            (Program::Removed(process), _) => same(process, stem.unwrap_or(name)),
+            (Program::File(_), None) => is_named(self.file_name(), name),
+            (Program::Removed(process), Some(stem)) => same(process, stem),
+            (Program::Removed(process), None) => is_named(process, name),
         }
     }
 
     fn is_interpreter(&self) -> bool {
         let name = self.file_name().to_ascii_lowercase();
         let is_one = INTERPRETERS.iter().any(|one| name == one.as_bytes());
-        is_one || name.starts_with(b"python")
+        is_one || name.starts_with(b"python") || name.starts_with(b"pypy")
     }
 }
 
@@ -129,6 +134,16 @@ fn app_stem(name: &str) -> Option<&str> {
 
 fn same(one: &[u8], other: &str) -> bool {
     one.eq_ignore_ascii_case(other.as_bytes())
+}
+
+/// Whether `found` is `name`, or goes on after it with a `-`, as `npm-cli` does after `npm`. A
+/// bundle name is not followed by anything.
+fn is_named(found: &[u8], name: &str) -> bool {
+    let Some((start, rest)) = found.split_at_checked(name.len()) else {
+        return false;
+    };
+    let goes_on = rest.starts_with(b"-") && app_stem(name).is_none();
+    same(start, name) && (rest.is_empty() || goes_on)
 }
 
 /// One look through the processes for any of `names`.
@@ -223,8 +238,8 @@ fn parse_arguments(raw: &[u8]) -> Option<Vec<&[u8]>> {
 }
 
 /// Whether the arguments of an interpreter say that it runs `name`: as the first word of a
-/// title it gave itself, as the module after `-m`, or as one of the first two scripts, since
-/// an option before the script may take a value.
+/// title it gave itself, as the module after `-m`, or as a script. Every argument that is no
+/// option counts as one, since options before the script may take values.
 fn is_script(arguments: &[&[u8]], name: &str) -> bool {
     let title = arguments.first().and_then(|first| {
         let mut words = first.split(u8::is_ascii_whitespace);
@@ -236,7 +251,6 @@ fn is_script(arguments: &[&[u8]], name: &str) -> bool {
         .iter()
         .skip(1)
         .filter(|one| !one.is_empty() && !one.starts_with(b"-"))
-        .take(2)
         .filter_map(|one| Path::new(OsStr::from_bytes(one)).file_stem())
         .map(OsStr::as_bytes);
     title
@@ -244,7 +258,7 @@ fn is_script(arguments: &[&[u8]], name: &str) -> bool {
         .chain(after_m.map(|pair| pair[1]))
         .chain(joined_to_m)
         .chain(scripts)
-        .any(|found| same(found, name))
+        .any(|found| is_named(found, name))
 }
 
 #[cfg(test)]
@@ -490,7 +504,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_module_and_the_first_two_scripts() {
+    fn reads_the_module_and_every_script() {
         assert!(interpreted(&["python3", "-m", "pip", "install"], "pip"));
         assert!(interpreted(&["python3", "-mpip"], "pip"));
         let option = ["node", "--max-old-space-size", "4096", "/x/bin/pnpm.cjs"];
@@ -499,7 +513,10 @@ mod tests {
             &["node", "--trace-warnings", "/x/bin/NPM"],
             "npm"
         ));
-        assert!(!interpreted(&["node", "a.js", "b.js", "/x/npm"], "npm"));
+        let options = ["python3", "-X", "utf8", "-W", "ignore", "/x/pip3"];
+        assert!(interpreted(&options, "pip3"));
+        assert!(interpreted(&["node", "a.js", "b.js", "/x/npm"], "npm"));
+        assert!(!interpreted(&["npm", "x"], "npm2"));
         assert!(!interpreted(&["node", "--npm"], "npm"));
     }
 
@@ -524,10 +541,12 @@ mod tests {
             ..Fake::program("/bin/cat")
         };
         assert_eq!(seen(&[fake], "npm"), Ok(false));
-        for interpreter in ["/x/bun", "/x/deno", "/x/Python", "/x/python3.13"] {
+        let interpreters = ["bun", "deno", "Python", "python3.13", "pypy", "PyPy3.10"];
+        for interpreter in interpreters {
+            let path: &'static str = format!("/x/{interpreter}").leak();
             let fake = Fake {
                 arguments: Ok(vec!["x", "/x/npm"]),
-                ..Fake::program(interpreter)
+                ..Fake::program(path)
             };
             assert_eq!(seen(&[fake], "npm"), Ok(true), "{interpreter}");
         }
@@ -542,6 +561,44 @@ mod tests {
         )];
         assert_eq!(seen(&chrome, "Chrome.app"), Ok(false));
         assert_eq!(seen(&chrome, "google chrome.APP"), Ok(true));
+    }
+
+    #[test]
+    fn matches_a_name_that_goes_on_after_a_dash() {
+        let file = |path, name| seen(&[Fake::program(path)], name).unwrap();
+        assert!(file("/x/rust-analyzer-2026-12-21", "rust-analyzer"));
+        assert!(file(
+            "/x/Rust-Analyzer-aarch64-apple-darwin",
+            "rust-analyzer"
+        ));
+        assert!(file("/x/cargo-watch", "cargo"));
+        assert!(!file("/x/uvicorn", "uv"));
+        assert!(!file("/x/pip3", "pip"));
+        assert!(!file("/x/rust", "rust-analyzer"));
+        assert!(!file("/x/my-cargo", "cargo"));
+        // A bundle is named exactly.
+        assert!(!file("/x/Firefox.app-old/firefox", "Firefox.app"));
+        assert!(!file("/x/Firefox-beta.app/firefox", "Firefox.app"));
+
+        assert!(interpreted(&["node", "/x/npm-cli.js"], "npm"));
+        assert!(interpreted(&["npm-cli install"], "npm"));
+        assert!(interpreted(&["python3", "-m", "pip-run"], "pip"));
+        assert!(interpreted(&["python3", "-mpip-run"], "pip"));
+        assert!(!interpreted(&["node", "/x/uvicorn"], "uv"));
+        assert!(!interpreted(&["python3", "-m", "pip3"], "pip"));
+    }
+
+    #[test]
+    fn matches_a_deleted_name_that_goes_on_after_a_dash() {
+        let gone = |process| Fake {
+            path: Err(libc::ENOENT),
+            info: Ok((ME, process)),
+            arguments: Ok(Vec::new()),
+        };
+        let analyzer = [gone("rust-analyzer-2026-12-21")];
+        assert_eq!(seen(&analyzer, "rust-analyzer"), Ok(true));
+        assert_eq!(seen(&[gone("uvicorn")], "uv"), Ok(false));
+        assert_eq!(seen(&[gone("Firefox-beta")], "Firefox.app"), Ok(false));
     }
 
     #[test]

@@ -48,7 +48,9 @@ impl MacPrechecks {
     }
 }
 
-/// Whether `file` sets `link-mode` to `symlink`, at the top or for `uv pip`.
+/// Whether `file` sets `link-mode` to `symlink`, for uv or for `uv pip`. Both places are looked
+/// at in every file: the top level, as `uv.toml` has it, and `[tool.uv]`, as `pyproject.toml`
+/// does.
 fn asks_for_symlinks(file: &Path) -> Result<bool, PortError> {
     let text = match fs::read_to_string(file) {
         Ok(text) => text,
@@ -60,18 +62,27 @@ fn asks_for_symlinks(file: &Path) -> Result<bool, PortError> {
     };
     let config: toml::Table = toml::from_str(&text)
         .map_err(|_| PortError::Other(format!("`{}` is not valid TOML", file.display())))?;
-    let pip = config.get("pip").and_then(|pip| pip.get("link-mode"));
-    let modes = [config.get("link-mode"), pip];
-    Ok(modes
+    let tool = config.get("tool").and_then(|tool| tool.get("uv"));
+    let in_tool = tool.and_then(toml::Value::as_table);
+    Ok([Some(&config), in_tool]
+        .into_iter()
+        .flatten()
+        .any(sets_symlinks))
+}
+
+/// Whether this table of settings, or its `pip` table, says `symlink`.
+fn sets_symlinks(settings: &toml::Table) -> bool {
+    let pip = settings.get("pip").and_then(|pip| pip.get("link-mode"));
+    [settings.get("link-mode"), pip]
         .into_iter()
         .flatten()
         .filter_map(toml::Value::as_str)
-        .any(|mode| mode.eq_ignore_ascii_case(SYMLINK)))
+        .any(|mode| mode.eq_ignore_ascii_case(SYMLINK))
 }
 
 /// The files of uv that apply to more than one project, given `home` and the values of
 /// `XDG_CONFIG_HOME`, `XDG_CONFIG_DIRS` and `UV_CONFIG_FILE`. An empty value counts as not
-/// set. `~/uv.toml` is one, as uv finds it from every project below home.
+/// set. `~/uv.toml` and `~/pyproject.toml` are two, as uv finds them from projects below home.
 ///
 /// Source: <https://docs.astral.sh/uv/concepts/configuration-files/>
 pub(crate) fn uv_config_files(
@@ -90,6 +101,7 @@ pub(crate) fn uv_config_files(
     let mut files = vec![
         home.join(".config/uv/uv.toml"),
         home.join("uv.toml"),
+        home.join("pyproject.toml"),
         PathBuf::from("/etc/uv/uv.toml"),
     ];
     files.extend(folders.map(|folder| folder.join("uv/uv.toml")));
@@ -165,6 +177,32 @@ mod tests {
         assert_eq!(with_config(both), Ok(false));
     }
 
+    /// The answer for a home whose `~/pyproject.toml` holds `text`.
+    fn with_pyproject(text: &str) -> Result<bool, PortError> {
+        let home = TempDir::new().unwrap();
+        write(&home.path().join("pyproject.toml"), text);
+        let files = uv_config_files(home.path(), None, None, None);
+        let own = files
+            .into_iter()
+            .filter(|file| file.starts_with(home.path()));
+        passes(None, &own.collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn reads_the_uv_table_of_a_pyproject() {
+        let top = "[tool.uv]\nlink-mode = \"symlink\"\n";
+        assert_eq!(with_pyproject(top), Ok(false));
+        let pip = "[tool.uv.pip]\nlink-mode = \"symlink\"\n";
+        assert_eq!(with_pyproject(pip), Ok(false));
+        assert_eq!(with_config(top), Ok(false));
+        let none = "[project]\nname = \"x\"\n[tool.other]\nlink-mode = \"symlink\"\n";
+        assert_eq!(with_pyproject(none), Ok(true));
+        assert_eq!(
+            with_pyproject("[tool.uv]\nlink-mode = \"copy\"\n"),
+            Ok(true)
+        );
+    }
+
     #[test]
     fn a_config_that_cannot_be_read_is_an_error() {
         assert!(matches!(
@@ -201,6 +239,7 @@ mod tests {
         let expected = [
             "/h/.config/uv/uv.toml",
             "/h/uv.toml",
+            "/h/pyproject.toml",
             "/etc/uv/uv.toml",
             "/etc/xdg/uv/uv.toml",
         ];
@@ -208,7 +247,7 @@ mod tests {
         assert_eq!(listed([Some(""); 3]), expected.map(PathBuf::from));
         let all = listed([Some("/x"), Some("/a:/b"), Some("/u.toml")]);
         let more = ["/x/uv/uv.toml", "/a/uv/uv.toml", "/b/uv/uv.toml", "/u.toml"];
-        for file in expected[..3].iter().chain(&more) {
+        for file in expected[..4].iter().chain(&more) {
             assert!(all.contains(&PathBuf::from(file)), "{file}: {all:?}");
         }
         assert!(!all.contains(&PathBuf::from("/etc/xdg/uv/uv.toml")));
