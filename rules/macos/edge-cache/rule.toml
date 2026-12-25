@@ -1,0 +1,17 @@
+id = "edge-cache"
+os = "macos"
+tier = "safe"
+action = "trash"
+location.paths = ["{user_caches}/Microsoft Edge"]
+
+[safety]
+running = ["Microsoft Edge.app"]
+
+[text]
+name = "Microsoft Edge cache"
+recreated_by = "Edge refills it as you browse"
+cost = "Pages load slower the first time"
+
+[evidence]
+source = "https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/FileSystemOverview/FileSystemOverview.html"
+verified = "pending"

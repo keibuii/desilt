@@ -1,0 +1,48 @@
+//! The cleaning rules that are built into the program.
+
+mod file;
+
+pub use file::{
+    ALLOWED_PROGRAMS, Action, Evidence, Location, OwnerCommand, Precheck, Rule, RuleError, RuleId,
+    RuleText, Safety, Tier, Verified, parse,
+};
+
+// `TEXTS`: the folder name and the text of every `rules/macos/*/rule.toml`, sorted by name.
+include!(concat!(env!("OUT_DIR"), "/rules.rs"));
+
+/// Every rule, sorted by id.
+pub fn embedded() -> Vec<Rule> {
+    // Nothing is left out here: `build.rs` has already run the same parser over every text.
+    TEXTS
+        .iter()
+        .filter_map(|(folder, text)| parse(folder, text).ok())
+        .collect()
+}
+
+/// The rule with this id.
+pub fn find<'r>(rules: &'r [Rule], id: &str) -> Option<&'r Rule> {
+    rules.iter().find(|rule| rule.id.0 == id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_embedded_rule_parses() {
+        let rules = embedded();
+
+        assert!(!rules.is_empty());
+        assert_eq!(rules.len(), TEXTS.len());
+        assert!(rules.is_sorted_by(|a, b| a.id < b.id));
+    }
+
+    #[test]
+    fn finds_a_rule_by_its_id() {
+        let rules = embedded();
+
+        let found = find(&rules, "edge-cache").map(|rule| &rule.id);
+        assert_eq!(found, Some(&RuleId("edge-cache".to_owned())));
+        assert_eq!(find(&rules, "edge"), None);
+    }
+}

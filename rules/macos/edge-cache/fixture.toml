@@ -1,0 +1,2 @@
+must_go = ["Library/Caches/Microsoft Edge/Default/Cache/data_0"]
+must_stay = ["Library/Application Support/Microsoft Edge/Default/Bookmarks"]
