@@ -94,6 +94,9 @@ pub struct Usage {
 impl Usage {
     /// Takes in one name of a file.
     pub fn add(&mut self, record: &FileRecord) {
+        // A file cannot free more than it holds, whatever the system reports.
+        let private = record.private.map(|private| private.min(record.allocated));
+        let record = &FileRecord { private, ..*record };
         if record.links > 1 {
             self.add_linked(record.inode, LinkedFile::from(record));
             return;
@@ -477,6 +480,25 @@ mod tests {
         let usage = usage_of(&[huge, huge]);
         assert_eq!(usage.reclaimable().likely, Bytes(u64::MAX));
         assert_eq!(usage.allocated(), Bytes(u64::MAX));
+    }
+
+    fn overstated(links: u32) -> FileRecord {
+        FileRecord {
+            private: Some(mb(150)),
+            ..linked(1, links, 100)
+        }
+    }
+
+    #[test]
+    fn never_counts_more_private_bytes_than_a_file_holds() {
+        let usage = usage_of(&[overstated(1)]);
+        assert_eq!(usage.reclaimable(), reclaimable(100, 100, 0));
+    }
+
+    #[test]
+    fn never_counts_more_private_bytes_than_a_hard_linked_file_holds() {
+        let usage = usage_of(&[overstated(2), overstated(2)]);
+        assert_eq!(usage.reclaimable(), reclaimable(100, 100, 0));
     }
 
     #[test]
