@@ -70,6 +70,7 @@ dependencies = [
  "desilt-core",
  "libc",
  "tempfile",
+ "toml",
 ]
 
 [[package]]

@@ -219,7 +219,7 @@ fn identity(metadata: &Metadata) -> FileIdentity {
 }
 
 /// The user whose rights this process has.
-fn effective_user() -> u32 {
+pub(crate) fn effective_user() -> u32 {
     // SAFETY: `geteuid` takes nothing, touches no memory and cannot fail.
     unsafe { libc::geteuid() }
 }

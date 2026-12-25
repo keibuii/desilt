@@ -1,0 +1,227 @@
+//! Runs the checks that rules name.
+
+use std::ffi::OsStr;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+use desilt_core::ports::{PortError, Prechecks};
+use desilt_core::rule::Precheck;
+
+use super::port_error;
+
+/// The link mode under which what uv installs keeps pointing into its cache.
+const SYMLINK: &str = "symlink";
+
+/// The checks, against what was read from the environment.
+///
+/// A setting inside a single project cannot be seen: its `uv.toml` or `pyproject.toml`, or a
+/// `--link-mode` given to one command. Nor can a variable set only where uv is run.
+pub struct MacPrechecks {
+    /// The value of `UV_LINK_MODE`.
+    pub env_link_mode: Option<String>,
+    /// Every file that can set the link mode for more than one project.
+    pub config_files: Vec<PathBuf>,
+}
+
+impl Prechecks for MacPrechecks {
+    fn passes(&self, precheck: Precheck) -> Result<bool, PortError> {
+        match precheck {
+            Precheck::UvLinkModeNotSymlink => self.uv_links_are_safe(),
+        }
+    }
+}
+
+impl MacPrechecks {
+    /// All of them count, whichever uv would prefer: any use of uv may rely on links.
+    fn uv_links_are_safe(&self) -> Result<bool, PortError> {
+        let set = self.env_link_mode.as_deref();
+        if set.is_some_and(|mode| mode.eq_ignore_ascii_case(SYMLINK)) {
+            return Ok(false);
+        }
+        for file in &self.config_files {
+            if asks_for_symlinks(file)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+/// Whether `file` sets `link-mode` to `symlink`, at the top or for `uv pip`.
+fn asks_for_symlinks(file: &Path) -> Result<bool, PortError> {
+    let text = match fs::read_to_string(file) {
+        Ok(text) => text,
+        // Nothing is there, also when a part of the path is a file.
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(false);
+        }
+        Err(error) => return Err(port_error(error)),
+    };
+    let config: toml::Table = toml::from_str(&text)
+        .map_err(|_| PortError::Other(format!("`{}` is not valid TOML", file.display())))?;
+    let pip = config.get("pip").and_then(|pip| pip.get("link-mode"));
+    let modes = [config.get("link-mode"), pip];
+    Ok(modes
+        .into_iter()
+        .flatten()
+        .filter_map(toml::Value::as_str)
+        .any(|mode| mode.eq_ignore_ascii_case(SYMLINK)))
+}
+
+/// The files of uv that apply to more than one project, given `home` and the values of
+/// `XDG_CONFIG_HOME`, `XDG_CONFIG_DIRS` and `UV_CONFIG_FILE`. An empty value counts as not
+/// set. `~/uv.toml` is one, as uv finds it from every project below home.
+///
+/// Source: <https://docs.astral.sh/uv/concepts/configuration-files/>
+pub(crate) fn uv_config_files(
+    home: &Path,
+    xdg_config_home: Option<&OsStr>,
+    xdg_config_dirs: Option<&OsStr>,
+    uv_config_file: Option<&OsStr>,
+) -> Vec<PathBuf> {
+    let dirs = non_empty(xdg_config_dirs).unwrap_or(OsStr::new("/etc/xdg"));
+    // A relative folder is ignored, as the XDG specification says.
+    let folders = non_empty(xdg_config_home)
+        .map(PathBuf::from)
+        .into_iter()
+        .chain(std::env::split_paths(dirs))
+        .filter(|folder| folder.is_absolute());
+    let mut files = vec![
+        home.join(".config/uv/uv.toml"),
+        home.join("uv.toml"),
+        PathBuf::from("/etc/uv/uv.toml"),
+    ];
+    files.extend(folders.map(|folder| folder.join("uv/uv.toml")));
+    // uv is run from home, so that is where a relative name leads.
+    files.extend(non_empty(uv_config_file).map(|file| home.join(file)));
+    files
+}
+
+fn non_empty(value: Option<&OsStr>) -> Option<&OsStr> {
+    value.filter(|value| !value.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+
+    use tempfile::TempDir;
+
+    use super::*;
+
+    const CHECK: Precheck = Precheck::UvLinkModeNotSymlink;
+    const SYMLINK: &str = "link-mode = \"symlink\"\n";
+
+    fn passes(env: Option<&str>, files: &[PathBuf]) -> Result<bool, PortError> {
+        let checks = MacPrechecks {
+            env_link_mode: env.map(str::to_owned),
+            config_files: files.to_vec(),
+        };
+        checks.passes(CHECK)
+    }
+
+    fn write(file: &Path, text: &str) {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+
+    /// The answer for a home whose `~/.config/uv/uv.toml` holds `text`.
+    fn with_config(text: &str) -> Result<bool, PortError> {
+        let home = TempDir::new().unwrap();
+        let file = home.path().join(".config/uv/uv.toml");
+        write(&file, text);
+        passes(None, &[file])
+    }
+
+    #[test]
+    fn uv_symlink_mode_fails_the_precheck() {
+        let home = TempDir::new().unwrap();
+        let files = uv_config_files(home.path(), None, None, None);
+        let own: Vec<PathBuf> = files
+            .into_iter()
+            .filter(|file| file.starts_with(home.path()))
+            .collect();
+        assert_eq!(passes(None, &own), Ok(true));
+        assert_eq!(passes(Some("symlink"), &own), Ok(false));
+        write(&home.path().join(".config/uv/uv.toml"), SYMLINK);
+        assert_eq!(passes(None, &own), Ok(false));
+    }
+
+    #[test]
+    fn other_link_modes_pass() {
+        assert_eq!(passes(Some("copy"), &[]), Ok(true));
+        assert_eq!(passes(Some(""), &[]), Ok(true));
+        assert_eq!(with_config("link-mode = \"hardlink\"\n"), Ok(true));
+        assert_eq!(with_config("[pip]\nlink-mode = \"clone\"\n"), Ok(true));
+        assert_eq!(with_config(""), Ok(true));
+    }
+
+    #[test]
+    fn reads_the_link_mode_of_the_pip_table() {
+        assert_eq!(with_config("[pip]\nlink-mode = \"symlink\"\n"), Ok(false));
+        let both = "link-mode = \"copy\"\n[pip]\nlink-mode = \"symlink\"\n";
+        assert_eq!(with_config(both), Ok(false));
+    }
+
+    #[test]
+    fn a_config_that_cannot_be_read_is_an_error() {
+        assert!(matches!(
+            with_config("link-mode = "),
+            Err(PortError::Other(_))
+        ));
+        let home = TempDir::new().unwrap();
+        let file = home.path().join("uv.toml");
+        write(&file, "");
+        fs::set_permissions(&file, Permissions::from_mode(0o000)).unwrap();
+        assert_eq!(passes(None, &[file]), Err(PortError::Denied));
+        let folder = home.path().to_path_buf();
+        assert!(passes(None, &[folder]).is_err());
+    }
+
+    #[test]
+    fn a_missing_file_says_nothing() {
+        let home = TempDir::new().unwrap();
+        write(&home.path().join("plain"), "");
+        let missing = [
+            home.path().join("uv.toml"),
+            home.path().join("plain/uv.toml"),
+        ];
+        assert_eq!(passes(None, &missing), Ok(true));
+    }
+
+    fn listed(values: [Option<&str>; 3]) -> Vec<PathBuf> {
+        let [home_variable, dirs, file] = values.map(|value| value.map(OsStr::new));
+        uv_config_files(Path::new("/h"), home_variable, dirs, file)
+    }
+
+    #[test]
+    fn lists_every_config_file_of_uv() {
+        let expected = [
+            "/h/.config/uv/uv.toml",
+            "/h/uv.toml",
+            "/etc/uv/uv.toml",
+            "/etc/xdg/uv/uv.toml",
+        ];
+        assert_eq!(listed([None; 3]), expected.map(PathBuf::from));
+        assert_eq!(listed([Some(""); 3]), expected.map(PathBuf::from));
+        let all = listed([Some("/x"), Some("/a:/b"), Some("/u.toml")]);
+        let more = ["/x/uv/uv.toml", "/a/uv/uv.toml", "/b/uv/uv.toml", "/u.toml"];
+        for file in expected[..3].iter().chain(&more) {
+            assert!(all.contains(&PathBuf::from(file)), "{file}: {all:?}");
+        }
+        assert!(!all.contains(&PathBuf::from("/etc/xdg/uv/uv.toml")));
+    }
+
+    // uv is asked from home, so that is where a relative name leads.
+    #[test]
+    fn takes_a_relative_config_file_from_home() {
+        assert!(listed([None, None, Some("u.toml")]).contains(&PathBuf::from("/h/u.toml")));
+        let relative = listed([Some("x"), Some("a"), None]);
+        assert!(
+            relative.iter().all(|file| file.is_absolute()),
+            "{relative:?}"
+        );
+    }
+}

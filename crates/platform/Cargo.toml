@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 desilt-core = { path = "../core" }
 libc = "0.2"
+toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }
 
 [dev-dependencies]
 tempfile = "3"
