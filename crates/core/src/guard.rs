@@ -1,8 +1,9 @@
 //! The last check before anything is removed.
 //!
-//! Cleaning rules are data and may be wrong. Whatever they say, a path that reaches documents,
-//! photos, keys, mail or anything outside the home folder is refused here. The decision is made
-//! from facts passed in, so this module never reads the disk.
+//! Cleaning rules are data and may be wrong. Whatever they say, only a path in a known cache
+//! folder passes, and one that reaches documents, photos, keys, mail or anything outside the
+//! home folder is refused even there. The decision is made from facts passed in, so this module
+//! never reads the disk.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -31,8 +32,10 @@ pub struct Policy {
     pub home_device: u64,
     /// Absolute paths that may not be removed, nor anything inside or around them.
     pub protected: Vec<PathBuf>,
-    /// Not used by the guard; the survey reads it.
+    /// Folders whose content may be removed, never the folder itself. The survey reads them too.
     pub cache_roots: Vec<PathBuf>,
+    /// Folders that may be removed, whole or in part.
+    pub cache_folders: Vec<PathBuf>,
 }
 
 /// Why a path may not be removed. The guard checks in this order and reports the first.
@@ -41,6 +44,7 @@ pub enum Refusal {
     NotPlainPath,
     OutsideHome,
     Protected,
+    NotACacheFolder,
     Symlink,
     OtherVolume,
     NotOwned,
@@ -157,6 +161,9 @@ fn check(facts: &PathFacts, policy: &Policy) -> Result<(), Refusal> {
     if policy.protected.iter().any(|folder| overlaps(path, folder)) {
         return Err(Refusal::Protected);
     }
+    if !is_in_cache(path, policy) {
+        return Err(Refusal::NotACacheFolder);
+    }
     if facts.crosses_symlink {
         return Err(Refusal::Symlink);
     }
@@ -176,7 +183,22 @@ fn is_plain(path: &Path) -> bool {
 
 /// A home of nothing or of `/` would take in the whole disk, so nothing is below it.
 fn is_below_home(path: &Path, home: &Path) -> bool {
-    home.components().count() > 1 && is_within(path, home) && !is_within(home, path)
+    home.components().count() > 1 && is_strictly_within(path, home)
+}
+
+/// Whether `path` lies inside a cache root, or is or lies inside a cache folder. An entry that
+/// is not below home is ignored, so that a wrong one cannot open the whole home or disk.
+fn is_in_cache(path: &Path, policy: &Policy) -> bool {
+    let is_usable = |entry: &&PathBuf| is_below_home(entry, &policy.home);
+    let mut roots = policy.cache_roots.iter().filter(is_usable);
+    let mut folders = policy.cache_folders.iter().filter(is_usable);
+    roots.any(|root| is_strictly_within(path, root))
+        || folders.any(|folder| is_within(path, folder))
+}
+
+/// Whether `path` lies inside `base` without being `base` itself.
+fn is_strictly_within(path: &Path, base: &Path) -> bool {
+    is_within(path, base) && !is_within(base, path)
 }
 
 /// Whether removing `path` would reach into `folder`.
@@ -212,12 +234,23 @@ mod tests {
             "Library/Application Support",
             "Library/CloudStorage",
         ];
+        let below_home = |names: &[&str]| names.iter().map(|name| home.join(name)).collect();
         Policy {
-            protected: protected.iter().map(|name| home.join(name)).collect(),
-            cache_roots: vec![home.join("Library/Caches")],
+            protected: below_home(&protected),
+            cache_roots: below_home(&["Library/Caches", ".cache"]),
+            cache_folders: below_home(&[".npm/_cacache", ".cargo/registry/src"]),
             home_device: 1,
             home,
         }
+    }
+
+    // Kept out of `policy`, where it would turn `Library/Caches` itself into `Protected`.
+    fn policy_protecting_inside_a_cache_root() -> Policy {
+        let mut policy = policy();
+        policy
+            .protected
+            .push(policy.home.join("Library/Caches/a b"));
+        policy
     }
 
     fn facts(path: &str) -> PathFacts {
@@ -301,6 +334,72 @@ mod tests {
     }
 
     #[test]
+    fn refuses_everything_outside_known_cache_folders() {
+        let paths = [
+            "/Users/u/SourceCode/app",
+            "/Users/u/Dropbox",
+            "/Users/u/.aws",
+            "/Users/u/.config/x",
+            "/Users/u/Library/Safari",
+            "/Users/u/.cargo/bin",
+            "/Users/u/.cargo/registry",
+            "/Users/u/.npm",
+            "/Users/u/Library/Caches",
+            "/Users/u/.cache",
+        ];
+        assert_refused(&paths, Refusal::NotACacheFolder);
+    }
+
+    #[test]
+    fn approves_a_known_cache_folder_and_its_content() {
+        for path in [
+            "/Users/u/.npm/_cacache",
+            "/Users/u/.cargo/registry/src/x",
+            "/Users/u/.cache/x",
+        ] {
+            assert_eq!(refusal(facts(path)), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn protected_wins_inside_a_cache_root() {
+        let policy = policy_protecting_inside_a_cache_root();
+        for path in [
+            "/Users/u/Library/Caches/a b",
+            "/Users/u/Library/Caches/A B/c",
+        ] {
+            let refused = approve(facts(path), &policy).err();
+            assert_eq!(refused, Some(Refusal::Protected), "{path}");
+        }
+    }
+
+    #[test]
+    fn refuses_everything_when_no_cache_folder_is_known() {
+        let policy = Policy {
+            cache_roots: Vec::new(),
+            cache_folders: Vec::new(),
+            ..policy()
+        };
+        let refused = approve(facts(CACHE), &policy).err();
+        assert_eq!(refused, Some(Refusal::NotACacheFolder));
+    }
+
+    // Such an entry would open the whole home folder, or the whole disk.
+    #[test]
+    fn ignores_a_cache_entry_that_is_not_below_home() {
+        for entry in ["", "/", "/Users", HOME] {
+            let entries = vec![PathBuf::from(entry)];
+            let policy = Policy {
+                cache_roots: entries.clone(),
+                cache_folders: entries,
+                ..policy()
+            };
+            let refused = approve(facts("/Users/u/SourceCode"), &policy).err();
+            assert_eq!(refused, Some(Refusal::NotACacheFolder), "{entry:?}");
+        }
+    }
+
+    #[test]
     fn compares_protected_names_without_case() {
         assert_refused(&["/Users/u/DOCUMENTS/a"], Refusal::Protected);
     }
@@ -313,7 +412,7 @@ mod tests {
 
     #[test]
     fn does_not_take_a_longer_name_for_a_protected_one() {
-        assert_eq!(refusal(facts("/Users/u/Documents2")), None);
+        assert_refused(&["/Users/u/Documents2"], Refusal::NotACacheFolder);
     }
 
     #[test]
@@ -357,6 +456,8 @@ mod tests {
         assert_eq!(refusal(bad.clone()), Some(Refusal::OutsideHome));
         bad.path = PathBuf::from("/Users/u/Documents");
         assert_eq!(refusal(bad.clone()), Some(Refusal::Protected));
+        bad.path = PathBuf::from("/Users/u/SourceCode");
+        assert_eq!(refusal(bad.clone()), Some(Refusal::NotACacheFolder));
         bad.path = PathBuf::from(CACHE);
         assert_eq!(refusal(bad.clone()), Some(Refusal::Symlink));
         bad.crosses_symlink = false;
@@ -400,24 +501,35 @@ mod tests {
 
     // Works on lower-cased text, so that a mistake in the guard's own comparison of
     // components cannot hide itself here.
-    fn is_safe_to_approve(path: &str, protected: &[PathBuf]) -> bool {
+    fn is_safe_to_approve(path: &str, policy: &Policy) -> bool {
         let folder = |text: &str| {
             let lower = text.to_ascii_lowercase();
             let names = lower.split('/').filter(|name| !matches!(*name, "" | "."));
             names.map(|name| format!("/{name}")).collect::<String>() + "/"
         };
         let (path, home) = (folder(path), folder(HOME));
+        let entry = |other: &PathBuf| folder(&other.to_string_lossy());
         let touches = |other: &PathBuf| {
-            let other = folder(&other.to_string_lossy());
+            let other = entry(other);
             path.starts_with(&other) || other.starts_with(&path)
         };
+        let in_root = |root: &PathBuf| path != entry(root) && path.starts_with(&entry(root));
+        let in_cache = policy.cache_roots.iter().any(in_root)
+            || policy
+                .cache_folders
+                .iter()
+                .any(|allowed| path.starts_with(&entry(allowed)));
         path.starts_with(&home)
             && path != home
             && !path.contains("/../")
-            && !protected.iter().any(touches)
+            && !policy.protected.iter().any(touches)
+            && in_cache
     }
 
+    // Many paths start in a cache root, or the allow list would refuse nearly all of them
+    // and hide a fault in the other checks. No further part gives the root itself.
     fn path_below_home() -> impl Strategy<Value = String> {
+        let starts = vec!["", "Library/Caches", ".cache"];
         let names = vec![
             "Library",
             "Caches",
@@ -429,15 +541,17 @@ mod tests {
             "a b",
             "ạ",
         ];
-        let parts = prop::collection::vec(prop::sample::select(names), 1..=6);
-        parts.prop_map(|parts| format!("{HOME}/{}", parts.join("/")))
+        let parts = prop::collection::vec(prop::sample::select(names), 0..=6);
+        (prop::sample::select(starts), parts)
+            .prop_map(|(start, parts)| format!("{HOME}/{start}/{}", parts.join("/")))
     }
 
     proptest! {
         #[test]
         fn never_approves_anything_touching_a_protected_folder(path in path_below_home()) {
-            if approve(facts(&path), &policy()).is_ok() {
-                prop_assert!(is_safe_to_approve(&path, &policy().protected), "{path}");
+            let policy = policy_protecting_inside_a_cache_root();
+            if approve(facts(&path), &policy).is_ok() {
+                prop_assert!(is_safe_to_approve(&path, &policy), "{path}");
             }
         }
     }
