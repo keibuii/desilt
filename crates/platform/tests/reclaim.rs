@@ -50,7 +50,7 @@ mod tests {
 
         /// Removes the cache and holds what was predicted against what that freed. `expected`
         /// is `at_least` and `likely` in MiB.
-        fn check(&self, expected: (u64, u64), freed_mib: u64, has_edited_clone: bool) {
+        fn check(&self, expected: (u64, u64), freed_mib: u64) {
             let predicted = self.measure().usage.reclaimable();
             let freed = self.image.freed_by(&self.selected);
             report(predicted, freed);
@@ -58,9 +58,6 @@ mod tests {
                 freed + 4 * MIB >= predicted.at_least.0,
                 "at_least must never exceed what is freed"
             );
-            if !has_edited_clone {
-                assert!(freed.abs_diff(predicted.likely.0) <= (4 * MIB).max(freed / 100));
-            }
             assert!(predicted.at_least.0.abs_diff(expected.0 * MIB) <= MIB);
             assert!(predicted.likely.0.abs_diff(expected.1 * MIB) <= MIB);
             assert!(freed.abs_diff(freed_mib * MIB) <= 4 * MIB);
@@ -131,7 +128,7 @@ mod tests {
         write(&original);
         clone(&original, &volume.selected.join("b"));
 
-        volume.check((0, 100), 100, false);
+        volume.check((0, 100), 100);
     }
 
     #[test]
@@ -144,7 +141,7 @@ mod tests {
         edit(&volume.kept.join("c"));
 
         // `likely` is wrong here, which is why only `at_least` is promised.
-        volume.check((0, 100), 10, true);
+        volume.check((0, 100), 10);
     }
 
     #[test]
@@ -155,7 +152,7 @@ mod tests {
         clone(&original, &volume.kept.join("c"));
         edit(&volume.kept.join("c"));
 
-        volume.check((10, 10), 10, true);
+        volume.check((10, 10), 10);
     }
 
     #[test]
@@ -166,7 +163,7 @@ mod tests {
         clone(&original, &volume.selected.join("b"));
         edit(&volume.selected.join("b"));
 
-        volume.check((20, 20), 110, true);
+        volume.check((20, 20), 110);
     }
 
     #[test]
@@ -176,7 +173,18 @@ mod tests {
         write(&original);
         fs::hard_link(&original, volume.kept.join("a")).unwrap();
 
-        volume.check((0, 0), 0, false);
+        volume.check((0, 0), 0);
+    }
+
+    #[test]
+    fn an_image_that_is_already_detached_is_done() {
+        let image = ApfsImage::new("dc-detached");
+        let temp = image.path().parent().unwrap().to_owned();
+        assert!(image.detach());
+
+        drop(image);
+
+        assert!(!temp.exists(), "the image was left behind");
     }
 
     #[test]

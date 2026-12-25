@@ -17,8 +17,11 @@ use super::port_error;
 // What `libc` lacks, from `<sys/attr.h>`; see `man 2 getattrlist`.
 const ATTR_CMN_ERROR: u32 = 0x2000_0000;
 const ATTR_CMNEXT_CLONE_REFCNT: u32 = 0x0000_1000;
-/// `VDIR` of `enum vtype` in `<sys/vnode.h>`.
-const FOLDER_TYPE: u32 = 2;
+// `enum vtype` of `<sys/vnode.h>`.
+const REGULAR_TYPE: u32 = 1; // VREG
+const FOLDER_TYPE: u32 = 2; // VDIR
+/// VBLK, VCHR, VLNK, VSOCK and VFIFO: devices, symlinks, sockets and pipes.
+const TYPES_WITHOUT_DATA: std::ops::RangeInclusive<u32> = 3..=7;
 
 const FIRST_BUFFER: usize = 256 * 1024;
 /// No record comes near this, so a system that still asks for more is not believed.
@@ -41,7 +44,7 @@ pub enum EntryKind {
     Folder,
     /// Also a symlink, a socket and anything else that holds no entries.
     File,
-    /// What it is could not be read.
+    /// What it is, or how much a file holds, could not be read.
     Unreadable,
 }
 
@@ -97,6 +100,7 @@ fn read_some(folder: &File, buffer: &mut [u8]) -> io::Result<usize> {
             | libc::ATTR_CMN_NAME
             | libc::ATTR_CMN_DEVID
             | libc::ATTR_CMN_OBJTYPE
+            | libc::ATTR_CMN_FLAGS
             | libc::ATTR_CMN_FILEID,
         volattr: 0,
         dirattr: 0,
@@ -245,16 +249,8 @@ fn parse_record(record: &[u8]) -> Result<Entry, PortError> {
     }
     let name = name.ok_or_else(|| broken("gave no name"))?;
     let device = fields.optional(common, libc::ATTR_CMN_DEVID, Fields::i32)?;
-    let kind = match fields.optional(common, libc::ATTR_CMN_OBJTYPE, Fields::u32)? {
-        Some(FOLDER_TYPE) => EntryKind::Folder,
-        Some(_) => EntryKind::File,
-        // It could be a folder with anything in it.
-        None => EntryKind::Unreadable,
-    };
-    let record = match kind {
-        EntryKind::File => file_record(&mut fields, &returned)?,
-        EntryKind::Folder | EntryKind::Unreadable => None,
-    };
+    let vtype = fields.optional(common, libc::ATTR_CMN_OBJTYPE, Fields::u32)?;
+    let (kind, record) = read_contents(&mut fields, &returned, vtype)?;
     Ok(Entry {
         name,
         kind,
@@ -264,12 +260,35 @@ fn parse_record(record: &[u8]) -> Result<Entry, PortError> {
     })
 }
 
+/// What the entry is, going by its type, and its record if it has one.
+fn read_contents(
+    fields: &mut Fields<'_>,
+    returned: &Returned,
+    vtype: Option<u32>,
+) -> Result<(EntryKind, Option<FileRecord>), PortError> {
+    match vtype {
+        Some(FOLDER_TYPE) => Ok((EntryKind::Folder, None)),
+        Some(REGULAR_TYPE) => Ok(match file_record(fields, returned)? {
+            // It holds something, and nothing says how much.
+            None => (EntryKind::Unreadable, None),
+            record => (EntryKind::File, record),
+        }),
+        Some(other) if TYPES_WITHOUT_DATA.contains(&other) => {
+            Ok((EntryKind::File, file_record(fields, returned)?))
+        }
+        // No type, or one that does not say whether it is a folder with anything in it.
+        Some(_) | None => Ok((EntryKind::Unreadable, None)),
+    }
+}
+
 /// `None` when the system did not say which inode it is, how many names it has or its size.
 fn file_record(
     fields: &mut Fields<'_>,
     returned: &Returned,
 ) -> Result<Option<FileRecord>, PortError> {
     let (file, extended) = (returned.file, returned.extended);
+    let flags = fields.optional(returned.common, libc::ATTR_CMN_FLAGS, Fields::u32)?;
+    let is_compressed = flags.is_some_and(|flags| flags & libc::UF_COMPRESSED != 0);
     let inode = fields.optional(returned.common, libc::ATTR_CMN_FILEID, Fields::u64)?;
     let links = fields.optional(file, libc::ATTR_FILE_LINKCOUNT, Fields::u32)?;
     let allocated = fields.optional(file, libc::ATTR_FILE_ALLOCSIZE, Fields::size)?;
@@ -286,7 +305,8 @@ fn file_record(
         inode,
         links,
         allocated,
-        private: private.flatten(),
+        // The system reports 0 for a compressed file, though removing it frees space.
+        private: private.flatten().filter(|_| !is_compressed),
         clone,
     }))
 }
@@ -441,13 +461,14 @@ mod tests {
     const ERROR: u32 = ATTR_CMN_ERROR;
     const DEVID: u32 = libc::ATTR_CMN_DEVID;
     const OBJTYPE: u32 = libc::ATTR_CMN_OBJTYPE;
+    const FLAGS: u32 = libc::ATTR_CMN_FLAGS;
     const FILEID: u32 = libc::ATTR_CMN_FILEID;
     const LINKS: u32 = libc::ATTR_FILE_LINKCOUNT;
     const ALLOC: u32 = libc::ATTR_FILE_ALLOCSIZE;
     const PRIVATE: u32 = libc::ATTR_CMNEXT_PRIVATESIZE;
     const CLONEID: u32 = libc::ATTR_CMNEXT_CLONEID;
     const REFCNT: u32 = ATTR_CMNEXT_CLONE_REFCNT;
-    const ALL_COMMON: u32 = RETURNED | NAME | DEVID | OBJTYPE | FILEID;
+    const ALL_COMMON: u32 = RETURNED | NAME | DEVID | OBJTYPE | FLAGS | FILEID;
 
     /// One record: the returned set, then `fields`, then the name it refers to.
     fn record(sets: [u32; 3], before_name: &[u32], after_name: &[u8], name: &[u8]) -> Vec<u8> {
@@ -475,10 +496,11 @@ mod tests {
     }
 
     /// The fields of a regular file, with a clone group of two.
-    fn file_fields(file: u32, extended: u32) -> Vec<u8> {
+    fn file_fields(flags: u32, file: u32, extended: u32) -> Vec<u8> {
         let mut bytes = Vec::new();
         bytes.extend(5_i32.to_ne_bytes());
         bytes.extend(1_u32.to_ne_bytes()); // VREG
+        bytes.extend(flags.to_ne_bytes());
         bytes.extend(42_u64.to_ne_bytes());
         if file & LINKS != 0 {
             bytes.extend(1_u32.to_ne_bytes());
@@ -499,8 +521,12 @@ mod tests {
     }
 
     fn file_record(file: u32, extended: u32) -> Vec<u8> {
+        flagged_record(0, file, extended)
+    }
+
+    fn flagged_record(flags: u32, file: u32, extended: u32) -> Vec<u8> {
         let sets = [ALL_COMMON, file, extended];
-        record(sets, &[], &file_fields(file, extended), b"f")
+        record(sets, &[], &file_fields(flags, file, extended), b"f")
     }
 
     fn parsed(bytes: &[u8], count: usize) -> Result<Vec<Entry>, PortError> {
@@ -540,8 +566,54 @@ mod tests {
         for extended in [PRIVATE | CLONEID, PRIVATE | REFCNT, PRIVATE] {
             assert_eq!(only_record(LINKS | ALLOC, extended).unwrap().clone, None);
         }
+    }
+
+    #[test]
+    fn marks_a_file_without_its_size_or_links_as_unreadable() {
         for file in [LINKS, ALLOC, 0] {
-            assert_eq!(only_record(file, PRIVATE), None);
+            let entries = parsed(&file_record(file, PRIVATE), 1).unwrap();
+
+            assert_eq!(entries[0].kind, EntryKind::Unreadable, "{file}");
+            assert_eq!(entries[0].record, None);
+        }
+    }
+
+    #[test]
+    fn does_not_know_the_private_size_of_a_compressed_file() {
+        let bytes = flagged_record(libc::UF_COMPRESSED, LINKS | ALLOC, PRIVATE);
+
+        let record = parsed(&bytes, 1).unwrap()[0].record.unwrap();
+
+        assert_eq!(record.private, None);
+        assert_eq!(record.allocated, Bytes(8192));
+    }
+
+    /// An entry that says its type and nothing else.
+    fn of_type(vtype: u32) -> Entry {
+        let bytes = record(
+            [RETURNED | NAME | OBJTYPE, 0, 0],
+            &[],
+            &vtype.to_ne_bytes(),
+            b"f",
+        );
+        // The name comes first, so the type lies between its reference and its bytes.
+        parsed(&bytes, 1).unwrap().remove(0)
+    }
+
+    #[test]
+    fn knows_which_types_of_entry_hold_no_data() {
+        // VBLK, VCHR, VLNK, VSOCK and VFIFO of `enum vtype`.
+        for vtype in 3..=7 {
+            let entry = of_type(vtype);
+            assert_eq!(
+                (entry.kind, entry.record),
+                (EntryKind::File, None),
+                "{vtype}"
+            );
+        }
+        // VNON, VBAD, VSTR, VCPLX and whatever may come.
+        for vtype in [0, 8, 9, 10, 99] {
+            assert_eq!(of_type(vtype).kind, EntryKind::Unreadable, "{vtype}");
         }
     }
 

@@ -1,6 +1,7 @@
 //! An APFS volume of the test's own, on a disk image in a temporary folder.
 
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
@@ -13,8 +14,6 @@ pub struct ApfsImage {
     /// Holds the image and the mount point. `None` once it has been left behind.
     temp: Option<TempDir>,
     mount: PathBuf,
-    /// The whole disk that attaching this image created, as `/dev/disk4`.
-    device: String,
 }
 
 impl ApfsImage {
@@ -40,18 +39,16 @@ impl ApfsImage {
         run("/usr/bin/hdiutil", |command| {
             command.args(create).args(["-volname", name]).arg(&image);
         });
-        let printed = run("/usr/bin/hdiutil", |command| {
-            command.args(["attach", "-nobrowse", "-mountpoint"]);
-            command.arg(mount).arg(&image);
-        });
-        // The first line names the disk of the image; the others lie on it.
-        let device = printed.split_whitespace().next().unwrap().to_owned();
-        assert!(device.starts_with("/dev/disk"), "{printed}");
-        ApfsImage {
-            temp: Some(temp),
+        // Made before attaching, so that whatever fails from here on still detaches.
+        let attached = ApfsImage {
             mount: fs::canonicalize(mount).unwrap(),
-            device,
-        }
+            temp: Some(temp),
+        };
+        run("/usr/bin/hdiutil", |command| {
+            command.args(["attach", "-nobrowse", "-mountpoint"]);
+            command.arg(&attached.mount).arg(&image);
+        });
+        attached
     }
 
     pub fn path(&self) -> &Path {
@@ -95,14 +92,27 @@ impl ApfsImage {
         blocks * 1024
     }
 
-    fn detach(&self) -> bool {
-        (0..5).any(|attempt| {
+    /// Detaches what is mounted at this test's own mount point, and says whether nothing is
+    /// left there. It never names a disk: once freed, its number can go to another image.
+    pub fn detach(&self) -> bool {
+        for attempt in 0..5 {
             thread::sleep(Duration::from_millis(500 * attempt));
-            let output = output("/usr/bin/hdiutil", |command| {
-                command.args(["detach", &self.device]);
+            if !self.is_mounted() {
+                return true;
+            }
+            // A failure shows as the volume still being there.
+            output("/usr/bin/hdiutil", |command| {
+                command.arg("detach").arg(&self.mount);
             });
-            output.status.success()
-        })
+        }
+        !self.is_mounted()
+    }
+
+    /// Whether a volume is mounted on the mount point. Not knowing counts as mounted.
+    fn is_mounted(&self) -> bool {
+        let device = |path: &Path| fs::metadata(path).map(|metadata| metadata.dev()).ok();
+        let around = self.mount.parent().and_then(device);
+        around.is_none() || device(&self.mount) != around
     }
 }
 
@@ -113,10 +123,10 @@ impl Drop for ApfsImage {
         }
         // Removing the folder of a mounted image would remove what it holds.
         let left = self.temp.take().map(TempDir::keep);
-        let device = &self.device;
+        let mount = &self.mount;
         #[expect(clippy::print_stderr, reason = "whoever runs the test has to know")]
         {
-            eprintln!("could not detach {device}; its image is left in {left:?}");
+            eprintln!("could not detach {mount:?}; its image is left in {left:?}");
         }
     }
 }

@@ -86,9 +86,17 @@ fn scan(folder: &Path, device: u64, scanner: &mut Scanner, subfolders: &mut Vec<
     match list(folder, device, scanner) {
         Ok(()) => take_in(folder, scanner, subfolders),
         // It vanished since its name was read, so there is nothing left to count.
-        Err(PortError::NotFound) => {}
+        Err(PortError::NotFound) if !reads_as_resource_fork(folder) => {}
         Err(_) => scanner.found.unreadable += 1,
     }
+}
+
+/// macOS reads a path ending in `..namedfork/rsrc` as the resource fork of what comes before,
+/// so a real folder of that name is "not found" although it is there.
+/// Test: counts_a_folder_that_the_system_takes_for_a_resource_fork.
+fn reads_as_resource_fork(path: &Path) -> bool {
+    path.components()
+        .any(|part| is_named(part.as_os_str(), "..namedfork"))
 }
 
 fn list(path: &Path, device: u64, scanner: &mut Scanner) -> Result<(), PortError> {
@@ -230,8 +238,12 @@ impl Drop for Job<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::CString;
     use std::fs::{self, File, Permissions};
+    use std::os::macos::fs::MetadataExt as _;
+    use std::os::unix::ffi::OsStringExt;
     use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::net::UnixListener;
     use std::sync::Barrier;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::thread;
@@ -365,6 +377,74 @@ mod tests {
         assert!(!found.contains_git);
     }
 
+    #[expect(clippy::disallowed_methods, reason = "moves what the test made")]
+    fn rename(from: &Path, to: &Path) {
+        fs::rename(from, to).unwrap();
+    }
+
+    #[test]
+    fn counts_a_folder_that_the_system_takes_for_a_resource_fork() {
+        let fixture = Fixture::new();
+        fixture.folder("a/other/rsrc/.git");
+        // It cannot be made under this name, only given it.
+        rename(
+            &fixture.cache.join("a/other"),
+            &fixture.cache.join("a/..namedfork"),
+        );
+
+        let found = fixture.measure();
+
+        assert_eq!(found.unreadable, 1);
+        assert!(!found.contains_git);
+    }
+
+    #[test]
+    fn does_not_count_what_has_no_data_as_unreadable() {
+        let fixture = Fixture::new();
+        symlink("/nowhere", fixture.cache.join("link")).unwrap();
+        let pipe = CString::new(fixture.cache.join("pipe").into_os_string().into_vec()).unwrap();
+        // SAFETY: the path is a string ending in zero that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+        // The path of a socket may hold about 100 bytes, so it is made where that is enough.
+        let short = fixture.temp.path().join("s");
+        let _socket = UnixListener::bind(&short).unwrap();
+        rename(&short, &fixture.cache.join("socket"));
+
+        let found = fixture.measure();
+
+        assert_eq!(found.unreadable, 0);
+        assert_eq!(found.usage.reclaimable(), all(0));
+    }
+
+    #[expect(clippy::disallowed_methods, reason = "only `ditto` compresses a file")]
+    fn compress(from: &Path, to: &Path) {
+        let mut command = std::process::Command::new("/usr/bin/ditto");
+        command.args(["--noclone", "--hfsCompression"]);
+        assert!(command.args([from, to]).status().unwrap().success());
+    }
+
+    #[test]
+    fn counts_a_compressed_file_as_unmeasured() {
+        let fixture = Fixture::new();
+        let plain = fixture.temp.path().join("plain");
+        fs::write(&plain, b"hello\n".repeat(1 << 20)).unwrap();
+        let packed = fixture.cache.join("packed");
+        compress(&plain, &packed);
+        let metadata = fs::metadata(&packed).unwrap();
+        assert_ne!(metadata.st_flags() & libc::UF_COMPRESSED, 0);
+        let allocated = Bytes(metadata.blocks() * 512);
+        assert_ne!(allocated, Bytes(0));
+
+        let found = fixture.measure();
+
+        let expected = Reclaimable {
+            unmeasured: allocated,
+            ..all(0)
+        };
+        assert_eq!(found.usage.reclaimable(), expected);
+        assert_eq!(found.unreadable, 0);
+    }
+
     #[test]
     fn counts_unreadable_folders() {
         let fixture = Fixture::new();
@@ -402,21 +482,14 @@ mod tests {
         deep
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "only a move makes a path longer than a path may be; both are the test's own"
-    )]
-    fn move_into(from: &Path, into: &Path) {
-        fs::rename(from, into.join("moved")).unwrap();
-    }
-
     #[test]
     fn counts_a_path_too_long_to_open() {
         let fixture = Fixture::new();
         let deep = chain(&fixture.cache);
         let other = fixture.temp.path().join("other");
         fs::create_dir_all(chain(&other).join(".git")).unwrap();
-        move_into(&other, &deep);
+        // Only a move makes a path longer than a path may be.
+        rename(&other, &deep.join("moved"));
 
         let found = fixture.measure();
 
