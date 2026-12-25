@@ -299,7 +299,7 @@ pub fn survey(rules: &[Rule], policy: &Policy, read: &ReadPorts<'_>, on_item: &m
 
 `protected`, tính từ home: `Documents`, `Desktop`, `Downloads`, `Pictures`, `Movies`, `Music`, `.ssh`, `.gnupg`, `.Trash`, và trong `Library`: `Application Support`, `CloudStorage`, `Mobile Documents`, `Keychains`, `Mail`, `Messages`, `Containers`, `Group Containers`, `Preferences`. Thêm ba chỗ có dữ liệu thật nằm trong thư mục cache: `Library/Caches/JetBrains` (có `LocalHistory`, lịch sử sửa code cục bộ), `.cache/huggingface/token` và `.cache/huggingface/stored_tokens` (token đăng nhập). Mục nào là symlink, hoặc nằm sau symlink, thì `policy_for` bảo vệ thêm cả thư mục thật mà nó trỏ tới, nếu thư mục đó nằm trong home. `cache_roots`: `Library/Caches`, `.cache`. `cache_folders`: `.npm/_cacache`, `Library/pnpm/store`, `.cargo/registry/cache`, `.cargo/registry/src`. Danh sách này nằm trong code, nên một file luật không thể tự mở rộng nơi được xoá.
 
-- [ ] **Bước 1: Viết test** trong thư mục tạm. Trên macOS thư mục tạm nằm sau symlink `/var`, nên các test này cũng thử trường hợp home đi qua symlink:
+- [x] **Bước 1: Viết test** trong thư mục tạm. Trên macOS thư mục tạm nằm sau symlink `/var`, nên các test này cũng thử trường hợp home đi qua symlink:
   - `accepts_a_home_with_accents_and_spaces`: home giả `Hương Bùi`, `approve(facts(cache))` là `Ok`.
   - `reports_the_on_disk_spelling`: hỏi `library/caches/x`, nhận `Library/Caches/x`.
   - `flags_a_cache_moved_away_with_a_symlink`: `Library/Caches/X` là symlink thì `crosses_symlink` đúng, và `approve` trả `Symlink`.
@@ -309,7 +309,7 @@ pub fn survey(rules: &[Rule], policy: &Policy, read: &ReadPorts<'_>, on_item: &m
   - `policy_paths_are_absolute`: mọi mục của `protected`, `cache_roots` và `cache_folders` nằm trong home đã `canonicalize`.
   - `ignores_symlinks_above_home`
   - `missing_path_is_not_found`: `PortError::NotFound`.
-- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. `crosses_symlink` xét bằng `symlink_metadata` từng thành phần **dưới** home, trước khi `canonicalize`. **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(platform): read path facts and the protected list`.
+- [x] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. `crosses_symlink` xét bằng `symlink_metadata` từng thành phần **dưới** home, trước khi `canonicalize`. **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(platform): read path facts and the protected list`.
 
 ### Task 7: Tìm vị trí cache
 
