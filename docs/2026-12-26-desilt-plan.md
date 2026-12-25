@@ -354,7 +354,7 @@ pub struct MacLocator { pub home: PathBuf, pub tools: Tools }                   
 pub struct Entry { pub name: OsString, pub kind: EntryKind, pub device: u64, pub record: Option<FileRecord> }
 pub enum EntryKind { Folder, File, Unreadable }
 pub fn read_folder(folder: &File, buffer: &mut Vec<u8>, entries: &mut Vec<Entry>) -> Result<(), PortError>;   // clears `entries` first
-// others: MacMeter { threads: usize }, MacApps, MacSpace { home, tools }, MacPrechecks { home, env_link_mode: Option<String> }
+// others: MacMeter { threads: usize }, MacApps, MacSpace { home, tools }, MacPrechecks { env_link_mode: Option<String>, config_files: Vec<PathBuf> }
 // lib.rs
 impl MacPlatform {
     pub fn new(home: &Path, search_path: OsString) -> Result<Self, PortError>;
@@ -377,6 +377,7 @@ Làm thành hai lượt, mỗi lượt có commit và review riêng: **8a** gồ
   - `survives_files_vanishing_during_the_scan`: một luồng xoá file trong lúc quét, kết quả là `Ok`.
   - `detects_a_running_program`: tên file chạy của chính test là đúng, `NoSuch.app` là sai.
   - `detects_a_script_behind_its_interpreter`: chạy `python3 <tạm>/npm` và `python3 -m fakepip` (script ngủ vài giây), hỏi `npm` và `fakepip` đều đúng. Lý do: `npm`, `pnpm`, `pip3` chạy bên trong `node` hoặc `python`, nên tên file chạy không cho biết gì.
+  - `detects_a_tool_that_renames_itself`: script `node` đặt `process.title = "npm install x"` như `npm` thật vẫn làm. Khi đó các tham số còn lại bị xoá trắng, nên phải xét từ đầu tiên của tham số thứ nhất.
   - `uv_symlink_mode_fails_the_precheck`: qua biến `UV_LINK_MODE`, và qua `link-mode = "symlink"` trong `~/.config/uv/uv.toml`. Không có cấu hình thì qua.
 - [ ] **Bước 2: Viết test tích hợp trên ổ ảo.** `ApfsImage::new(name)` tạo ổ APFS thưa 1 GB bằng `hdiutil` trong thư mục tạm, gắn với `-nobrowse`, và tháo ra khi `Drop`. Mỗi ca dùng một ổ riêng nên chạy song song được. Năm ca là năm dòng trong bảng APFS của bản thiết kế, mỗi ca đo `statfs` trước và sau khi xoá:
 
@@ -390,8 +391,8 @@ if !has_edited_clone { assert!(freed.abs_diff(predicted.likely.0) <= max(4 * MIB
 - [ ] **Bước 3:** Thấy lỗi. **Bước 4: Viết code.**
   - `meter`: hàng đợi thư mục dùng chung (`Mutex` và `Condvar`), `min(6, số nhân)` luồng, bộ đệm 256 KB mỗi luồng. Mỗi luồng có `Usage` riêng, gộp ở cuối. Mở thư mục với `O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC`. Khác `device` thì không đi vào. Gặp `ERANGE` thì gấp đôi bộ đệm rồi đọc lại thư mục đó từ đầu, xoá các `entries` đã gom dở. `FileRecord.clone` chỉ là `Some` khi số bản lớn hơn 1: trên APFS mọi file đều có clone id, nên nếu giữ cả số bản bằng 1 thì `Usage` có thể phải nhớ từng file một.
   - `survey` trong `core`: `NotFound` từ `measure` thì bỏ qua đường dẫn đó như `NotFound` từ `facts`, vì cache có thể biến mất giữa lúc quét.
-  - `apps`: `proc_listallpids` và `proc_pidpath`. Tên có đuôi `.app` khớp với một thành phần bất kỳ của đường dẫn. Tên khác khớp với tên file chạy, hoặc với tên script (bỏ phần mở rộng) lấy từ tham số thứ hai của tiến trình qua `sysctl KERN_PROCARGS2`; nếu tham số đó là `-m` thì lấy tham số kế tiếp. Tiến trình của người dùng khác không đọc được thì bỏ qua.
-  - `space`: `statfs`, `f_bavail * f_bsize`. Snapshot: `/usr/bin/tmutil listlocalsnapshots /System/Volumes/Data`, có dòng bắt đầu bằng `com.apple.` là có. Không hỏi được thì coi như có, để không hiện "likely".
+  - `apps`: `proc_listallpids` và `proc_pidpath`. Tên có đuôi `.app` khớp với một thành phần bất kỳ của đường dẫn. Tên khác khớp với tên file chạy. Nếu file chạy là `node`, `bun`, `deno` hoặc `python*` thì đọc thêm tham số qua `sysctl KERN_PROCARGS2`, và khớp với một trong ba thứ: từ đầu tiên của tham số thứ nhất, tham số đứng sau `-m`, hoặc tên script (bỏ phần mở rộng) ở hai tham số đầu tiên không bắt đầu bằng `-`. Tiến trình của người dùng khác không đọc được thì bỏ qua.
+  - `space`: `statfs`, `f_bavail * f_bsize`. Snapshot: `/usr/bin/tmutil listlocalsnapshots <ổ chứa home>`, có dòng nào khác dòng tiêu đề là có, vì tool sao lưu khác cũng tạo snapshot. Không hỏi được thì coi như có, để không hiện "likely".
 - [ ] **Bước 5:** Test qua, bộ kiểm tra. Commit 8a: `fix(core): skip a cache that vanishes before it is measured`, `feat(platform): scan folders in parallel with clone data`. Commit 8b: `feat(platform): see running apps, snapshots and prechecks`.
 
 ### Task 9: Lệnh `scan` và `explain`
