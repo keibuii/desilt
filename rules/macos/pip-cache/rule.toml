@@ -1,0 +1,17 @@
+id = "pip-cache"
+os = "macos"
+tier = "safe"
+action.command = { program = "pip3", args = ["cache", "purge"], partial = false }
+location.ask = { program = "pip3", args = ["cache", "dir"] }
+
+[safety]
+running = ["pip3", "pip"]
+
+[text]
+name = "pip download cache"
+recreated_by = "pip downloads or builds packages again as you install them"
+cost = "The next install is slower and needs a network connection"
+
+[evidence]
+source = "https://pip.pypa.io/en/stable/topics/caching/"
+verified = "pending"

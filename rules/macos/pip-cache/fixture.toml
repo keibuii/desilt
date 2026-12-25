@@ -1,0 +1,8 @@
+reports = "Library/Caches/pip"
+must_go = ["Library/Caches/pip/http-v2/x", "Library/Caches/pip/wheels/x.whl"]
+must_stay = [
+    "Library/Application Support/pip/pip.conf",
+    ".config/pip/pip.conf",
+    ".local/lib/python3.13/site-packages/x",
+    "Library/Python/3.13/lib/python/site-packages/x",
+]
