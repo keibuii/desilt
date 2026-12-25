@@ -464,7 +464,9 @@ if !has_edited_clone { assert!(freed.abs_diff(predicted.likely.0) <= max(4 * MIB
 | `pip-cache` | safe | hỏi `pip3 cache dir` | `pip3 cache purge` | `pip3`, `pip` |
 | `pnpm-store` | safe | hỏi `pnpm store path` | `pnpm store prune`, `partial = true` | `pnpm`, `pn`, `pnpx`, `pnx` |
 | `cargo-registry` | safe | `{home}/.cargo/registry/cache`, `{home}/.cargo/registry/src` | trash | `cargo`, `rust-analyzer` |
-| `playwright-browsers` | rebuild | `{user_caches}/ms-playwright` | trash, `after = "npx playwright install"` | `chrome-headless-shell`, `Google Chrome for Testing.app`, `Chromium.app`, `Nightly.app`, `Playwright.app` |
+| `playwright-browsers` | rebuild | `{user_caches}/ms-playwright/` với `chromium-*`, `chromium_headless_shell-*`, `firefox-*`, `webkit-*`, `ffmpeg-*` | trash, `after = "npx playwright install"` | `chrome-headless-shell`, `Google Chrome for Testing.app`, `Chromium.app`, `Nightly.app`, `Playwright.app` |
+
+Một cấp thư mục trong luật được viết là `tên-*`: phần đầu cố định, kết thúc bằng `-` hoặc `_`, rồi một dấu `*` ở cuối. Nhờ vậy luật Playwright chỉ lấy trình duyệt, không lấy hồ sơ đã đăng nhập nằm cạnh đó (`mcp-*-profile`, `daemon/`).
 
 Nguồn lấy từ mục 6 của bản thiết kế. `uv-cache` có `precheck = "uv-link-mode-not-symlink"`, và `allow_git`, vì uv giữ bản sao của các dependency lấy từ Git trong `git-v0`, không ai làm việc trong đó. Chữ của `pnpm-store` nói rõ cần pnpm 12 trở lên.
 
