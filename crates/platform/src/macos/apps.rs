@@ -39,12 +39,13 @@ const INTERPRETERS: [&str; 3] = ["node", "bun", "deno"];
 /// An application built on Electron can run a script as `node` does. It is not seen as an
 /// interpreter.
 ///
-/// A process works from inside a folder when the file it runs is in it, or when it is a process
-/// of this user and one of its arguments holds the path of the folder. The environment is not
-/// looked at. The folders are compared as they are given, so a process is not seen when it uses
-/// another spelling of the path, as through a link, or a relative path, or only has a file in
-/// the folder open, or has written over the arguments that named it. The process that asks is
-/// left out.
+/// A process works from inside a folder when the file it runs is in it. A process of this user
+/// also does when the path it was run from is in it, or one of its arguments holds the path of
+/// the folder. The environment is not looked at. The folders are compared as they are given, so
+/// a process is not seen when it uses another spelling of the path, as through a link, or a
+/// relative path, or only has a file in the folder open. Nor is it when it has written over the
+/// arguments that named the folder and was not run from inside. The process that asks is left
+/// out.
 pub struct MacApps;
 
 impl RunningApps for MacApps {
@@ -211,10 +212,10 @@ impl Search<'_> {
         if !program.is_interpreter() {
             return Ok(false);
         }
-        let Some(arguments) = self.arguments(pid, buffer)? else {
+        let Some(line) = self.command_line(pid, buffer)? else {
             return Ok(false);
         };
-        Ok(names.iter().any(|name| is_script(&arguments, name)))
+        Ok(names.iter().any(|name| is_script(&line.arguments, name)))
     }
 
     /// Whether `pid` works from inside any of `folders`.
@@ -230,26 +231,30 @@ impl Search<'_> {
         if !self.is_own_and_alive(pid)? {
             return Ok(false);
         }
-        let Some(arguments) = self.arguments(pid, buffer)? else {
+        let Some(line) = self.command_line(pid, buffer)? else {
             return Ok(false);
         };
-        let mut arguments = arguments.iter();
-        Ok(arguments.any(|one| folders::names_one_of(one, folders)))
+        // A link in the folder that leads out of it shows here, whatever the arguments became.
+        // Test: sees_a_program_by_the_path_it_was_run_from.
+        let run_from = Path::new(OsStr::from_bytes(line.path));
+        let mut arguments = line.arguments.iter();
+        Ok(folders::lies_in(run_from, folders)
+            || arguments.any(|one| folders::names_one_of(one, folders)))
     }
 
-    /// The arguments of `pid`, read into `buffer`. `None` when the process can be passed over.
-    fn arguments<'b>(
+    /// How `pid` was run, read into `buffer`. `None` when the process can be passed over.
+    fn command_line<'b>(
         &self,
         pid: i32,
         buffer: &'b mut Vec<u8>,
-    ) -> io::Result<Option<Vec<&'b [u8]>>> {
+    ) -> io::Result<Option<CommandLine<'b>>> {
         let read = self.settled(pid, || self.table.arguments(pid, buffer))?;
         if read.is_none() {
             return Ok(None);
         }
-        let arguments = parse_arguments(buffer)
+        let line = parse_arguments(buffer)
             .ok_or_else(|| io::Error::other("its arguments make no sense"))?;
-        Ok(Some(arguments))
+        Ok(Some(line))
     }
 
     fn program(&self, pid: i32) -> io::Result<Program> {
@@ -309,22 +314,33 @@ impl Search<'_> {
     }
 }
 
-/// The arguments in what `KERN_PROCARGS2` returns: the count, the path of the executable,
+/// What `KERN_PROCARGS2` tells about how a process was run.
+#[derive(Debug, PartialEq)]
+struct CommandLine<'a> {
+    /// The path of the executable as it was run, with its links not followed.
+    path: &'a [u8],
+    arguments: Vec<&'a [u8]>,
+}
+
+/// Reads what `KERN_PROCARGS2` returns: the count, the path of the executable,
 /// zeros up to the first argument, then each argument with a zero after it. The environment
 /// follows. `None` when the layout is not that.
 ///
 /// A program may write over this area, as `node` does for `process.title`, so the count is only
 /// an upper limit.
-fn parse_arguments(raw: &[u8]) -> Option<Vec<&[u8]>> {
+fn parse_arguments(raw: &[u8]) -> Option<CommandLine<'_>> {
     let (count, rest) = raw.split_first_chunk()?;
     let count = usize::try_from(i32::from_ne_bytes(*count)).unwrap_or(0);
     let path_end = rest.iter().position(|&byte| byte == 0)?;
-    let rest = &rest[path_end..];
+    let (path, rest) = rest.split_at(path_end);
     let start = rest.iter().position(|&byte| byte != 0);
     let arguments = start.map_or(&[][..], |start| &rest[start..]);
     let each = arguments.split_inclusive(|&byte| byte == 0);
     let without_zero = each.map(|one| one.strip_suffix(b"\0").unwrap_or(one));
-    Some(without_zero.take(count).collect())
+    Some(CommandLine {
+        path,
+        arguments: without_zero.take(count).collect(),
+    })
 }
 
 /// Whether the arguments of an interpreter say that it runs `name`: as the first word of a
@@ -570,7 +586,11 @@ mod tests {
         path: Result<&'static str, i32>,
         info: Result<(u32, &'static str), i32>,
         arguments: Result<Vec<&'static str>, i32>,
+        /// The path that is kept in front of the arguments.
+        run_as: &'static str,
     }
+
+    const ELSEWHERE: &str = "/usr/local/bin/node";
 
     impl Fake {
         fn program(path: &'static str) -> Fake {
@@ -578,6 +598,7 @@ mod tests {
                 path: Ok(path),
                 info: Ok((ME, "")),
                 arguments: Ok(Vec::new()),
+                run_as: ELSEWHERE,
             }
         }
     }
@@ -610,16 +631,23 @@ mod tests {
         }
 
         fn arguments(&self, pid: i32, buffer: &mut Vec<u8>) -> io::Result<()> {
-            let arguments = self.of(pid).arguments.clone();
-            *buffer = raw(&arguments.map_err(io::Error::from_raw_os_error)?);
+            let fake = self.of(pid);
+            let arguments = fake.arguments.clone();
+            let arguments = arguments.map_err(io::Error::from_raw_os_error)?;
+            *buffer = raw_run_as(fake.run_as, &arguments);
             Ok(())
         }
     }
 
     /// Arguments as KERN_PROCARGS2 lays them out, with an environment after them.
     fn raw(arguments: &[&str]) -> Vec<u8> {
+        raw_run_as(ELSEWHERE, arguments)
+    }
+
+    fn raw_run_as(path: &str, arguments: &[&str]) -> Vec<u8> {
         let mut raw = (arguments.len() as i32).to_ne_bytes().to_vec();
-        raw.extend(b"/usr/local/bin/node\0\0\0\0");
+        raw.extend(path.as_bytes());
+        raw.extend(b"\0\0\0\0");
         for argument in arguments {
             raw.extend(argument.as_bytes());
             raw.push(0);
@@ -670,13 +698,17 @@ mod tests {
         for count in [i32::MAX, -1, 0] {
             let mut buffer = raw(&["node", "/x/npm"]);
             buffer[..4].copy_from_slice(&count.to_ne_bytes());
-            let found = parse_arguments(&buffer).unwrap();
+            let found = parse_arguments(&buffer).unwrap().arguments;
             assert!(found.len() <= 6, "{count}: {found:?}");
         }
         for broken in [&b""[..], b"\x01\0\0", b"\x01\0\0\0no end"] {
             assert_eq!(parse_arguments(broken), None);
         }
-        assert_eq!(parse_arguments(b"\x05\0\0\0/bin/x\0\0"), Some(Vec::new()));
+        let bare = CommandLine {
+            path: b"/bin/x",
+            arguments: Vec::new(),
+        };
+        assert_eq!(parse_arguments(b"\x05\0\0\0/bin/x\0\0"), Some(bare));
     }
 
     #[test]
@@ -762,6 +794,7 @@ mod tests {
             path: Err(libc::ENOENT),
             info: Ok((ME, process)),
             arguments: Ok(Vec::new()),
+            run_as: ELSEWHERE,
         };
         let analyzer = [gone("rust-analyzer-2026-12-21")];
         assert_eq!(seen(&analyzer, "rust-analyzer"), Ok(true));
@@ -775,6 +808,7 @@ mod tests {
             path: Err(libc::ENOENT),
             info: Ok((ME, "Google Chrome")),
             arguments: Ok(Vec::new()),
+            run_as: ELSEWHERE,
         };
         assert_eq!(
             seen(std::slice::from_ref(&gone), "Google Chrome.app"),
@@ -795,6 +829,7 @@ mod tests {
             path: Err(path),
             info,
             arguments: Err(libc::EINVAL),
+            run_as: ELSEWHERE,
         };
         let fakes = [
             unreadable(libc::ESRCH, Err(libc::ESRCH)),
@@ -820,6 +855,7 @@ mod tests {
             path: Err(libc::EPERM),
             info: Ok((ME, "x")),
             arguments: Ok(Vec::new()),
+            run_as: ELSEWHERE,
         };
         let silent = Fake {
             arguments: Err(libc::EINVAL),
@@ -829,12 +865,14 @@ mod tests {
             path: Err(libc::EIO),
             info: Err(libc::EIO),
             arguments: Ok(Vec::new()),
+            run_as: ELSEWHERE,
         };
         // A sandbox that hides other processes answers so for those of this user too.
         let sandboxed = Fake {
             path: Err(libc::EPERM),
             info: Err(libc::EPERM),
             arguments: Ok(Vec::new()),
+            run_as: ELSEWHERE,
         };
         let unnamed = Fake {
             info: Err(libc::EIO),
@@ -921,6 +959,21 @@ mod tests {
 
         let file = process::executable_path(shell.0.id() as i32).unwrap();
         assert_eq!(file, Path::new("/bin/bash"));
+        assert!(runs_from(folder.path()));
+    }
+
+    /// A process that has renamed itself may show the folder nowhere else.
+    #[test]
+    #[expect(clippy::disallowed_methods, reason = "a test starts what it looks for")]
+    fn sees_a_program_by_the_path_it_was_run_from() {
+        let folder = tempfile::tempdir().unwrap();
+        let python = folder.path().join("python");
+        symlink("/bin/bash", &python).unwrap();
+        let mut command = Command::new(&python);
+        command.arg0("renamed").args(["-c", SHELL_SLEEPER]);
+
+        let _shell = Started::spawn(&mut command).ready();
+
         assert!(runs_from(folder.path()));
     }
 
@@ -1023,6 +1076,42 @@ mod tests {
         assert_eq!(inside(other, "/x/uv"), Ok(false));
     }
 
+    /// A process whose file is elsewhere and that has written a title over its arguments.
+    fn renamed(run_as: &'static str) -> Fake {
+        Fake {
+            run_as,
+            ..given(&["serving requests", "", ""])
+        }
+    }
+
+    #[test]
+    fn matches_the_path_a_renamed_process_was_run_from() {
+        for run_as in ["/x/uv/bin/python", "/X/Uv/bin/python", "/x/uv"] {
+            assert_eq!(inside(renamed(run_as), "/x/uv"), Ok(true), "{run_as}");
+        }
+    }
+
+    #[test]
+    fn does_not_match_a_longer_path_it_was_run_from() {
+        for run_as in ["/x/uv-old/python", "/y/x/uv/python", "uv/python"] {
+            assert_eq!(inside(renamed(run_as), "/x/uv"), Ok(false), "{run_as}");
+        }
+        let other = Fake {
+            info: Ok((ME + 1, "")),
+            ..renamed("/x/uv/bin/python")
+        };
+        assert_eq!(inside(other, "/x/uv"), Ok(false));
+    }
+
+    #[test]
+    fn does_not_match_a_name_by_the_path_it_was_run_from() {
+        let fake = Fake {
+            run_as: "/x/npm",
+            ..given(&["cat"])
+        };
+        assert_eq!(seen(&[fake], "npm"), Ok(false));
+    }
+
     #[test]
     fn does_not_match_the_environment() {
         // What `raw` puts after the arguments.
@@ -1063,6 +1152,7 @@ mod tests {
             path: Err(libc::EIO),
             info: Err(libc::EIO),
             arguments: Ok(Vec::new()),
+            run_as: ELSEWHERE,
         };
         let table = Table(vec![odd]);
         assert_eq!(any_running_from_in(&table, ME, NOBODY, &[]), Ok(false));
@@ -1074,6 +1164,7 @@ mod tests {
             path: Err(libc::EIO),
             info: Err(libc::EIO),
             arguments: Ok(Vec::new()),
+            run_as: ELSEWHERE,
         };
         assert_eq!(any_running_in(&Table(vec![odd]), ME, &[]), Ok(false));
     }
