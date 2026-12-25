@@ -21,7 +21,8 @@
 - Bản 1 chỉ có macOS. Không `sudo`, không tải gì từ mạng, không thu thập dữ liệu.
 - Hàm tối đa 40 dòng, 4 tham số, 2 cấp lồng. `struct` tối đa 8 trường. File tối đa 400 dòng code.
 - Không `unwrap`, `expect`, `panic!` ngoài test. `unsafe` chỉ có trong `crates/platform/src/macos/`.
-- `std::fs::remove_*` và `rename` chỉ trong `platform/remover.rs`. `Command::new` chỉ trong `platform/tools.rs` và mã hỗ trợ test.
+- `std::fs::remove_*` và `rename` chỉ trong `platform/remover.rs`. `Command::new` chỉ trong `platform/tools.rs`. Test cần dùng chúng thì ghi `#[expect(clippy::disallowed_methods, reason = "...")]` ngay tại hàm trợ giúp đó, và chỉ xoá file do chính test tạo.
+- `scan` và `--dry-run` không được làm thay đổi ổ đĩa, **kể cả gián tiếp qua công cụ mà chúng gọi**: `npm` tự ghi log và xoá log cũ mỗi lần chạy, `pip3` tự ghi `.pyc`.
 - Mọi thư viện là mã nguồn mở: MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, MPL-2.0. Lấy từ crates.io.
 - Code, comment, commit, chữ trên màn hình: tiếng Anh. `docs/`: tiếng Việt.
 - **Test không bao giờ đọc hay ghi home thật.** Test Trash chỉ chạy trên ổ APFS ảo, vì `trash` luôn dùng Trash của người dùng hiện tại dù `HOME` đã đổi.
@@ -68,11 +69,11 @@ crates/cli/src/commands/{scan,clean,explain}.rs
 
 ### Task 1: Dựng repo
 
-**Files:** Create: `Cargo.toml`, `clippy.toml`, `deny.toml`, `.gitignore`, `scripts/check-size.sh`, `.github/workflows/ci.yml`, `crates/{core,platform,cli}/Cargo.toml` cùng `src/lib.rs` hoặc `src/main.rs` rỗng
+**Files:** Create: `Cargo.toml`, `clippy.toml`, `deny.toml`, `scripts/check-size.sh`, `.github/workflows/ci.yml`, `crates/{core,platform,cli}/Cargo.toml` cùng `src/lib.rs` hoặc `src/main.rs` rỗng
 
-**Interfaces:** Produces: package `desilt-core`, `desilt-platform`, `desilt`. Binary tên `desilt`, và tên này chỉ nằm trong `crates/cli/Cargo.toml` (`[[bin]] name`). Code lấy tên bằng `env!("CARGO_BIN_NAME")`.
+**Interfaces:** Produces: package `desilt-core`, `desilt-platform`, `desilt`. `desilt_core::APP_NAME: &str = "desilt"`, dùng cho mọi chỗ cần tên. `[[bin]] name` trong `crates/cli/Cargo.toml` phải trùng, và một test trong `main.rs` so nó với `env!("CARGO_BIN_NAME")`.
 
-- [ ] **Bước 1:** `git init -b main`. Commit riêng thư mục `docs/`: `docs: add design, architecture and conventions`. Rồi `git switch -c feat/scan`.
+- [x] **Bước 1:** `git init`, commit `docs/`, tạo nhánh `feat/scan`. (Đã làm.) `.gitignore` đã có `/target`, `/.superpowers/`, `.DS_Store`.
 - [ ] **Bước 2:** Chép nguyên văn cấu hình lint, `clippy.toml` và `deny.toml` từ `docs/code-conventions.md`. Thêm `[profile.release]` với `lto = true`, `codegen-units = 1`, `strip = true`.
 - [ ] **Bước 3:** `core/src/lib.rs` có `#![forbid(unsafe_code)]`. `core` và `platform` có `#![deny(clippy::print_stdout, clippy::print_stderr)]`.
 - [ ] **Bước 4:** `scripts/check-size.sh` duyệt `crates/*/src/**/*.rs`, đếm dòng không trống, không bắt đầu bằng `//`, dừng đếm ở dòng `#[cfg(test)]`. In file vượt 400 và thoát mã 1. Thử với một file tạm 401 dòng (mã 1), xoá file đó rồi chạy lại (mã 0).
@@ -231,7 +232,7 @@ Dạng lệnh: `location.ask = { program = "npm", args = [...], subdir = "_cacac
   - `rejects_wide_patterns`: `{home}/**`, `{home}/*`, `/tmp/x`, `{user_caches}`, `{user_caches}/a*`. Dấu `*` phải đứng riêng thành một cấp và không nằm ngay dưới `{home}` hay `{user_caches}`.
   - `rejects_a_folder_name_that_differs_from_the_id`
   - `every_embedded_rule_parses`: `embedded()` không rỗng.
-- [ ] **Bước 2:** Chạy, thấy lỗi. **Bước 3:** Viết code. `build.rs` dùng lại `src/rule/file.rs` qua `#[path]`, đọc `../../rules/macos/*/rule.toml`, gọi cùng phép kiểm tra, rồi ghi bảng `include_str!` vào `OUT_DIR`. Sai thì build thất bại, thông báo gồm tên file và lý do. Có `cargo::rerun-if-changed`.
+- [ ] **Bước 2:** Chạy, thấy lỗi. **Bước 3:** Viết code. Mọi kiểu ở trên, `RuleError` và `parse` nằm trong `rule/file.rs`, file này không dùng gì khác của crate. `rule.rs` xuất lại chúng và thêm `embedded`, `find`. `build.rs` dùng lại `src/rule/file.rs` qua `#[path]`, đọc `../../rules/macos/*/rule.toml`, gọi cùng phép kiểm tra, rồi ghi bảng `include_str!` vào `OUT_DIR`. Sai thì build thất bại, thông báo gồm tên file và lý do. Có `cargo::rerun-if-changed`.
 - [ ] **Bước 4:** Test qua. Xoá tạm dòng `source` của `edge-cache`: `cargo build` phải thất bại và nêu đúng tên file. Hoàn lại.
 - [ ] **Bước 5:** `fixture.toml` với `must_go` và `must_stay` như ví dụ trong quy ước code. Bộ kiểm tra. Commit `feat(core): embed validated rules at build time`.
 
@@ -299,13 +300,13 @@ pub fn survey(rules: &[Rule], policy: &Policy, read: &ReadPorts<'_>, on_item: &m
 
 ```rust
 // tools.rs
-pub struct Tools { pub home: PathBuf, pub search_path: OsString }
+#[derive(Clone)] pub struct Tools { pub home: PathBuf, pub search_path: OsString }
 impl Tools {
     pub fn resolve(&self, program: &str) -> Result<PathBuf, PortError>;                     // ToolMissing; absolute paths are used as given
     pub fn capture(&self, command: &OwnerCommand, limit: Duration) -> Result<String, PortError>;
 }
 // locator.rs
-pub struct MacLocator<'a> { pub home: &'a Path, pub tools: &'a Tools }                      // impl CacheLocator
+pub struct MacLocator { pub home: PathBuf, pub tools: Tools }                               // impl CacheLocator
 ```
 
 - [ ] **Bước 1: Viết test**, công cụ giả là script shell trong thư mục tạm:
@@ -315,6 +316,7 @@ pub struct MacLocator<'a> { pub home: &'a Path, pub tools: &'a Tools }          
   - `rejects_output_without_an_absolute_path`: trả `Other`, không trả đường dẫn.
   - `appends_the_subdir`: `_cacache`.
   - `runs_tools_from_home`: script in `$PWD`, nhận home. Lý do: `.npmrc` hay `uv.toml` ở thư mục hiện tại có thể đổi câu trả lời.
+  - `asks_tools_without_letting_them_write`: script in biến môi trường, phải thấy `npm_config_logs_dir=/dev/null`, `npm_config_update_notifier=false`, `PYTHONDONTWRITEBYTECODE=1`.
   - `ignores_relative_entries_in_path`: `PATH` chứa `.` thì không tìm ở đó.
   - `stops_a_tool_that_hangs`: script `sleep 30`, giới hạn 300 ms, trả `TimedOut` trong dưới 2 giây và tiến trình con đã bị dừng.
 - [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. Lấy dòng không trống cuối cùng bắt đầu bằng `/`. Giới hạn khi hỏi vị trí là 10 giây. `stdin` là null. **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(platform): locate caches from paths or their owner tool`.
@@ -329,7 +331,7 @@ pub struct MacLocator<'a> { pub home: &'a Path, pub tools: &'a Tools }          
 // bulk.rs: the only file with unsafe for scanning
 pub struct Entry { pub name: OsString, pub kind: EntryKind, pub device: u64, pub record: Option<FileRecord> }
 pub enum EntryKind { Folder, File, Unreadable }
-pub fn read_folder(folder: &File, buffer: &mut Vec<u8>, each: &mut dyn FnMut(Entry)) -> Result<(), PortError>;
+pub fn read_folder(folder: &File, buffer: &mut Vec<u8>, entries: &mut Vec<Entry>) -> Result<(), PortError>;   // clears `entries` first
 // others: MacMeter { threads: usize }, MacApps, MacSpace { home, tools }, MacPrechecks { home, env_link_mode: Option<String> }
 // lib.rs
 impl MacPlatform {
@@ -360,7 +362,7 @@ if !has_edited_clone { assert!(freed.abs_diff(predicted.likely.0) <= max(4 * MIB
 ```
 
 - [ ] **Bước 3:** Thấy lỗi. **Bước 4: Viết code.**
-  - `meter`: hàng đợi thư mục dùng chung (`Mutex` và `Condvar`), `min(6, số nhân)` luồng, bộ đệm 256 KB mỗi luồng. Mỗi luồng có `Usage` riêng, gộp ở cuối. Mở thư mục với `O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC`. Khác `device` thì không đi vào. Gặp `ERANGE` thì gấp đôi bộ đệm rồi đọc lại thư mục đó từ đầu, bỏ kết quả dở.
+  - `meter`: hàng đợi thư mục dùng chung (`Mutex` và `Condvar`), `min(6, số nhân)` luồng, bộ đệm 256 KB mỗi luồng. Mỗi luồng có `Usage` riêng, gộp ở cuối. Mở thư mục với `O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC`. Khác `device` thì không đi vào. Gặp `ERANGE` thì gấp đôi bộ đệm rồi đọc lại thư mục đó từ đầu, xoá các `entries` đã gom dở.
   - `apps`: `proc_listallpids` và `proc_pidpath`. Tên có đuôi `.app` khớp với một thành phần bất kỳ của đường dẫn. Tên khác khớp với tên file chạy, hoặc với tên script (bỏ phần mở rộng) lấy từ tham số thứ hai của tiến trình qua `sysctl KERN_PROCARGS2`; nếu tham số đó là `-m` thì lấy tham số kế tiếp. Tiến trình của người dùng khác không đọc được thì bỏ qua.
   - `space`: `statfs`, `f_bavail * f_bsize`. Snapshot: `/usr/bin/tmutil listlocalsnapshots /System/Volumes/Data`, có dòng bắt đầu bằng `com.apple.` là có. Không hỏi được thì coi như có, để không hiện "likely".
 - [ ] **Bước 5:** Test qua, bộ kiểm tra. Commit `feat(platform): scan folders in parallel with clone data`.
@@ -385,8 +387,9 @@ if !has_edited_clone { assert!(freed.abs_diff(predicted.likely.0) <= max(4 * MIB
   - `explain_prints_source_and_cost`. `explain_unknown_id_lists_known_ids`, mã 2.
   - `scan_changes_nothing`: so danh sách file, kích thước và `mtime` của home giả trước và sau.
 - [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. Mọi chữ in qua `writeln!(out, ...)?`, không dùng `println!`. `main` đổi `BrokenPipe` thành mã 0. Không có lệnh con thì chạy `scan`. **Bước 4:** Test qua, bộ kiểm tra.
-- [ ] **Bước 5: Đo trên máy thật** (chỉ đọc): `cargo build --release`, rồi `/usr/bin/time -l target/release/desilt scan`. Đạt khi dưới 15 giây, `maximum resident set size` dưới 150 MB, binary dưới 10 MB. Ghi số vào nội dung commit. Không đạt thì dừng và báo, không nới giới hạn.
-- [ ] **Bước 6:** Commit `feat(cli): add scan and explain`.
+- [ ] **Bước 5: Chứng minh `scan` chỉ đọc với công cụ thật.** Chạy binary với `HOME` là một thư mục tạm rỗng và `PATH` thật: sau khi chạy, thư mục đó không có file nào.
+- [ ] **Bước 6: Đo trên máy thật** (chỉ chạy sau khi bước 5 đạt, chỉ đọc): `cargo build --release`, rồi `/usr/bin/time -l target/release/desilt scan`. Đạt khi dưới 15 giây, `maximum resident set size` dưới 150 MB, binary dưới 10 MB. Ghi số vào nội dung commit. Không đạt thì dừng và báo, không nới giới hạn.
+- [ ] **Bước 7:** Commit `feat(cli): add scan and explain`.
 
 ### Task 10: Bộ luật đầu tiên
 
@@ -474,7 +477,7 @@ pub struct WritePorts<'a> { remover, tools, journal }                           
   - `writes_one_json_line_per_event`: các trường `at` (giây Unix), `event`, `rule`, `path`, `operation`, `at_least`, `status`. Mỗi dòng đọc lại được bằng `serde_json`.
   - `appends_to_an_existing_log`
   - `opening_fails_when_the_folder_is_read_only`
-  - `debug_builds_refuse_to_open_writers_for_the_real_home`: home lấy từ `getpwuid`, không từ biến `HOME`. Trả `Err` và không tạo file log. Nhờ vậy một lần chạy nhầm khi đang phát triển cũng không xoá được gì.
+  - `debug_builds_refuse_to_open_writers_for_the_real_home`: `MacPlatform` giữ thêm `account_home`, `new` lấy từ `getpwuid` chứ không từ biến `HOME`. Test đặt `account_home` trùng với home **tạm** của nó, nên dù khoá này hỏng thì cũng không ghi gì vào home thật. Trả `Err` và không tạo file log. Nhờ vậy một lần chạy nhầm khi đang phát triển cũng không xoá được gì.
 - [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. `open_writers` từ chối home thật khi `cfg!(debug_assertions)`. Lệnh dọn cũng chạy từ home như lúc hỏi vị trí, để hai lần nói về cùng một cache. Log tại `~/Library/Logs/desilt/operations.jsonl`, quyền `0600`. Giới hạn cho lệnh dọn là 10 phút. Hết giờ thì dừng tiến trình con và trả `TimedOut`. **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(platform): run owner tools and keep a removal log`.
 
 ### Task 14: Lệnh `clean`
