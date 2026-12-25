@@ -32,7 +32,8 @@ desilt/
 ├── clippy.toml                 giới hạn hàm, danh sách hàm bị cấm
 ├── crates/
 │   ├── core/src/
-│   │   ├── rule.rs             kiểu dữ liệu của luật
+│   │   ├── rule.rs             luật đã đóng gói, tìm luật theo id
+│   │   ├── rule/               kiểu của luật, phép kiểm tra, đọc TOML
 │   │   ├── guard.rs            chốt chặn an toàn
 │   │   ├── usage.rs            tính "at least" và "likely"
 │   │   ├── survey.rs           use case: khảo sát

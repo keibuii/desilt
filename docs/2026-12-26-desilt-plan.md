@@ -52,7 +52,9 @@ crates/core/build.rs                 kiểm tra và đóng gói luật lúc buil
 crates/core/src/usage.rs             Bytes, FileRecord, Usage, Reclaimable
 crates/core/src/guard.rs             PathFacts, Policy, approve, clear
 crates/core/src/rule.rs              kiểu luật, embedded(), find()
-crates/core/src/rule/file.rs         đọc TOML, dùng chung với build.rs
+crates/core/src/rule/types.rs        kiểu của luật, OWNER_TOOLS; ba file trong rule/ dùng chung với build.rs
+crates/core/src/rule/check.rs        phép kiểm tra từng giá trị, RuleError
+crates/core/src/rule/file.rs         đọc TOML thành Rule
 crates/core/src/ports.rs             các trait, ReadPorts, WritePorts, PortError
 crates/core/src/{survey,plan,clean}.rs
 crates/platform/src/lib.rs           MacPlatform: tạo policy và các cổng
