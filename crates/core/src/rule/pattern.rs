@@ -1,15 +1,15 @@
 //! The checks on the paths a trash rule may name.
 
-use super::check::{RuleError, invalid};
+use super::check::{RuleError, refuse};
 use super::types::{Location, OWNER_TOOLS};
 
 /// What a `location.paths` entry may start with, and how many folders it must name after that
 /// before the first `*`.
 const PATH_ROOTS: [(&str, usize); 2] = [("{home}/", 2), ("{user_caches}/", 1)];
 
-pub(super) fn checked_paths(paths: Vec<String>) -> Result<Location, RuleError> {
+pub(super) fn check_paths(paths: Vec<String>) -> Result<Location, RuleError> {
     if paths.is_empty() {
-        return Err(invalid("location.paths", "needs at least one path"));
+        return Err(refuse("location.paths", "needs at least one path"));
     }
     for path in &paths {
         check_pattern(path)?;
@@ -20,32 +20,50 @@ pub(super) fn checked_paths(paths: Vec<String>) -> Result<Location, RuleError> {
 
 /// Refuses a pattern that could match more than the folders of one application.
 fn check_pattern(path: &str) -> Result<(), RuleError> {
+    match find_pattern_problem(path) {
+        None => Ok(()),
+        Some(problem) => Err(refuse("location.paths", format!("has {path:?}: {problem}"))),
+    }
+}
+
+/// The first rule for paths that `path` breaks.
+fn find_pattern_problem(path: &str) -> Option<String> {
     // macOS folds some other letters into ASCII ones, such as the long s in `Cache\u{17f}`.
     if !path.is_ascii() {
-        let reason = format!("has {path:?}, but a path may only use ASCII characters");
-        return Err(invalid("location.paths", reason));
+        return Some("a path may only use ASCII characters".to_owned());
     }
     if path.strip_prefix("{home}/").is_some_and(is_in_caches) {
-        let reason = format!("has {path:?}: use `{{user_caches}}` for `~/Library/Caches`");
-        return Err(invalid("location.paths", reason));
+        return Some("use `{user_caches}` for `~/Library/Caches`".to_owned());
     }
     let below_root = PATH_ROOTS
         .iter()
         .find_map(|(root, named)| Some((path.strip_prefix(root)?, *named)));
-    let narrow = below_root.is_some_and(|(rest, named)| {
-        let all_allowed = rest.split('/').all(is_pattern_part);
-        all_allowed && rest.split('/').take(named).all(|part| part != "*")
-    });
-    if narrow {
-        return Ok(());
+    let Some((rest, named)) = below_root else {
+        return Some("a path must start with `{home}/` or `{user_caches}/`".to_owned());
+    };
+    if let Some(problem) = rest.split('/').find_map(find_name_problem) {
+        return Some(problem.to_owned());
     }
-    let reason = format!(
-        "has \"{path}\", but a path must start with `{{home}}/` or `{{user_caches}}/`. `*` may \
-         stand for one whole folder level, after two named folders under `{{home}}` or one under \
-         `{{user_caches}}`. `**`, `.`, `..`, empty parts, a trailing `/` and other `{{...}}` \
-         placeholders are not allowed"
-    );
-    Err(invalid("location.paths", reason))
+    let too_early = rest.split('/').take(named).any(|part| part == "*");
+    too_early.then(|| format!("`*` may only come after {named} named folder(s) here"))
+}
+
+/// What is wrong with one level of a path.
+fn find_name_problem(part: &str) -> Option<&'static str> {
+    let is_read_by_globs = |c: char| c.is_control() || matches!(c, '?' | '[' | ']' | '\\');
+    match part {
+        "" => Some("it has an empty part: remove `//` or the trailing `/`"),
+        "." | ".." => Some("`.` and `..` are not allowed"),
+        "*" => None,
+        _ if part.contains('*') => {
+            Some("`*` must stand alone for one whole folder level, so `**` is not allowed")
+        }
+        _ if part.contains(['{', '}']) => Some("a `{...}` placeholder may only be the first part"),
+        _ if part.contains(is_read_by_globs) => {
+            Some("a name may not contain control characters, `?`, `[`, `]` or `\\`")
+        }
+        _ => None,
+    }
 }
 
 /// A trash rule may not reach into a tool's cache: it would pass by the tool's precheck.
@@ -61,7 +79,7 @@ fn check_outside_tool_caches(path: &str) -> Result<(), RuleError> {
         "has {path:?}, which is, holds or lies inside `{folder}`, the cache of {program}. Clean \
          it with `action.command` and `location.ask` instead"
     );
-    Err(invalid("location.paths", reason))
+    Err(refuse("location.paths", reason))
 }
 
 /// Whether `pattern` and `folder` are the same, or one lies inside the other.
@@ -75,15 +93,6 @@ fn is_in_caches(below_home: &str) -> bool {
     let mut parts = below_home.split('/');
     let mut next_is = |name| parts.next().is_some_and(|p| p.eq_ignore_ascii_case(name));
     next_is("Library") && next_is("Caches")
-}
-
-fn is_pattern_part(part: &str) -> bool {
-    part == "*" || is_folder_name(part)
-}
-
-/// Whether `part` names exactly one folder, with nothing to expand.
-fn is_folder_name(part: &str) -> bool {
-    !matches!(part, "" | "." | "..") && !part.contains(['*', '{', '}'])
 }
 
 #[cfg(test)]
@@ -172,6 +181,38 @@ mod tests {
         }
         let subdir = ("subdir = \"_cacache\"", "subdir = \"_cach\u{e9}\"");
         assert_refused(COMMAND, "location.ask.subdir", &[subdir]);
+    }
+
+    #[test]
+    fn rejects_characters_that_a_glob_would_read() {
+        for name in ["a?", "[a]", "a]", "[a", "a\\\\b", "a\\u0007", "a\\n"] {
+            let path = format!("{{user_caches}}/{name}");
+            let message = refusal(TRASH, "{user_caches}/Microsoft Edge", &path);
+            assert!(message.contains("may not contain"), "{path}: {message}");
+        }
+    }
+
+    #[test]
+    fn a_bad_pattern_names_the_rule_it_broke() {
+        let cases = [
+            ("/tmp/x", "must start with"),
+            ("{user_caches}/a//b", "empty part"),
+            ("{user_caches}/a/", "empty part"),
+            ("{user_caches}/a/..", "`.` and `..`"),
+            ("{user_caches}/a*", "one whole folder level"),
+            ("{home}/a/**", "one whole folder level"),
+            ("{user_caches}/{home}", "only be the first part"),
+            ("{home}/.cargo/*", "2 named folder"),
+            ("{user_caches}/*", "1 named folder"),
+        ];
+        for (path, broken) in cases {
+            let message = refusal(TRASH, "{user_caches}/Microsoft Edge", path);
+            assert!(message.contains(broken), "{path}: {message}");
+            let others = cases.iter().filter(|(_, other)| *other != broken);
+            for (_, other) in others {
+                assert!(!message.contains(other), "{path}: {message}");
+            }
+        }
     }
 
     #[test]

@@ -3,22 +3,23 @@
 //! `build.rs` compiles this file and its siblings `check`, `pattern` and `types` too, so that a bad rule fails the build.
 //! They may therefore use each other, through `super`, and nothing else from this crate.
 
-use serde::Deserialize;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer};
 
 use super::check::{
-    RuleError, check_identity, check_pairing, check_source, check_tool_facts, filled,
-    filled_if_present, filled_list, invalid, owner_command, verified,
+    RuleError, check_command, check_identity, check_pairing, check_source, check_tool_facts,
+    read_verified, refuse, require_entries, require_text, require_text_if_present,
 };
-use super::pattern::checked_paths;
+use super::pattern::check_paths;
 use super::types::{Action, Evidence, Location, Precheck, Rule, RuleId, RuleText, Safety, Tier};
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, expecting = "a rule file")]
 struct RawRule {
     id: String,
     os: String,
     tier: RawTier,
-    /// `"trash"` or an `action.command` table, told apart in [`action`].
+    /// `"trash"` or an `action.command` table, told apart in [`read_action`].
     action: toml::Value,
     location: RawLocation,
     safety: RawSafety,
@@ -27,14 +28,17 @@ struct RawRule {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "lowercase", expecting = "\"safe\" or \"rebuild\"")]
 enum RawTier {
     Safe,
     Rebuild,
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(
+    deny_unknown_fields,
+    expecting = "a table such as `{ program = \"npm\", args = [...], partial = false }`"
+)]
 struct RawClean {
     program: String,
     args: Vec<String>,
@@ -43,14 +47,17 @@ struct RawClean {
 
 /// Exactly one of the two must be given.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, expecting = "a table with `paths` or `ask`")]
 struct RawLocation {
     paths: Option<Vec<String>>,
     ask: Option<RawAsk>,
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(
+    deny_unknown_fields,
+    expecting = "a table such as `{ program = \"npm\", args = [...] }`"
+)]
 struct RawAsk {
     program: String,
     args: Vec<String>,
@@ -58,21 +65,25 @@ struct RawAsk {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, expecting = "a `[safety]` table")]
 struct RawSafety {
+    #[serde(deserialize_with = "read_running")]
     running: Vec<String>,
     allow_git: Option<String>,
     precheck: Option<RawPrecheck>,
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(
+    rename_all = "kebab-case",
+    expecting = "the name of a precheck, such as \"uv-link-mode-not-symlink\""
+)]
 enum RawPrecheck {
     UvLinkModeNotSymlink,
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, expecting = "a `[text]` table")]
 struct RawText {
     name: String,
     recreated_by: String,
@@ -81,60 +92,68 @@ struct RawText {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, expecting = "an `[evidence]` table")]
 struct RawEvidence {
     source: String,
     verified: String,
+}
+
+/// Says how the list is written when it is something else, such as a single name.
+fn read_running<'de, D: Deserializer<'de>>(value: D) -> Result<Vec<String>, D::Error> {
+    Vec::deserialize(value).map_err(|error| {
+        let example = "`running` is a list, such as `running = [\"Safari.app\"]`";
+        D::Error::custom(format!("{}; {example}", error.to_string().trim_end()))
+    })
 }
 
 /// Reads the rule file found in `folder`, and refuses it unless every check passes.
 pub fn parse(folder: &str, toml: &str) -> Result<Rule, RuleError> {
     let raw: RawRule = toml::from_str(toml)?;
     check_identity(folder, &raw.id, &raw.os)?;
-    let location = location(raw.location)?;
-    let action = action(raw.action)?;
+    let location = read_location(raw.location)?;
+    let action = read_action(raw.action)?;
     check_pairing(&location, &action)?;
-    let safety = safety(raw.safety)?;
+    let safety = read_safety(raw.safety)?;
     check_tool_facts(&location, &action, safety.precheck)?;
     Ok(Rule {
         id: RuleId(raw.id),
-        tier: tier(raw.tier),
+        tier: convert_tier(raw.tier),
         location,
         action,
         safety,
-        text: text(raw.text)?,
-        evidence: evidence(raw.evidence)?,
+        text: read_text(raw.text)?,
+        evidence: read_evidence(raw.evidence)?,
     })
 }
 
-fn tier(raw: RawTier) -> Tier {
+fn convert_tier(raw: RawTier) -> Tier {
     match raw {
         RawTier::Safe => Tier::Safe,
         RawTier::Rebuild => Tier::Rebuild,
     }
 }
 
-fn location(raw: RawLocation) -> Result<Location, RuleError> {
+fn read_location(raw: RawLocation) -> Result<Location, RuleError> {
     match (raw.paths, raw.ask) {
-        (Some(paths), None) => checked_paths(paths),
-        (None, Some(ask)) => asked_location(ask),
-        (Some(_), Some(_)) | (None, None) => Err(invalid(
+        (Some(paths), None) => check_paths(paths),
+        (None, Some(ask)) => read_ask(ask),
+        (Some(_), Some(_)) | (None, None) => Err(refuse(
             "location",
             "needs exactly one of `location.paths` or `location.ask`",
         )),
     }
 }
 
-fn asked_location(raw: RawAsk) -> Result<Location, RuleError> {
+fn read_ask(raw: RawAsk) -> Result<Location, RuleError> {
     let fields = ["location.ask.program", "location.ask.args"];
-    let command = owner_command(fields, raw.program, raw.args, |tool| tool.ask)?;
+    let command = check_command(fields, raw.program, raw.args, |tool| tool.ask)?;
     Ok(Location::Ask {
         command,
         subdir: raw.subdir,
     })
 }
 
-fn action(raw: toml::Value) -> Result<Action, RuleError> {
+fn read_action(raw: toml::Value) -> Result<Action, RuleError> {
     if raw.as_str() == Some("trash") {
         return Ok(Action::Trash);
     }
@@ -144,47 +163,47 @@ fn action(raw: toml::Value) -> Result<Action, RuleError> {
     };
     let Some(command) = command else {
         let reason = "must be either `action = \"trash\"` or an `action.command` table";
-        return Err(invalid("action", reason));
+        return Err(refuse("action", reason));
     };
     // A value read this way has no line number left, so the message names the table.
     let clean: RawClean = command.try_into().map_err(|e: toml::de::Error| {
-        invalid("action.command", format!("is wrong: {}", e.message()))
+        refuse("action.command", format!("is wrong: {}", e.message()))
     })?;
-    command_action(clean)
+    read_command_action(clean)
 }
 
-fn command_action(clean: RawClean) -> Result<Action, RuleError> {
+fn read_command_action(clean: RawClean) -> Result<Action, RuleError> {
     let fields = ["action.command.program", "action.command.args"];
-    let command = owner_command(fields, clean.program, clean.args, |tool| tool.clean)?;
+    let command = check_command(fields, clean.program, clean.args, |tool| tool.clean)?;
     Ok(Action::Command {
         command,
         partial: clean.partial,
     })
 }
 
-fn safety(raw: RawSafety) -> Result<Safety, RuleError> {
+fn read_safety(raw: RawSafety) -> Result<Safety, RuleError> {
     Ok(Safety {
-        running: filled_list("safety.running", raw.running)?,
-        allow_git: filled_if_present("safety.allow_git", raw.allow_git)?,
+        running: require_entries("safety.running", raw.running)?,
+        allow_git: require_text_if_present("safety.allow_git", raw.allow_git)?,
         precheck: raw.precheck.map(|check| match check {
             RawPrecheck::UvLinkModeNotSymlink => Precheck::UvLinkModeNotSymlink,
         }),
     })
 }
 
-fn text(raw: RawText) -> Result<RuleText, RuleError> {
+fn read_text(raw: RawText) -> Result<RuleText, RuleError> {
     Ok(RuleText {
-        name: filled("text.name", raw.name)?,
-        recreated_by: filled("text.recreated_by", raw.recreated_by)?,
-        cost: filled("text.cost", raw.cost)?,
-        after: filled_if_present("text.after", raw.after)?,
+        name: require_text("text.name", raw.name)?,
+        recreated_by: require_text("text.recreated_by", raw.recreated_by)?,
+        cost: require_text("text.cost", raw.cost)?,
+        after: require_text_if_present("text.after", raw.after)?,
     })
 }
 
-fn evidence(raw: RawEvidence) -> Result<Evidence, RuleError> {
+fn read_evidence(raw: RawEvidence) -> Result<Evidence, RuleError> {
     check_source(&raw.source)?;
     Ok(Evidence {
-        verified: verified(raw.verified)?,
+        verified: read_verified(raw.verified)?,
         source: raw.source,
     })
 }
@@ -268,7 +287,7 @@ verified = "npm 11, macOS 27, 2026-12-26"
 #[cfg(test)]
 mod tests {
     use super::super::types::{OwnerCommand, Verified};
-    use super::samples::{COMMAND, TRASH, assert_refused, refusal};
+    use super::samples::{COMMAND, TRASH, assert_refused, changed, refusal};
     use super::*;
 
     fn owner(program: &str, args: &[&str]) -> OwnerCommand {
@@ -325,6 +344,44 @@ mod tests {
         assert_refused(COMMAND, "partail", &[("partial", "partail")]);
         assert_refused(COMMAND, "action.command", &[("partial", "partail")]);
         assert_refused(TRASH, "source", &[("source =", "# source =")]);
+        assert_refused(TRASH, "colour", &[("cost =", "colour = 1\ncost =")]);
+        assert_refused(TRASH, "colour", &[("source =", "colour = 1\nsource =")]);
+        let location = "location.colour = 1\nlocation.paths";
+        assert_refused(TRASH, "colour", &[("location.paths", location)]);
+    }
+
+    #[test]
+    fn messages_name_no_rust_types() {
+        let paths = "location.paths = [\"{user_caches}/Microsoft Edge\"]";
+        let safety = "[safety]\nrunning = [\"Microsoft Edge.app\"]";
+        let text = "[text]\nname = \"Microsoft Edge cache\"\nrecreated_by = \"Edge refills it as \
+                    you browse\"\ncost = \"Pages load slower the first time\"";
+        let cases = [
+            (paths, "location = 1"),
+            (paths, "location.ask = 1"),
+            ("action = \"trash\"", "action.command = 1"),
+            ("\"safe\"", "1"),
+            (safety, "[[safety]]"),
+            (text, ""),
+        ];
+        for (from, to) in cases {
+            let message = refusal(TRASH, from, to);
+            assert!(!message.contains("Raw"), "{to:?}: {message}");
+        }
+        for (table, top) in [(safety, "safety"), (text, "text")] {
+            let without = changed(TRASH, table, "");
+            let toml = changed(&without, "os =", &format!("{top} = 1\nos ="));
+            let message = parse("edge-cache", &toml).unwrap_err().to_string();
+            assert!(!message.contains("Raw"), "{top}: {message}");
+        }
+    }
+
+    #[test]
+    fn shows_how_to_write_the_running_list() {
+        let message = refusal(TRASH, "[\"Microsoft Edge.app\"]", "\"Microsoft Edge.app\"");
+
+        assert!(message.contains("running = [\"Safari.app\"]"), "{message}");
+        assert!(message.contains("a sequence; `running`"), "{message}");
     }
 
     #[test]

@@ -11,13 +11,13 @@ workspace = true
 [dependencies]
 serde = { version = "1", default-features = false, features = ["std", "derive"] }
 thiserror = "2"
-toml = { version = "1", default-features = false, features = ["std", "serde", "parse", "display"] }
+toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }
 
 # build.rs compiles the same rule parser.
 [build-dependencies]
 serde = { version = "1", default-features = false, features = ["std", "derive"] }
 thiserror = "2"
-toml = { version = "1", default-features = false, features = ["std", "serde", "parse", "display"] }
+toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }

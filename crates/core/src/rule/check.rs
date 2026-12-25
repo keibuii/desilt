@@ -12,7 +12,7 @@ pub enum RuleError {
     Invalid { field: &'static str, reason: String },
 }
 
-pub(super) fn invalid(field: &'static str, reason: impl Into<String>) -> RuleError {
+pub(super) fn refuse(field: &'static str, reason: impl Into<String>) -> RuleError {
     let reason = reason.into();
     RuleError::Invalid { field, reason }
 }
@@ -20,14 +20,15 @@ pub(super) fn invalid(field: &'static str, reason: impl Into<String>) -> RuleErr
 pub(super) fn check_identity(folder: &str, id: &str, os: &str) -> Result<(), RuleError> {
     let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
     if id.is_empty() || !id.chars().all(allowed) {
-        return Err(invalid("id", "may only use a-z, 0-9 and `-`"));
+        let reason = format!("may only use a-z, 0-9 and `-`, not {id:?}");
+        return Err(refuse("id", reason));
     }
     if id != folder {
-        let reason = format!("is \"{id}\" but must equal the folder name \"{folder}\"");
-        return Err(invalid("id", reason));
+        let reason = format!("is {id:?} but must equal the folder name {folder:?}");
+        return Err(refuse("id", reason));
     }
     if os != "macos" {
-        return Err(invalid("os", "must be \"macos\""));
+        return Err(refuse("os", "must be \"macos\""));
     }
     Ok(())
 }
@@ -36,14 +37,17 @@ fn find_tool(field: &'static str, program: &str) -> Result<OwnerTool, RuleError>
     let tool = OWNER_TOOLS.into_iter().find(|tool| tool.program == program);
     tool.ok_or_else(|| {
         let programs = OWNER_TOOLS.map(|tool| tool.program).join(", ");
-        let reason = format!("is \"{program}\", but only these may run: {programs}");
-        invalid(field, reason)
+        let reason = format!(
+            "is {program:?}, but only these may run: {programs}. A new tool has to be added to \
+             `OWNER_TOOLS` in code"
+        );
+        refuse(field, reason)
     })
 }
 
 /// Accepts only the arguments that `allowed` picks from the tool's entry in [`OWNER_TOOLS`].
 /// `fields` names the program and the arguments, for the error message.
-pub(super) fn owner_command(
+pub(super) fn check_command(
     fields: [&'static str; 2],
     program: String,
     args: Vec<String>,
@@ -54,7 +58,7 @@ pub(super) fn owner_command(
     let expected = allowed(&tool);
     if args != expected {
         let reason = format!("is {args:?}, but for {program} it must be {expected:?}");
-        return Err(invalid(args_field, reason));
+        return Err(refuse(args_field, reason));
     }
     Ok(OwnerCommand { program, args })
 }
@@ -63,26 +67,26 @@ pub(super) fn owner_command(
 pub(super) fn check_pairing(location: &Location, action: &Action) -> Result<(), RuleError> {
     match (action, location) {
         (Action::Trash, Location::Paths(_)) => Ok(()),
-        (Action::Trash, Location::Ask { .. }) => Err(invalid(
+        (Action::Trash, Location::Ask { .. }) => Err(refuse(
             "location.paths",
             "is required with `action = \"trash\"`, in place of `location.ask`",
         )),
-        (Action::Command { .. }, Location::Paths(_)) => Err(invalid(
+        (Action::Command { .. }, Location::Paths(_)) => Err(refuse(
             "location.ask",
             "is required with `action.command`, in place of `location.paths`",
         )),
         (Action::Command { command, .. }, Location::Ask { command: ask, .. }) => {
-            same_program(&command.program, &ask.program)
+            check_same_program(&command.program, &ask.program)
         }
     }
 }
 
-fn same_program(cleans: &str, asked: &str) -> Result<(), RuleError> {
+fn check_same_program(cleans: &str, asked: &str) -> Result<(), RuleError> {
     if cleans == asked {
         return Ok(());
     }
-    let reason = format!("is \"{cleans}\" but must be \"{asked}\", as in `location.ask.program`");
-    Err(invalid("action.command.program", reason))
+    let reason = format!("is {cleans:?} but must be {asked:?}, as in `location.ask.program`");
+    Err(refuse("action.command.program", reason))
 }
 
 /// A command rule states exactly what its tool needs, and a trash rule names no precheck.
@@ -111,11 +115,11 @@ fn check_precheck(required: Option<Precheck>, declared: Option<Precheck>) -> Res
     let reason = match required {
         Some(check) => format!(
             "is required for this tool: add `precheck = \"{}\"`",
-            precheck_name(check)
+            spell_precheck(check)
         ),
         None => "must be removed: this rule's way of cleaning has no precheck".to_owned(),
     };
-    Err(invalid("safety.precheck", reason))
+    Err(refuse("safety.precheck", reason))
 }
 
 fn check_subdir(required: Option<&str>, declared: Option<&str>) -> Result<(), RuleError> {
@@ -126,7 +130,7 @@ fn check_subdir(required: Option<&str>, declared: Option<&str>) -> Result<(), Ru
         Some(name) => format!("is required for this tool: add `subdir = {name:?}`"),
         None => "must be removed: this tool's whole cache folder is cleaned".to_owned(),
     };
-    Err(invalid("location.ask.subdir", reason))
+    Err(refuse("location.ask.subdir", reason))
 }
 
 fn check_partial(required: bool, declared: bool) -> Result<(), RuleError> {
@@ -134,11 +138,11 @@ fn check_partial(required: bool, declared: bool) -> Result<(), RuleError> {
         return Ok(());
     }
     let reason = format!("must be `partial = {required}` for this tool");
-    Err(invalid("action.command.partial", reason))
+    Err(refuse("action.command.partial", reason))
 }
 
 /// How a rule file spells a precheck.
-fn precheck_name(check: Precheck) -> &'static str {
+fn spell_precheck(check: Precheck) -> &'static str {
     match check {
         Precheck::UvLinkModeNotSymlink => "uv-link-mode-not-symlink",
     }
@@ -146,21 +150,25 @@ fn precheck_name(check: Precheck) -> &'static str {
 
 pub(super) fn check_source(source: &str) -> Result<(), RuleError> {
     let address = source.strip_prefix("https://");
-    if address.is_none_or(|rest| rest.trim().is_empty()) {
-        let reason = "must be the `https://` address of an official document";
-        return Err(invalid("evidence.source", reason));
+    if !is_printable(source) || address.is_none_or(|rest| rest.trim().is_empty()) {
+        let reason =
+            format!("must be the `https://` address of an official document, not {source:?}");
+        return Err(refuse("evidence.source", reason));
     }
     Ok(())
 }
 
-pub(super) fn verified(text: String) -> Result<Verified, RuleError> {
+pub(super) fn read_verified(text: String) -> Result<Verified, RuleError> {
+    let text = require_text("evidence.verified", text)?;
     match text.as_str() {
         "pending" => Ok(Verified::Pending),
         trial if is_trial(trial) => Ok(Verified::On(text)),
         _ => {
-            let reason = "must be `pending`, or `<app> <version>, macOS <version>, <YYYY-MM-DD>` \
-                          such as `Edge 143.0, macOS 27.3, 2026-12-26`";
-            Err(invalid("evidence.verified", reason))
+            let reason = format!(
+                "must be `pending`, or `<app> <version>, macOS <version>, <YYYY-MM-DD>` such as \
+                 `Edge 143.0, macOS 27.3, 2026-12-26`, not {text:?}"
+            );
+            Err(refuse("evidence.verified", reason))
         }
     }
 }
@@ -171,14 +179,17 @@ fn is_trial(text: &str) -> bool {
     let [app, os, date] = parts[..] else {
         return false;
     };
-    let has_digit = |word: &str| word.contains(|c: char| c.is_ascii_digit());
     let app_is_versioned = app
         .rsplit_once(' ')
-        .is_some_and(|(name, version)| !name.trim().is_empty() && has_digit(version));
-    let os_is_versioned = os
-        .strip_prefix("macOS ")
-        .is_some_and(|version| version.starts_with(|c: char| c.is_ascii_digit()));
+        .is_some_and(|(name, version)| !name.trim().is_empty() && is_version(version));
+    let os_is_versioned = os.strip_prefix("macOS ").is_some_and(is_version);
     app_is_versioned && os_is_versioned && is_date(date)
+}
+
+/// Whether `text` is digits separated by dots.
+fn is_version(text: &str) -> bool {
+    let is_number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    text.split('.').all(is_number)
 }
 
 fn is_date(text: &str) -> bool {
@@ -195,28 +206,46 @@ fn is_date(text: &str) -> bool {
         && number(day, 2).is_some_and(|day| (1..=31).contains(&day))
 }
 
-pub(super) fn filled(field: &'static str, value: String) -> Result<String, RuleError> {
+/// Whether `text` is ASCII that shows on one line, with nothing a terminal would act on.
+fn is_printable(text: &str) -> bool {
+    text.bytes().all(|b| b == b' ' || b.is_ascii_graphic())
+}
+
+pub(super) fn require_text(field: &'static str, value: String) -> Result<String, RuleError> {
     if value.trim().is_empty() {
-        return Err(invalid(field, "must not be empty or blank"));
+        return Err(refuse(field, "must not be empty or blank"));
+    }
+    if !is_printable(&value) {
+        let reason = format!("must be printable ASCII on one line, not {value:?}");
+        return Err(refuse(field, reason));
     }
     Ok(value)
 }
 
-pub(super) fn filled_if_present(
+pub(super) fn require_text_if_present(
     field: &'static str,
     value: Option<String>,
 ) -> Result<Option<String>, RuleError> {
-    value.map(|value| filled(field, value)).transpose()
+    value.map(|value| require_text(field, value)).transpose()
 }
 
-pub(super) fn filled_list(
+/// Names of applications, which may use any letters.
+pub(super) fn require_entries(
     field: &'static str,
     values: Vec<String>,
 ) -> Result<Vec<String>, RuleError> {
     if values.is_empty() {
-        return Err(invalid(field, "needs at least one entry"));
+        return Err(refuse(field, "needs at least one entry"));
     }
-    values.into_iter().map(|v| filled(field, v)).collect()
+    values.into_iter().map(|v| require_name(field, v)).collect()
+}
+
+fn require_name(field: &'static str, name: String) -> Result<String, RuleError> {
+    if name.trim().is_empty() || name.contains(char::is_control) {
+        let reason = format!("has {name:?}: a name must not be blank or hold control characters");
+        return Err(refuse(field, reason));
+    }
+    Ok(name)
 }
 
 #[cfg(test)]
@@ -483,6 +512,7 @@ mod tests {
         for text in [
             "Edge 143.0, macOS 27.3, 2026-12-26",
             "Microsoft Edge 143, macOS 27, 2027-01-31",
+            "Google Chrome 143.0.7499.40, macOS 27.3.1, 2026-12-26",
         ] {
             let rule = parse("edge-cache", &with_verified(text)).unwrap();
             assert_eq!(rule.evidence.verified, Verified::On(text.to_owned()));
@@ -511,12 +541,83 @@ mod tests {
             "Edge 143.0, macOS 27.3, 2026-1-05",
             "Edge 143.0, macOS 27.3, +026-12-26",
             "Edge 143.0, macOS 27.3, 2026-12-26, ok",
+            "not tested on Edge 1, macOS 2 or so (guess), 2026-12-26",
+            "Edge v143, macOS 27, 2026-12-26",
+            "Edge 143., macOS 27, 2026-12-26",
+            "Edge 1..3, macOS 27, 2026-12-26",
+            "Edge 143, macOS 27 beta, 2026-12-26",
+            "Edge 143, macOS 27., 2026-12-26",
+            "Edge\\n143, macOS 27, 2026-12-26",
         ];
         for text in bad {
             let outcome = parse("edge-cache", &with_verified(text));
             let message = outcome.expect_err(text).to_string();
             assert!(message.contains("evidence.verified"), "{text}: {message}");
         }
+    }
+
+    #[test]
+    fn text_is_printable_ascii_on_one_line() {
+        let fields = [
+            ("text.name", "npm cache"),
+            ("text.recreated_by", "npm downloads packages again"),
+            ("text.cost", "The next install is slower"),
+            ("text.after", "Nothing else to do"),
+            (
+                "safety.allow_git",
+                "npm keeps clones of git dependencies here",
+            ),
+            (
+                "evidence.source",
+                "https://docs.npmjs.com/cli/v11/commands/npm-cache",
+            ),
+            ("evidence.verified", "npm 11, macOS 27, 2026-12-26"),
+        ];
+        for (field, value) in fields {
+            for extra in ["\u{e9}", "\\t", "\\r", "\\n", "\\u001b"] {
+                let to = format!("\"{value}{extra}\"");
+                assert_refused(COMMAND, field, &[(&format!("\"{value}\""), &to)]);
+            }
+        }
+    }
+
+    #[test]
+    fn running_names_may_use_any_letters_but_no_control_characters() {
+        let french = changed(TRASH, "\"Microsoft Edge.app\"", "\"\u{c9}dition.app\"");
+        assert!(parse("edge-cache", &french).is_ok());
+
+        for to in ["\"a\\u0007\"", "\"a\\nb\""] {
+            assert_refused(TRASH, "safety.running", &[("\"Microsoft Edge.app\"", to)]);
+        }
+    }
+
+    #[test]
+    fn prints_rejected_values_escaped() {
+        let id = refusal(TRASH, "\"edge-cache\"", "\"edge\\rcache\"");
+        let program = refusal(
+            COMMAND,
+            "ask = { program = \"npm\"",
+            "ask = { program = \"n\\rm\"",
+        );
+        let source = refusal(COMMAND, "\"Nothing else to do\"", "\"a\\rb\"");
+        for message in [id, program, source] {
+            assert!(message.contains("\\r"), "{message:?}");
+            assert!(!message.contains('\r'), "{message:?}");
+        }
+    }
+
+    #[test]
+    fn says_that_a_new_tool_is_added_in_code() {
+        let message = refusal(
+            COMMAND,
+            "ask = { program = \"npm\"",
+            "ask = { program = \"yarn\"",
+        );
+
+        assert!(
+            message.contains("added to `OWNER_TOOLS` in code"),
+            "{message}"
+        );
     }
 
     #[test]
