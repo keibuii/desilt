@@ -219,7 +219,11 @@ impl Pass<'_> {
         if let Some(other) = self.overlapping_rule(&rule.id, path.as_path()) {
             return Err(Hold::Overlaps(other));
         }
-        let found = measure(rule, &path, &self.read)?;
+        let found = match measure(rule, &path, &self.read) {
+            // It vanished after its facts were read.
+            Err(PortError::NotFound) => return Ok(None),
+            found => found.map_err(Hold::Unreadable)?,
+        };
         let hold = content_hold(rule, &found);
         let target = Target {
             path,
@@ -260,12 +264,16 @@ fn unlocated(rule: &Rule, error: PortError) -> Item {
     }
 }
 
-fn measure(rule: &Rule, path: &ApprovedPath, read: &ReadPorts<'_>) -> Result<Measurement, Hold> {
+fn measure(
+    rule: &Rule,
+    path: &ApprovedPath,
+    read: &ReadPorts<'_>,
+) -> Result<Measurement, PortError> {
     // Cleaning keeps part of the folder, so its size would promise too much.
     if let Action::Command { partial: true, .. } = rule.action {
         return Ok(Measurement::default());
     }
-    read.meter.measure(path).map_err(Hold::Unreadable)
+    read.meter.measure(path)
 }
 
 /// Why what is inside a folder forbids removing it. Only a trash rule that does not allow

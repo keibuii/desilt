@@ -291,6 +291,38 @@ fn leaves_out_a_rule_whose_paths_all_vanished() {
     assert!(seen.is_empty());
 }
 
+/// The folder was there for `facts`, and was gone when it was to be measured.
+fn vanishes_before_measuring(fakes: &mut Fakes, name: &str) {
+    let gone = Err(PortError::NotFound);
+    fakes.disk.measurements.insert(cache(name), gone);
+}
+
+#[test]
+fn skips_a_path_that_vanished_before_it_was_measured() {
+    let rule = trash_rule("a");
+    let mut fakes = Fakes::new();
+    fakes.finds(&rule, &[cache("gone"), cache("kept")]);
+    vanishes_before_measuring(&mut fakes, "gone");
+
+    let (survey, _) = run(&fakes, &[rule]);
+
+    assert_eq!(holds(&survey), [None]);
+    assert_eq!(targets(&survey.items[0]), [cache("kept")]);
+}
+
+#[test]
+fn leaves_out_a_rule_whose_paths_all_vanished_before_measuring() {
+    let rule = trash_rule("a");
+    let mut fakes = Fakes::new();
+    fakes.finds(&rule, &[cache("gone")]);
+    vanishes_before_measuring(&mut fakes, "gone");
+
+    let (survey, seen) = run(&fakes, &[rule]);
+
+    assert!(survey.items.is_empty());
+    assert!(seen.is_empty());
+}
+
 #[test]
 fn keeps_the_size_of_the_approved_path_beside_a_refused_one() {
     let rule = trash_rule("a");
