@@ -2,6 +2,7 @@
 
 mod support;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use desilt_core::guard::Refusal;
@@ -81,7 +82,7 @@ fn leaves_out_a_cache_that_is_not_on_this_mac() {
 #[test]
 fn holds_but_still_measures_when_the_app_is_running() {
     let (item, _) = one(trash_rule("a"), |fakes| {
-        fakes.system.running = vec!["a-app".to_owned()];
+        fakes.answers_running(&trash_rule("a"), Ok(true));
     });
 
     assert_eq!(item.hold, Some(Hold::AppRunning));
@@ -91,7 +92,7 @@ fn holds_but_still_measures_when_the_app_is_running() {
 #[test]
 fn holds_when_it_cannot_tell_whether_the_app_is_running() {
     let (item, _) = one(trash_rule("a"), |fakes| {
-        fakes.system.running_error = Some(PortError::Denied);
+        fakes.answers_running(&trash_rule("a"), Err(PortError::Denied));
     });
 
     assert_eq!(item.hold, Some(Hold::AppRunning));
@@ -303,21 +304,51 @@ fn keeps_the_size_of_the_approved_path_beside_a_refused_one() {
     assert_eq!(targets(&survey.items[0]), [cache("a")]);
 }
 
+/// Both rules are held, and neither folder is measured or listed.
+fn assert_both_held(rules: &[Rule; 2], paths: [PathBuf; 2]) {
+    let mut fakes = Fakes::new();
+    for (rule, path) in rules.iter().zip(&paths) {
+        fakes.finds(rule, std::slice::from_ref(path));
+    }
+
+    let (survey, seen) = run(&fakes, rules);
+
+    let [first, second] = [&rules[0].id.0, &rules[1].id.0];
+    assert_eq!(seen, [first.as_str(), second.as_str()]);
+    assert_eq!(holds(&survey), [overlaps(second), overlaps(first)]);
+    assert!(survey.items.iter().all(|item| item.targets.is_empty()));
+    assert!(fakes.measured().is_empty(), "{paths:?}");
+}
+
 #[test]
 fn holds_a_folder_already_listed_by_another_rule() {
     for second in [cache("a/b"), cache("a/b/deeper"), cache("a")] {
         let rules = [trash_rule("first"), trash_rule("second")];
-        let mut fakes = Fakes::new();
-        fakes.finds(&rules[0], &[cache("a/b")]);
-        fakes.finds(&rules[1], std::slice::from_ref(&second));
-
-        let (survey, _) = run(&fakes, &rules);
-
-        assert_eq!(holds(&survey), [None, overlaps("first")], "{second:?}");
-        assert_eq!(targets(&survey.items[0]), [cache("a/b")]);
-        assert!(survey.items[1].targets.is_empty());
-        assert_eq!(fakes.measured(), [cache("a/b")]);
+        assert_both_held(&rules, [cache("a/b"), second]);
     }
+}
+
+#[test]
+fn holds_an_outer_folder_with_an_unsafe_rule_inside() {
+    for outer in [trash_rule("a-outer"), npm_rule()] {
+        let inner = unverified(trash_rule("b-inner"));
+        let paths = [cache("Vendor"), cache("Vendor/App")];
+        for reversed in [false, true] {
+            let mut rules = [outer.clone(), inner.clone()];
+            let mut paths = paths.clone();
+            if reversed {
+                rules.reverse();
+                paths.reverse();
+            }
+            assert_both_held(&rules, paths);
+        }
+    }
+}
+
+#[test]
+fn an_owner_tool_and_a_trash_rule_in_the_same_folder_are_both_held() {
+    let rules = [trash_rule("a"), npm_rule()];
+    assert_both_held(&rules, [cache("moved"), cache("moved")]);
 }
 
 // A tool may report a folder that the guard refuses, such as a whole cache root.
@@ -332,8 +363,8 @@ fn holds_a_folder_inside_one_the_guard_refused() {
     let (survey, _) = run(&fakes, &rules);
 
     let refusal = refused(Refusal::NotACacheFolder);
-    assert_eq!(holds(&survey), [refusal, overlaps("npm-cache")]);
-    assert!(survey.items[1].targets.is_empty());
+    assert_eq!(holds(&survey), [overlaps("npm-cache"), refusal]);
+    assert!(survey.items[0].targets.is_empty());
     assert!(fakes.measured().is_empty());
 }
 
@@ -353,30 +384,31 @@ fn does_not_take_a_longer_name_for_a_folder_inside() {
 fn holds_overlapping_paths_of_the_same_rule() {
     let rule = trash_rule("a");
     let mut fakes = Fakes::new();
-    fakes.finds(&rule, &[cache("a/b"), cache("a")]);
+    fakes.finds(&rule, &[cache("a/b"), cache("a"), cache("c")]);
 
     let (survey, _) = run(&fakes, &[rule]);
 
     assert_eq!(holds(&survey), [overlaps("a")]);
-    assert_eq!(targets(&survey.items[0]), [cache("a/b")]);
-    assert_eq!(fakes.measured(), [cache("a/b")]);
+    assert_eq!(targets(&survey.items[0]), [cache("c")]);
+    assert_eq!(fakes.measured(), [cache("c")]);
 }
 
 #[test]
-fn the_owner_tool_claims_its_folder_before_a_trash_rule() {
-    let rules = [trash_rule("a"), npm_rule()];
+fn names_the_first_other_rule_before_its_own() {
+    let rules = [trash_rule("a"), trash_rule("b"), trash_rule("c")];
     let mut fakes = Fakes::new();
-    fakes.finds(&rules[0], &[cache("moved")]);
-    fakes.finds(&rules[1], &[cache("moved")]);
+    fakes.finds(&rules[0], &[cache("x/y"), cache("x")]);
+    fakes.finds(&rules[1], &[cache("x")]);
+    fakes.finds(&rules[2], &[cache("x")]);
 
-    let (survey, seen) = run(&fakes, &rules);
+    let (survey, _) = run(&fakes, &rules);
 
-    assert_eq!(seen, ["npm-cache", "a"]);
-    assert_eq!(holds(&survey), [None, overlaps("npm-cache")]);
+    let expected = [overlaps("b"), overlaps("a"), overlaps("a")];
+    assert_eq!(holds(&survey), expected);
 }
 
 #[test]
-fn surveys_each_group_in_the_order_given() {
+fn items_come_in_the_order_given() {
     let rules = [trash_rule("b"), pnpm_rule(), trash_rule("a"), npm_rule()];
     let mut fakes = Fakes::new();
     for rule in &rules {
@@ -385,7 +417,36 @@ fn surveys_each_group_in_the_order_given() {
 
     let (_, seen) = run(&fakes, &rules);
 
-    assert_eq!(seen, ["pnpm-store", "npm-cache", "b", "a"]);
+    assert_eq!(seen, ["b", "pnpm-store", "a", "npm-cache"]);
+}
+
+/// The hold of every item, by rule id.
+fn holds_by_id(survey: &Survey) -> BTreeMap<String, Option<Hold>> {
+    let entry = |item: &Item| (item.rule.id.0.clone(), item.hold.clone());
+    survey.items.iter().map(entry).collect()
+}
+
+#[test]
+fn the_order_of_the_rules_does_not_change_any_hold() {
+    let mut rules = [
+        trash_rule("outer"),
+        unverified(trash_rule("inner")),
+        npm_rule(),
+        trash_rule("shared"),
+        trash_rule("free"),
+    ];
+    let mut fakes = Fakes::new();
+    let paths = ["v", "v/app", "n", "n", "free"];
+    for (rule, path) in rules.iter().zip(paths) {
+        fakes.finds(rule, &[cache(path)]);
+    }
+    let forward = holds_by_id(&run(&fakes, &rules).0);
+
+    rules.reverse();
+
+    assert_eq!(holds_by_id(&run(&fakes, &rules).0), forward);
+    assert_eq!(forward["free"], None);
+    assert_eq!(forward["outer"], overlaps("inner"));
 }
 
 #[test]
@@ -394,27 +455,11 @@ fn an_overlap_with_a_held_item_is_still_held() {
     let mut fakes = Fakes::new();
     fakes.finds(&rules[0], &[cache("a")]);
     fakes.finds(&rules[1], &[cache("a")]);
-    fakes.system.running = vec!["first-app".to_owned()];
+    fakes.answers_running(&rules[0], Ok(true));
 
     let (survey, _) = run(&fakes, &rules);
 
-    let running = Some(Hold::AppRunning);
-    assert_eq!(holds(&survey), [running, overlaps("first")]);
-}
-
-// An approved folder stays claimed even when it could not be measured.
-#[test]
-fn an_overlap_with_an_unmeasured_folder_is_still_held() {
-    let rules = [trash_rule("first"), trash_rule("second")];
-    let mut fakes = Fakes::new();
-    fakes.finds(&rules[0], &[cache("a")]);
-    fakes.finds(&rules[1], &[cache("a")]);
-    let failed = Err(PortError::Denied);
-    fakes.disk.measurements.insert(cache("a"), failed);
-
-    let (survey, _) = run(&fakes, &rules);
-
-    assert_eq!(holds(&survey)[1], overlaps("first"));
+    assert_eq!(holds(&survey), [overlaps("second"), overlaps("first")]);
 }
 
 #[test]
@@ -450,7 +495,7 @@ fn faulty(mended: usize) -> Option<Hold> {
     let denied = Err(PortError::Denied);
     fakes.disk.facts.insert(cache("denied"), denied);
     fakes.system.precheck = Some(Ok(mended > 3));
-    fakes.system.running = vec!["uv-cache-app".to_owned()];
+    fakes.answers_running(&uv_rule(), Ok(true));
     let (mut survey, _) = run(&fakes, &[owner, rule]);
     survey.items.remove(1).hold
 }
@@ -474,7 +519,7 @@ fn reports_the_first_reason_in_order() {
 fn assumes_snapshots_when_it_cannot_ask() {
     for (answer, expected) in [(Ok(true), true), (Err(PortError::Denied), true)] {
         let mut fakes = Fakes::new();
-        fakes.system.snapshots = answer;
+        fakes.system.snapshots = Some(answer);
 
         assert_eq!(run(&fakes, &[]).0.has_snapshots, expected);
     }
@@ -548,6 +593,25 @@ fn does_not_list_located_folders_even_when_refused_or_overlapping() {
     fakes.disk.children.insert(root, Ok(children.to_vec()));
 
     let (survey, _) = run(&fakes, &rules);
+
+    assert!(survey.unrecognized.is_empty());
+}
+
+// The disk may spell a path differently from the locator.
+#[test]
+fn does_not_list_a_folder_under_either_of_its_spellings() {
+    let rule = trash_rule("a");
+    let mut fakes = Fakes::new();
+    fakes.finds(&rule, &[cache("located")]);
+    let respelled = facts(&cache("on-disk"));
+    fakes.disk.facts.insert(cache("located"), Ok(respelled));
+    let measured = Ok(measurement(1_000_000));
+    fakes.disk.measurements.insert(cache("on-disk"), measured);
+    let root = policy().cache_roots.remove(0);
+    let children = vec![cache("located"), cache("on-disk")];
+    fakes.disk.children.insert(root, Ok(children));
+
+    let (survey, _) = run(&fakes, &[rule]);
 
     assert!(survey.unrecognized.is_empty());
 }

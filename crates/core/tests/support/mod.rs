@@ -1,7 +1,8 @@
 //! Fake ports and ready-made rules. Nothing here touches the disk.
 //!
-//! A call that a test did not prepare panics, and every call is recorded, so that a test can
-//! show that something was not measured.
+//! Every call is recorded, so that a test can show that something was not measured, and a call
+//! that was not prepared panics. [`Fakes::new`] and [`Fakes::locates`] prepare the answers of an
+//! idle Mac.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -133,6 +134,7 @@ pub enum Call {
     AnyRunning(Vec<String>),
     Passes(Precheck),
     HasSnapshots,
+    Available,
 }
 
 type Answers<T> = HashMap<PathBuf, Result<T, PortError>>;
@@ -148,12 +150,12 @@ pub struct Disk {
 
 /// What the fake system says.
 pub struct System {
-    /// The names of running applications.
-    pub running: Vec<String>,
-    pub running_error: Option<PortError>,
-    /// `None` makes a precheck an unexpected call.
+    /// Whether any of these names is running, by the names asked about.
+    pub running: HashMap<Vec<String>, Result<bool, PortError>>,
+    /// `None`, here and below, makes the call unexpected.
     pub precheck: Option<Result<bool, PortError>>,
-    pub snapshots: Result<bool, PortError>,
+    pub snapshots: Option<Result<bool, PortError>>,
+    pub available: Option<Result<Bytes, PortError>>,
 }
 
 pub struct Fakes {
@@ -173,18 +175,33 @@ impl Fakes {
         Fakes {
             disk,
             system: System {
-                running: Vec::new(),
-                running_error: None,
+                running: HashMap::new(),
                 precheck: None,
-                snapshots: Ok(false),
+                snapshots: Some(Ok(false)),
+                available: None,
             },
             locations: Vec::new(),
             calls: RefCell::default(),
         }
     }
 
+    /// Prepares the answer for the cache of this rule, and that its application is not
+    /// running unless [`Fakes::answers_running`] says otherwise.
     pub fn locates(&mut self, rule: &Rule, answer: Result<Vec<PathBuf>, PortError>) {
+        let is_known = |(known, _): &(Location, _)| *known == rule.location;
+        assert!(
+            !self.locations.iter().any(is_known),
+            "a second answer for {:?}",
+            rule.location
+        );
         self.locations.push((rule.location.clone(), answer));
+        let names = rule.safety.running.clone();
+        self.system.running.entry(names).or_insert(Ok(false));
+    }
+
+    pub fn answers_running(&mut self, rule: &Rule, answer: Result<bool, PortError>) {
+        let names = rule.safety.running.clone();
+        self.system.running.insert(names, answer);
     }
 
     /// The rule finds these folders, each approvable and holding 1 MB.
@@ -271,21 +288,28 @@ impl UsageMeter for Fakes {
 impl RunningApps for Fakes {
     fn any_running(&self, names: &[String]) -> Result<bool, PortError> {
         self.record(Call::AnyRunning(names.to_vec()));
-        match &self.system.running_error {
-            Some(error) => Err(error.clone()),
-            None => Ok(names.iter().any(|name| self.system.running.contains(name))),
-        }
+        let Some(answer) = self.system.running.get(names) else {
+            panic!("unexpected any_running of {names:?}");
+        };
+        answer.clone()
     }
 }
 
 impl DiskSpace for Fakes {
     fn available(&self) -> Result<Bytes, PortError> {
-        panic!("unexpected call of available");
+        self.record(Call::Available);
+        let Some(answer) = &self.system.available else {
+            panic!("unexpected call of available");
+        };
+        answer.clone()
     }
 
     fn has_snapshots(&self) -> Result<bool, PortError> {
         self.record(Call::HasSnapshots);
-        self.system.snapshots.clone()
+        let Some(answer) = &self.system.snapshots else {
+            panic!("unexpected call of has_snapshots");
+        };
+        answer.clone()
     }
 }
 

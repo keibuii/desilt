@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::guard::{self, ApprovedPath, Policy, Refusal};
+use crate::guard::{self, ApprovedPath, PathFacts, Policy, Refusal};
 use crate::ports::{Measurement, PortError, ReadPorts};
 use crate::rule::{Action, Rule, RuleId, Verified};
 use crate::usage::{Bytes, Usage};
@@ -18,7 +18,7 @@ pub enum Hold {
     AppRunning,
     Refused(Refusal),
     Unreadable(PortError),
-    /// The folder, or part of it, already belongs to this rule.
+    /// This rule found the same folder, a part of it or a folder around it.
     Overlaps(RuleId),
     ToolMissing(String),
     PrecheckFailed,
@@ -39,6 +39,8 @@ pub struct Target {
 #[derive(Debug, Clone)]
 pub struct Item {
     pub rule: Rule,
+    /// The folders that were approved and measured. A held item may list some, for display:
+    /// only `hold` decides whether the item may be selected.
     pub targets: Vec<Target>,
     /// `None` when the user may select the item.
     pub hold: Option<Hold>,
@@ -68,44 +70,89 @@ pub fn survey(
     read: &ReadPorts<'_>,
     on_item: &mut dyn FnMut(&Item),
 ) -> Survey {
-    let mut scan = Scan {
+    // Every path is read before any item is judged, so that an overlap holds both sides,
+    // whatever the order of the rules.
+    let sightings: Vec<_> = rules.iter().map(|rule| sight(rule, read)).collect();
+    let pass = Pass {
         policy,
         read: *read,
-        claims: Vec::new(),
-        located: Vec::new(),
+        claims: claims(&sightings),
     };
+    let located = every_path(&sightings, &pass.claims);
     let mut items = Vec::new();
-    for rule in owner_tools_first(rules) {
-        if let Some(item) = scan.inspect(rule) {
+    for sighting in sightings {
+        if let Some(item) = pass.inspect(sighting) {
             on_item(&item);
             items.push(item);
         }
     }
     Survey {
         items,
-        unrecognized: find_unrecognized(policy, read, &scan.located),
+        unrecognized: find_unrecognized(policy, read, &located),
         // Not knowing counts as having them, which promises less.
         has_snapshots: read.space.has_snapshots().unwrap_or(true),
     }
 }
 
-/// A tool keeps its folder when a trash rule points at the same place. The user may have
-/// moved the cache to where the rules could not foresee it.
-fn owner_tools_first(rules: &[Rule]) -> impl Iterator<Item = &Rule> {
-    let is_command = |rule: &&Rule| match rule.action {
-        Action::Command { .. } => true,
-        Action::Trash => false,
-    };
-    let commands = rules.iter().filter(is_command);
-    commands.chain(rules.iter().filter(move |rule| !is_command(rule)))
+/// What the first pass read about one rule.
+struct Sighting<'r> {
+    rule: &'r Rule,
+    paths: Result<Vec<Seen>, PortError>,
 }
 
-/// A path whose facts were read, approved or not, and the rule that had it first. A tool that
-/// cannot be asked claims nothing; that is accepted, as trash rules may not name its default
-/// folders.
+/// One located path, and what the disk says about it.
+struct Seen {
+    path: PathBuf,
+    facts: Result<PathFacts, PortError>,
+}
+
+fn sight<'r>(rule: &'r Rule, read: &ReadPorts<'_>) -> Sighting<'r> {
+    let look = |path: PathBuf| Seen {
+        facts: read.paths.facts(&path),
+        path,
+    };
+    let paths = read.locator.locate(&rule.location);
+    Sighting {
+        rule,
+        paths: paths.map(|paths| paths.into_iter().map(look).collect()),
+    }
+}
+
+/// A path whose facts were read, and the rule that found it.
+///
+/// The guard need not approve it: a folder it refuses still belongs to its rule. Three cases
+/// are accepted, where a folder is not claimed. A tool that cannot be asked claims nothing,
+/// which leaves little room, as trash rules may not name its default folders. A path whose
+/// facts cannot be read claims nothing. A symlink claims the link, not the folder behind it.
 struct Claim {
     rule: RuleId,
     path: PathBuf,
+}
+
+/// In the order of the rules.
+fn claims(sightings: &[Sighting<'_>]) -> Vec<Claim> {
+    let of_one = |sighting: &Sighting<'_>| {
+        let rule = sighting.rule.id.clone();
+        let facts = sighting.paths.iter().flatten();
+        let claim = move |facts: &PathFacts| Claim {
+            rule: rule.clone(),
+            path: facts.path.clone(),
+        };
+        facts
+            .filter_map(|seen| seen.facts.as_ref().ok())
+            .map(claim)
+            .collect::<Vec<_>>()
+    };
+    sightings.iter().flat_map(of_one).collect()
+}
+
+/// Every path any rule found, as located and as the disk spells it.
+fn every_path(sightings: &[Sighting<'_>], claims: &[Claim]) -> Vec<PathBuf> {
+    let seen = sightings.iter().flat_map(|s| s.paths.iter().flatten());
+    let located = seen.map(|seen| seen.path.clone());
+    located
+        .chain(claims.iter().map(|claim| claim.path.clone()))
+        .collect()
 }
 
 /// What one rule's paths led to.
@@ -115,27 +162,25 @@ struct Found {
     holds: Vec<Hold>,
 }
 
-/// What is carried from one rule to the next.
-struct Scan<'a> {
+/// What the second pass holds every rule against.
+struct Pass<'a> {
     policy: &'a Policy,
     read: ReadPorts<'a>,
     claims: Vec<Claim>,
-    /// Every path any rule found, whatever became of it.
-    located: Vec<PathBuf>,
 }
 
-impl Scan<'_> {
+impl Pass<'_> {
     /// `None` when the cache is not on this Mac.
-    fn inspect(&mut self, rule: &Rule) -> Option<Item> {
-        let paths = match self.read.locator.locate(&rule.location) {
+    fn inspect(&self, sighting: Sighting<'_>) -> Option<Item> {
+        let rule = sighting.rule;
+        let paths = match sighting.paths {
             Ok(paths) => paths,
             Err(error) => return Some(unlocated(rule, error)),
         };
         let mut found = Found::default();
-        for path in &paths {
-            self.examine(rule, path, &mut found);
+        for seen in paths {
+            self.examine(rule, seen.facts, &mut found);
         }
-        self.located.extend(paths);
         if found.targets.is_empty() && found.holds.is_empty() {
             return None;
         }
@@ -147,8 +192,8 @@ impl Scan<'_> {
         })
     }
 
-    fn examine(&mut self, rule: &Rule, path: &Path, found: &mut Found) {
-        match self.approve_and_measure(rule, path) {
+    fn examine(&self, rule: &Rule, facts: Result<PathFacts, PortError>, found: &mut Found) {
+        match self.approve_and_measure(rule, facts) {
             Ok(Some((target, hold))) => {
                 found.targets.push(target);
                 found.holds.extend(hold);
@@ -161,20 +206,18 @@ impl Scan<'_> {
 
     /// The target comes with a hold when what is inside it forbids removing it.
     fn approve_and_measure(
-        &mut self,
+        &self,
         rule: &Rule,
-        path: &Path,
+        facts: Result<PathFacts, PortError>,
     ) -> Result<Option<(Target, Option<Hold>)>, Hold> {
-        let facts = match self.read.paths.facts(path) {
+        let facts = match facts {
             Ok(facts) => facts,
             Err(PortError::NotFound) => return Ok(None),
             Err(error) => return Err(Hold::Unreadable(error)),
         };
-        // Claimed before the guard decides: a folder it refuses still belongs to this rule.
-        let owner = self.claim(&rule.id, &facts.path);
         let path = guard::approve(facts, self.policy).map_err(Hold::Refused)?;
-        if let Some(owner) = owner {
-            return Err(Hold::Overlaps(owner));
+        if let Some(other) = self.overlapping_rule(&rule.id, path.as_path()) {
+            return Err(Hold::Overlaps(other));
         }
         let found = measure(rule, &path, &self.read)?;
         let hold = content_hold(rule, &found);
@@ -186,16 +229,15 @@ impl Scan<'_> {
         Ok(Some((target, hold)))
     }
 
-    /// Records the path for this rule. Returns the rule of an earlier claim on the folder, a
-    /// part of it or a folder around it, so that no file is counted twice.
-    fn claim(&mut self, rule: &RuleId, path: &Path) -> Option<RuleId> {
-        let owner = self.claims.iter().find(|claim| overlaps(path, &claim.path));
-        let owner = owner.map(|claim| claim.rule.clone());
-        self.claims.push(Claim {
-            rule: rule.clone(),
-            path: path.to_owned(),
-        });
-        owner
+    /// The first other rule with a path that is this folder, a part of it or a folder around
+    /// it, or else this rule when another of its own paths is. Such a folder is not measured,
+    /// so that no file is counted twice.
+    fn overlapping_rule(&self, rule: &RuleId, path: &Path) -> Option<RuleId> {
+        let hits = self.claims.iter().filter(|c| overlaps(path, &c.path));
+        let other = hits.clone().find(|claim| claim.rule != *rule);
+        // One of the hits is the path's own claim.
+        let own = || (hits.count() > 1).then(|| rule.clone());
+        other.map(|claim| claim.rule.clone()).or_else(own)
     }
 }
 
