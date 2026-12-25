@@ -113,6 +113,6 @@ Luồng nằm trong `platform`, phép tính nằm trong `core`. Mỗi luồng go
 
 ## Mở rộng
 
-- **Thêm luật:** thêm một thư mục trong `rules/`. Không sửa code, trừ khi luật cần chương trình mới trong danh sách được phép hoặc một `precheck` mới.
+- **Thêm luật:** thêm một thư mục trong `rules/`. Không sửa code, trừ khi luật cần chương trình mới trong danh sách được phép, một `precheck` mới, hoặc một nơi nằm ngoài các thư mục cache đã biết. Danh sách thư mục đó nằm trong `policy_for`, nên một file luật không thể tự mở rộng nơi được xoá.
 - **Thêm OS:** thêm một thư mục trong `platform` và viết các cổng. Nếu phải sửa `core` để chạy được trên OS mới thì xem lại cổng trước.
 - **Thêm giao diện đồ hoạ:** thêm một phần ngang hàng với `cli`. `core` và `platform` giữ nguyên.
