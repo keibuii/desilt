@@ -1,0 +1,17 @@
+must_go = [
+    "Library/Caches/Firefox/Profiles/p/cache2/entries/x",
+    "Library/Caches/Firefox/Profiles/q/cache2/entries/x",
+]
+must_stay = [
+    "Library/Application Support/Firefox/profiles.ini",
+    "Library/Application Support/Firefox/Profiles/p/Bookmarks",
+    "Library/Application Support/Firefox/Profiles/p/Login Data",
+    "Library/Application Support/Firefox/Profiles/p/Cookies",
+    "Library/Application Support/Firefox/Profiles/p/places.sqlite",
+    "Library/Application Support/Firefox/Profiles/p/logins.json",
+    "Library/Application Support/Firefox/Profiles/p/key4.db",
+    "Library/Application Support/Firefox/Profiles/p/cookies.sqlite",
+    "Library/Application Support/Firefox/Profiles/p/cache2/x",
+    "Library/Caches/Firefox/Profiles/p/activity-stream.x.json",
+    "Library/Caches/Firefox/Profiles/p/startupCache/x",
+]

@@ -1,0 +1,17 @@
+id = "firefox-cache"
+os = "macos"
+tier = "safe"
+action = "trash"
+location.paths = ["{user_caches}/Firefox/Profiles/*/cache2"]
+
+[safety]
+running = ["Firefox.app", "Firefox Developer Edition.app", "Firefox Nightly.app"]
+
+[text]
+name = "Firefox cache"
+recreated_by = "Firefox fills it again as you browse"
+cost = "Pages load slower the first time"
+
+[evidence]
+source = "https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/FileSystemOverview/FileSystemOverview.html"
+verified = "pending"
