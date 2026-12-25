@@ -98,6 +98,61 @@ fn holds_when_it_cannot_tell_whether_the_app_is_running() {
     assert_eq!(item.hold, Some(Hold::AppRunning));
 }
 
+/// The folders that the survey asked about, one list for each time it asked.
+fn asked_about(fakes: &Fakes) -> Vec<Vec<PathBuf>> {
+    let folders = |call| match call {
+        Call::AnyRunningFrom(folders) => Some(folders),
+        _ => None,
+    };
+    fakes.calls().into_iter().filter_map(folders).collect()
+}
+
+#[test]
+fn holds_a_cache_that_a_program_runs_from() {
+    let rule = trash_rule("a");
+    let mut fakes = Fakes::new();
+    fakes.finds(&rule, &[cache("x"), cache("y")]);
+    fakes.system.in_use = Ok(true);
+
+    let (survey, _) = run(&fakes, &[rule]);
+
+    assert_eq!(holds(&survey), [Some(Hold::InUse)]);
+    assert_eq!(targets(&survey.items[0]), [cache("x"), cache("y")]);
+    assert_eq!(fakes.measured(), [cache("x"), cache("y")]);
+    assert_eq!(asked_about(&fakes), [[cache("x"), cache("y")]]);
+}
+
+#[test]
+fn holds_when_it_cannot_tell_whether_a_program_runs_from_it() {
+    let (item, _) = one(trash_rule("a"), |fakes| {
+        fakes.system.in_use = Err(PortError::Denied);
+    });
+
+    assert_eq!(item.hold, Some(Hold::InUse));
+}
+
+#[test]
+fn does_not_ask_without_targets() {
+    let (item, fakes) = one(trash_rule("a"), |fakes| {
+        fakes.system.in_use = Ok(true);
+        let denied = Err(PortError::Denied);
+        fakes.disk.facts.insert(cache("x"), denied);
+    });
+
+    assert_eq!(item.hold, Some(Hold::Unreadable(PortError::Denied)));
+    assert!(asked_about(&fakes).is_empty());
+}
+
+#[test]
+fn running_app_is_reported_before_in_use() {
+    let (item, _) = one(trash_rule("a"), |fakes| {
+        fakes.answers_running(&trash_rule("a"), Ok(true));
+        fakes.system.in_use = Ok(true);
+    });
+
+    assert_eq!(item.hold, Some(Hold::AppRunning));
+}
+
 #[test]
 fn holds_an_unverified_rule() {
     let (item, _) = one(unverified(trash_rule("a")), |_| {});

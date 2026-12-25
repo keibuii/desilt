@@ -132,6 +132,7 @@ pub enum Call {
     Measure(PathBuf),
     SizeForDisplay(PathBuf),
     AnyRunning(Vec<String>),
+    AnyRunningFrom(Vec<PathBuf>),
     Passes(Precheck),
     HasSnapshots,
     Available,
@@ -152,6 +153,8 @@ pub struct Disk {
 pub struct System {
     /// Whether any of these names is running, by the names asked about.
     pub running: HashMap<Vec<String>, Result<bool, PortError>>,
+    /// Whether a program runs from inside any folder asked about.
+    pub in_use: Result<bool, PortError>,
     /// `None`, here and below, makes the call unexpected.
     pub precheck: Option<Result<bool, PortError>>,
     pub snapshots: Option<Result<bool, PortError>>,
@@ -176,6 +179,7 @@ impl Fakes {
             disk,
             system: System {
                 running: HashMap::new(),
+                in_use: Ok(false),
                 precheck: None,
                 snapshots: Some(Ok(false)),
                 available: None,
@@ -292,6 +296,11 @@ impl RunningApps for Fakes {
             panic!("unexpected any_running of {names:?}");
         };
         answer.clone()
+    }
+
+    fn any_running_from(&self, folders: &[PathBuf]) -> Result<bool, PortError> {
+        self.record(Call::AnyRunningFrom(folders.to_vec()));
+        self.system.in_use.clone()
     }
 }
 

@@ -23,6 +23,8 @@ pub enum Hold {
     ToolMissing(String),
     PrecheckFailed,
     NotVerified,
+    /// A running program works from inside the cache.
+    InUse,
 }
 
 /// One folder that a rule found, approved and measured.
@@ -185,6 +187,7 @@ impl Pass<'_> {
             return None;
         }
         found.holds.extend(rule_holds(rule, &self.read));
+        found.holds.extend(use_hold(&found.targets, &self.read));
         Some(Item {
             rule: rule.clone(),
             targets: found.targets,
@@ -307,6 +310,18 @@ fn rule_holds(rule: &Rule, read: &ReadPorts<'_>) -> impl Iterator<Item = Hold> {
     .flatten()
 }
 
+/// Whether a running program works from inside one of the targets.
+fn use_hold(targets: &[Target], read: &ReadPorts<'_>) -> Option<Hold> {
+    if targets.is_empty() {
+        return None;
+    }
+    let path = |target: &Target| target.path.as_path().to_owned();
+    let folders: Vec<_> = targets.iter().map(path).collect();
+    // Not knowing counts as in use.
+    let in_use = read.apps.any_running_from(&folders).unwrap_or(true);
+    in_use.then_some(Hold::InUse)
+}
+
 /// Of several reasons, the one with the smallest number is reported.
 fn precedence(hold: &Hold) -> u8 {
     match hold {
@@ -317,6 +332,7 @@ fn precedence(hold: &Hold) -> u8 {
         Hold::PrecheckFailed => 4,
         Hold::NotVerified => 5,
         Hold::AppRunning => 6,
+        Hold::InUse => 7,
     }
 }
 

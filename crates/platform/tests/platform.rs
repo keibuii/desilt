@@ -7,7 +7,7 @@ mod tests {
     use std::ffi::OsString;
     use std::fs;
     use std::os::unix::fs::symlink;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use desilt_core::ports::{PortError, RunningApps};
     use desilt_core::rule::{self, Rule};
@@ -49,6 +49,10 @@ mod tests {
     impl RunningApps for Running {
         fn any_running(&self, _: &[String]) -> Result<bool, PortError> {
             Ok(self.0)
+        }
+
+        fn any_running_from(&self, _: &[PathBuf]) -> Result<bool, PortError> {
+            Ok(false)
         }
     }
 

@@ -1,4 +1,4 @@
-//! Sees which programs run.
+//! Sees which programs run, and from where.
 //!
 //! Missing a running program would let its cache be removed, so whatever cannot be read of a
 //! process of this user is an error. A program that starts after the list was made is not seen.
@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use desilt_core::ports::{PortError, RunningApps};
 
+use super::folders;
 use super::paths::effective_user;
 use super::process::{self, ProcessInfo};
 
@@ -37,11 +38,24 @@ const INTERPRETERS: [&str; 3] = ["node", "bun", "deno"];
 ///
 /// An application built on Electron can run a script as `node` does. It is not seen as an
 /// interpreter.
+///
+/// A process works from inside a folder when the file it runs is in it, or when it is a process
+/// of this user and one of its arguments holds the path of the folder. The environment is not
+/// looked at. The folders are compared as they are given, so a process is not seen when it uses
+/// another spelling of the path, as through a link, or a relative path, or only has a file in
+/// the folder open, or has written over the arguments that named it. The process that asks is
+/// left out.
 pub struct MacApps;
 
 impl RunningApps for MacApps {
     fn any_running(&self, names: &[String]) -> Result<bool, PortError> {
         any_running_in(&System, effective_user(), names)
+    }
+
+    fn any_running_from(&self, folders: &[PathBuf]) -> Result<bool, PortError> {
+        // The system's ids are positive and fit.
+        let asking = std::process::id() as i32;
+        any_running_from_in(&System, effective_user(), asking, folders)
     }
 }
 
@@ -81,20 +95,22 @@ fn any_running_in(
     if names.is_empty() {
         return Ok(false);
     }
-    let search = Search { table, user, names };
-    let ids = table
-        .ids()
-        .map_err(|error| PortError::Other(format!("cannot list the running programs: {error}")))?;
-    let mut buffer = Vec::new();
-    for pid in ids {
-        let found = search.runs(pid, &mut buffer).map_err(|error| {
-            PortError::Other(format!("cannot see what process {pid} runs: {error}"))
-        })?;
-        if found {
-            return Ok(true);
-        }
+    let search = Search { table, user };
+    search.any_process(|pid, buffer| search.runs(pid, names, buffer))
+}
+
+/// `asking` is the id of this process, which does not count.
+fn any_running_from_in(
+    table: &dyn ProcessTable,
+    user: u32,
+    asking: i32,
+    folders: &[PathBuf],
+) -> Result<bool, PortError> {
+    if folders.is_empty() {
+        return Ok(false);
     }
-    Ok(false)
+    let search = Search { table, user };
+    search.any_process(|pid, buffer| Ok(pid != asking && search.runs_from(pid, folders, buffer)?))
 }
 
 /// The names of what a process runs. Both count, as neither is always there or right: the system
@@ -157,31 +173,83 @@ fn is_named(found: &[u8], name: &str) -> bool {
     same(start, name) && (rest.is_empty() || goes_on)
 }
 
-/// One look through the processes for any of `names`.
+/// One look through the processes.
 struct Search<'a> {
     table: &'a dyn ProcessTable,
     user: u32,
-    names: &'a [String],
 }
 
 impl Search<'_> {
-    fn runs(&self, pid: i32, buffer: &mut Vec<u8>) -> io::Result<bool> {
+    /// Whether `matches` holds for any process. It gets a buffer to read arguments into.
+    fn any_process(
+        &self,
+        mut matches: impl FnMut(i32, &mut Vec<u8>) -> io::Result<bool>,
+    ) -> Result<bool, PortError> {
+        let ids = self.table.ids().map_err(|error| {
+            PortError::Other(format!("cannot list the running programs: {error}"))
+        })?;
+        let mut buffer = Vec::new();
+        for pid in ids {
+            let found = matches(pid, &mut buffer).map_err(|error| {
+                PortError::Other(format!("cannot see what process {pid} runs: {error}"))
+            })?;
+            if found {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether `pid` runs any of `names`.
+    fn runs(&self, pid: i32, names: &[String], buffer: &mut Vec<u8>) -> io::Result<bool> {
         let Some(program) = self.settled(pid, || self.program(pid))? else {
             return Ok(false);
         };
-        if self.names.iter().any(|name| program.is_called(name)) {
+        if names.iter().any(|name| program.is_called(name)) {
             return Ok(true);
         }
         if !program.is_interpreter() {
             return Ok(false);
         }
+        let Some(arguments) = self.arguments(pid, buffer)? else {
+            return Ok(false);
+        };
+        Ok(names.iter().any(|name| is_script(&arguments, name)))
+    }
+
+    /// Whether `pid` works from inside any of `folders`.
+    fn runs_from(&self, pid: i32, folders: &[PathBuf], buffer: &mut Vec<u8>) -> io::Result<bool> {
+        let Some(program) = self.settled(pid, || self.program(pid))? else {
+            return Ok(false);
+        };
+        let path = program.path.as_deref();
+        if path.is_some_and(|path| folders::lies_in(path, folders)) {
+            return Ok(true);
+        }
+        // Only those of this user can be read, and only they can be expected to use its caches.
+        if !self.is_own_and_alive(pid)? {
+            return Ok(false);
+        }
+        let Some(arguments) = self.arguments(pid, buffer)? else {
+            return Ok(false);
+        };
+        let mut arguments = arguments.iter();
+        Ok(arguments.any(|one| folders::names_one_of(one, folders)))
+    }
+
+    /// The arguments of `pid`, read into `buffer`. `None` when the process can be passed over.
+    fn arguments<'b>(
+        &self,
+        pid: i32,
+        buffer: &'b mut Vec<u8>,
+    ) -> io::Result<Option<Vec<&'b [u8]>>> {
         let read = self.settled(pid, || self.table.arguments(pid, buffer))?;
         if read.is_none() {
-            return Ok(false);
+            return Ok(None);
         }
         let arguments = parse_arguments(buffer)
             .ok_or_else(|| io::Error::other("its arguments make no sense"))?;
-        Ok(self.names.iter().any(|name| is_script(&arguments, name)))
+        Ok(Some(arguments))
     }
 
     fn program(&self, pid: i32) -> io::Result<Program> {
@@ -287,6 +355,8 @@ fn is_script(arguments: &[&[u8]], name: &str) -> bool {
 mod tests {
     use std::fs;
     use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::fs::symlink;
+    use std::os::unix::process::CommandExt;
     use std::process::{Child, Command, Stdio};
 
     use tempfile::TempDir;
@@ -313,14 +383,15 @@ mod tests {
     impl Started {
         #[expect(clippy::disallowed_methods, reason = "a test starts what it looks for")]
         fn new(program: &Path, arguments: &[&str], folder: &Path) -> Started {
-            let child = Command::new(program)
-                .args(arguments)
-                .current_dir(folder)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .spawn()
-                .unwrap();
-            Started(child)
+            let mut command = Command::new(program);
+            command.args(arguments).current_dir(folder);
+            Started::spawn(&mut command)
+        }
+
+        /// It waits for input until it is stopped.
+        fn spawn(command: &mut Command) -> Started {
+            let command = command.stdin(Stdio::piped()).stdout(Stdio::piped());
+            Started(command.spawn().unwrap())
         }
 
         /// Waits for the line that a script prints once it is as the test wants it.
@@ -553,7 +624,7 @@ mod tests {
             raw.extend(argument.as_bytes());
             raw.push(0);
         }
-        raw.extend(b"npm=environment\0");
+        raw.extend(b"npm=environment\0VIRTUAL_ENV=/env/only\0");
         raw
     }
 
@@ -800,6 +871,201 @@ mod tests {
         let printed = String::from_utf8_lossy(&ran.stdout);
         assert!(ran.status.success(), "{printed}");
         assert!(printed.contains("1 passed"), "{printed}");
+    }
+
+    fn runs_from(folder: &Path) -> bool {
+        MacApps.any_running_from(&[folder.to_owned()]).unwrap()
+    }
+
+    /// Says when it runs, and then waits.
+    const SHELL_SLEEPER: &str = "echo ready; read line";
+
+    /// `bash` waiting, with `argument` among its arguments.
+    fn shell_given(argument: &str) -> Started {
+        let arguments = ["-c", SHELL_SLEEPER, argument];
+        Started::new(Path::new("/bin/bash"), &arguments, Path::new("/")).ready()
+    }
+
+    /// Set for the run of this test binary that only waits.
+    const WAITING: &str = "DC_TEST_WAITING";
+
+    #[test]
+    #[expect(clippy::disallowed_methods, reason = "runs this test again, to wait")]
+    fn sees_a_program_inside_the_folder() {
+        if std::env::var_os(WAITING).is_some() {
+            io::stdin().read_line(&mut String::new()).unwrap();
+            return;
+        }
+        let own = std::env::current_exe().unwrap();
+        let name = "macos::apps::tests::sees_a_program_inside_the_folder";
+        let mut again = Command::new(&own);
+        // Under another name, so that only the path of its file tells where it is.
+        again
+            .arg0("waiting")
+            .args(["--exact", name])
+            .env(WAITING, "1");
+        let _waiting = Started::spawn(&mut again);
+
+        assert!(runs_from(own.parent().unwrap()));
+    }
+
+    /// As a tool that `uvx` installed does: its python is a link to one elsewhere.
+    #[test]
+    fn sees_an_interpreter_started_through_a_link_in_the_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let python = folder.path().join("bin/python");
+        fs::create_dir_all(python.parent().unwrap()).unwrap();
+        symlink("/bin/bash", &python).unwrap();
+
+        let shell = Started::new(&python, &["-c", SHELL_SLEEPER], folder.path()).ready();
+
+        let file = process::executable_path(shell.0.id() as i32).unwrap();
+        assert_eq!(file, Path::new("/bin/bash"));
+        assert!(runs_from(folder.path()));
+    }
+
+    #[test]
+    fn sees_a_folder_named_in_an_option() {
+        let folder = tempfile::tempdir().unwrap();
+        let _shell = shell_given(&format!("--dir={}", folder.path().display()));
+
+        assert!(runs_from(folder.path()));
+    }
+
+    #[test]
+    fn does_not_take_a_longer_name_for_the_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let longer = folder.path().join("uv-old");
+        let _shell = shell_given(&format!("{}/tool", longer.display()));
+
+        assert!(!runs_from(&folder.path().join("uv")));
+        assert!(runs_from(&longer));
+    }
+
+    /// Set, to the folder to ask about, for the run of this test that names it.
+    const ASKING: &str = "DC_TEST_ASKING";
+
+    #[test]
+    #[expect(clippy::disallowed_methods, reason = "runs this test again, to ask")]
+    fn ignores_the_process_that_asks() {
+        if let Some(folder) = std::env::var_os(ASKING) {
+            assert!(std::env::args_os().any(|one| one == folder));
+            assert!(!runs_from(Path::new(&folder)));
+            return;
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let name = "macos::apps::tests::ignores_the_process_that_asks";
+        let ran = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--skip"])
+            .arg(folder.path())
+            .env(ASKING, folder.path())
+            .output()
+            .unwrap();
+        let printed = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success(), "{printed}");
+        assert!(printed.contains("1 passed"), "{printed}");
+    }
+
+    /// An id that no fake process has.
+    const NOBODY: i32 = -1;
+
+    fn inside(fake: Fake, folder: &str) -> Result<bool, PortError> {
+        any_running_from_in(&Table(vec![fake]), ME, NOBODY, &[folder.into()])
+    }
+
+    fn given(arguments: &[&'static str]) -> Fake {
+        Fake {
+            arguments: Ok(arguments.to_vec()),
+            ..Fake::program("/bin/cat")
+        }
+    }
+
+    #[test]
+    fn matches_the_file_of_any_users_process() {
+        let foreign = |path| Fake {
+            info: Err(libc::EPERM),
+            arguments: Err(libc::EINVAL),
+            ..Fake::program(path)
+        };
+        assert_eq!(inside(foreign("/x/uv/bin/python"), "/x/uv"), Ok(true));
+        assert_eq!(inside(foreign("/X/Uv/bin/python"), "/x/uv"), Ok(true));
+        assert_eq!(inside(foreign("/x/uv/python"), "/x/uv/"), Ok(true));
+        assert_eq!(inside(foreign("/x/uv-old/python"), "/x/uv"), Ok(false));
+        assert_eq!(inside(foreign("/y/x/uv/python"), "/x/uv"), Ok(false));
+    }
+
+    #[test]
+    fn matches_every_argument_of_an_own_process() {
+        for argument in ["/x/uv", "/x/uv/", "/X/UV/a", "--dir=/x/uv", "-I/x/uv/a"] {
+            let found = inside(given(&["cat", "-n", argument]), "/x/uv");
+            assert_eq!(found, Ok(true), "{argument}");
+        }
+        for argument in ["/x", "/x/uv-old", "/x/uvx/uv", "x/uv", ""] {
+            let found = inside(given(&["cat", argument]), "/x/uv");
+            assert_eq!(found, Ok(false), "{argument}");
+        }
+        let gone = Fake {
+            path: Err(libc::ENOENT),
+            ..given(&["/x/uv/bin/tool"])
+        };
+        assert_eq!(inside(gone, "/x/uv"), Ok(true));
+        let either = ["/x/none".into(), "/x/uv".into()];
+        let table = Table(vec![given(&["/x/uv/a"])]);
+        assert_eq!(any_running_from_in(&table, ME, NOBODY, &either), Ok(true));
+    }
+
+    #[test]
+    fn does_not_match_the_arguments_of_another_user() {
+        let other = Fake {
+            info: Ok((ME + 1, "")),
+            ..given(&["/x/uv/a"])
+        };
+        assert_eq!(inside(other, "/x/uv"), Ok(false));
+    }
+
+    #[test]
+    fn does_not_match_the_environment() {
+        // What `raw` puts after the arguments.
+        assert_eq!(inside(given(&["cat"]), "/env/only"), Ok(false));
+    }
+
+    #[test]
+    fn fails_when_it_cannot_tell_where_an_own_process_works() {
+        let unreadable = |error| Fake {
+            arguments: Err(error),
+            ..Fake::program("/bin/cat")
+        };
+        let hidden = Fake {
+            path: Err(libc::EPERM),
+            ..Fake::program("/bin/cat")
+        };
+        for fake in [unreadable(libc::EINVAL), unreadable(libc::EPERM), hidden] {
+            assert!(matches!(inside(fake, "/x/uv"), Err(PortError::Other(_))));
+        }
+        let ended = Fake {
+            info: Err(libc::ESRCH),
+            ..unreadable(libc::EINVAL)
+        };
+        assert_eq!(inside(ended, "/x/uv"), Ok(false));
+    }
+
+    #[test]
+    fn passes_over_the_process_that_asks_by_its_id() {
+        let table = Table(vec![given(&["/x/uv/a"])]);
+        let folders = ["/x/uv".into()];
+        assert_eq!(any_running_from_in(&table, ME, 0, &folders), Ok(false));
+        assert_eq!(any_running_from_in(&table, ME, 1, &folders), Ok(true));
+    }
+
+    #[test]
+    fn looks_at_no_process_without_a_folder() {
+        let odd = Fake {
+            path: Err(libc::EIO),
+            info: Err(libc::EIO),
+            arguments: Ok(Vec::new()),
+        };
+        let table = Table(vec![odd]);
+        assert_eq!(any_running_from_in(&table, ME, NOBODY, &[]), Ok(false));
     }
 
     #[test]

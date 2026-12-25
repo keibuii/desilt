@@ -61,6 +61,9 @@ pub trait UsageMeter {
 pub trait RunningApps {
     /// Whether any of these `.app` bundles or executables is running.
     fn any_running(&self, names: &[String]) -> Result<bool, PortError>;
+    /// Whether a running program other than this one works from inside any of these folders:
+    /// its file lies there, or one of its arguments names the folder.
+    fn any_running_from(&self, folders: &[PathBuf]) -> Result<bool, PortError>;
 }
 
 /// Reads the state of the disk.
