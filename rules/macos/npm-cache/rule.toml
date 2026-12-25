@@ -1,0 +1,17 @@
+id = "npm-cache"
+os = "macos"
+tier = "safe"
+action.command = { program = "npm", args = ["cache", "clean", "--force"], partial = false }
+location.ask = { program = "npm", args = ["config", "get", "cache"], subdir = "_cacache" }
+
+[safety]
+running = ["npm", "npx"]
+
+[text]
+name = "npm download cache"
+recreated_by = "npm downloads packages again as you install them"
+cost = "The next install is slower and needs a network connection"
+
+[evidence]
+source = "https://docs.npmjs.com/cli/v11/commands/npm-cache"
+verified = "pending"

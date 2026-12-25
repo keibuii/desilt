@@ -1,0 +1,8 @@
+reports = ".npm"
+must_go = [".npm/_cacache/index-v5/x", ".npm/_cacache/content-v2/x"]
+must_stay = [
+    ".npm/_npx/x",
+    ".npm/_logs/x",
+    ".npm/_update-notifier-last-checked",
+    ".npmrc",
+]
