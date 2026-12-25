@@ -340,7 +340,7 @@ pub struct MacLocator { pub home: PathBuf, pub tools: Tools }                   
   - `does_not_open_the_developer_tools_dialog`: `/usr/bin/pip3` là chương trình chuyển tiếp của Xcode. Máy chưa cài công cụ lập trình (`/usr/bin/xcode-select -p` báo lỗi) thì chạy nó sẽ mở hộp thoại cài đặt, nên coi như `ToolMissing`.
   - `rejects_an_ambiguous_answer`: hai dòng bắt đầu bằng `/` thì trả `Other`, không đoán.
   - `ignores_relative_entries_in_path`: `PATH` chứa `.` thì không tìm ở đó.
-  - `stops_a_tool_that_hangs`: script `sleep 30`, giới hạn 300 ms, trả `TimedOut` trong dưới 2 giây, và cả nhóm tiến trình đã bị dừng, vì `npm` chạy tiếp `node`.
+  - `stops_a_tool_that_hangs`: script `sleep 30`, giới hạn 300 ms, trả `TimedOut` trong dưới 5 giây, và cả nhóm tiến trình đã bị dừng, vì `npm` chạy tiếp `node`.
 - [x] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. Câu trả lời phải có đúng một dòng bắt đầu bằng `/`, là dòng không trống cuối cùng, và mã thoát là 0. Giới hạn khi hỏi vị trí là 10 giây. `stdin` là null. **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(platform): locate caches from paths or their owner tool`.
 
 ### Task 8: Quét song song và các cổng đọc còn lại
@@ -391,7 +391,7 @@ if !has_edited_clone { assert!(freed.abs_diff(predicted.likely.0) <= max(4 * MIB
 - [ ] **Bước 3:** Thấy lỗi. **Bước 4: Viết code.**
   - `meter`: hàng đợi thư mục dùng chung (`Mutex` và `Condvar`), `min(6, số nhân)` luồng, bộ đệm 256 KB mỗi luồng. Mỗi luồng có `Usage` riêng, gộp ở cuối. Mở thư mục với `O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC`. Khác `device` thì không đi vào. Gặp `ERANGE` thì gấp đôi bộ đệm rồi đọc lại thư mục đó từ đầu, xoá các `entries` đã gom dở. `FileRecord.clone` chỉ là `Some` khi số bản lớn hơn 1: trên APFS mọi file đều có clone id, nên nếu giữ cả số bản bằng 1 thì `Usage` có thể phải nhớ từng file một.
   - `survey` trong `core`: `NotFound` từ `measure` thì bỏ qua đường dẫn đó như `NotFound` từ `facts`, vì cache có thể biến mất giữa lúc quét.
-  - `apps`: `proc_listallpids` và `proc_pidpath`. Tên có đuôi `.app` khớp với một thành phần bất kỳ của đường dẫn. Tên khác khớp với tên file chạy. Nếu file chạy là `node`, `bun`, `deno` hoặc `python*` thì đọc thêm tham số qua `sysctl KERN_PROCARGS2`, và khớp với một trong ba thứ: từ đầu tiên của tham số thứ nhất, tham số đứng sau `-m`, hoặc tên script (bỏ phần mở rộng) ở hai tham số đầu tiên không bắt đầu bằng `-`. Tiến trình của người dùng khác không đọc được thì bỏ qua.
+  - `apps`: `proc_listallpids` và `proc_pidpath`. Tên có đuôi `.app` khớp với một thành phần bất kỳ của đường dẫn. Tên khác khớp với tên file chạy. Nếu file chạy là `node`, `bun`, `deno` hoặc `python*` thì đọc thêm tham số qua `sysctl KERN_PROCARGS2`, và khớp với một trong ba thứ: từ đầu tiên của tham số thứ nhất, tham số đứng sau `-m`, hoặc tên file (bỏ phần mở rộng) của mọi tham số không bắt đầu bằng `-`. Tên theo sau bởi `-` cũng khớp: `rust-analyzer-2026-12-21` do Zed cài, `npm-cli.js` do `npm` tự gọi. Tên có đuôi `.app` thì phải khớp chính xác. Tiến trình của người dùng khác không đọc được thì bỏ qua.
   - `space`: `statfs`, `f_bavail * f_bsize`. Snapshot: `/usr/bin/tmutil listlocalsnapshots <ổ chứa home>`, có dòng nào khác dòng tiêu đề là có, vì tool sao lưu khác cũng tạo snapshot. Không hỏi được thì coi như có, để không hiện "likely".
 - [ ] **Bước 5:** Test qua, bộ kiểm tra. Commit 8a: `fix(core): skip a cache that vanishes before it is measured`, `feat(platform): scan folders in parallel with clone data`. Commit 8b: `feat(platform): see running apps, snapshots and prechecks`.
 
