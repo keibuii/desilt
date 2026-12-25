@@ -13,7 +13,7 @@ cargo deny check licenses sources advisories
 
 Test nào tạo ổ ảo hoặc tạo rồi ký một chương trình mới thì gắn `#[ignore = "<nó làm gì với máy>; CI runs it"]`. Lý do: chạy dồn dập các test này từng làm `newfs_apfs` treo lại sau khi test xong, và có thể đã làm dịch vụ kiểm tra chữ ký của macOS (`syspolicyd`) sập. CI chạy tất cả bằng `cargo test --workspace -- --include-ignored`.
 
-CI chạy đúng bốn lệnh này. Không qua thì không merge.
+CI chạy cả bốn lệnh này, riêng lệnh test có thêm phần vừa nói. Không qua thì không merge.
 
 ## Ngôn ngữ
 
