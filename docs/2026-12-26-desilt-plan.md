@@ -335,10 +335,12 @@ pub struct MacLocator { pub home: PathBuf, pub tools: Tools }                   
   - `rejects_output_without_an_absolute_path`: trả `Other`, không trả đường dẫn.
   - `appends_the_subdir`: `_cacache`.
   - `runs_tools_from_home`: script in `$PWD`, nhận home. Lý do: `.npmrc` hay `uv.toml` ở thư mục hiện tại có thể đổi câu trả lời.
-  - `asks_tools_without_letting_them_write`: script in biến môi trường, phải thấy `npm_config_logs_dir=/dev/null`, `npm_config_update_notifier=false`, `PYTHONDONTWRITEBYTECODE=1`.
+  - `asks_tools_without_letting_them_write`: script in biến môi trường, phải thấy `npm_config_logs_dir=/dev/null`, `npm_config_update_notifier=false`, `PYTHONDONTWRITEBYTECODE=1`. Để `pnpm` không tự tải phiên bản khác của nó: `COREPACK_ENABLE_NETWORK=0`, `pnpm_config_pm_on_fail=ignore`, và cho pnpm 10 trở về trước `npm_config_manage_package_manager_versions=false`.
+  - `does_not_open_the_developer_tools_dialog`: `/usr/bin/pip3` là chương trình chuyển tiếp của Xcode. Máy chưa cài công cụ lập trình (`/usr/bin/xcode-select -p` báo lỗi) thì chạy nó sẽ mở hộp thoại cài đặt, nên coi như `ToolMissing`.
+  - `rejects_an_ambiguous_answer`: hai dòng bắt đầu bằng `/` thì trả `Other`, không đoán.
   - `ignores_relative_entries_in_path`: `PATH` chứa `.` thì không tìm ở đó.
-  - `stops_a_tool_that_hangs`: script `sleep 30`, giới hạn 300 ms, trả `TimedOut` trong dưới 2 giây và tiến trình con đã bị dừng.
-- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. Lấy dòng không trống cuối cùng bắt đầu bằng `/`. Giới hạn khi hỏi vị trí là 10 giây. `stdin` là null. **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(platform): locate caches from paths or their owner tool`.
+  - `stops_a_tool_that_hangs`: script `sleep 30`, giới hạn 300 ms, trả `TimedOut` trong dưới 2 giây, và cả nhóm tiến trình đã bị dừng, vì `npm` chạy tiếp `node`.
+- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. Câu trả lời phải có đúng một dòng bắt đầu bằng `/`, và mã thoát là 0. Giới hạn khi hỏi vị trí là 10 giây. `stdin` là null. **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(platform): locate caches from paths or their owner tool`.
 
 ### Task 8: Quét song song và các cổng đọc còn lại
 
