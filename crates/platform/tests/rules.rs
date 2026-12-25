@@ -203,6 +203,32 @@ mod tests {
         }
     }
 
+    /// A path that is in no fixture would never be looked at by the test above, however wide it
+    /// is. So each one has to find something on its own.
+    #[test]
+    fn every_path_of_a_rule_finds_something() {
+        for one in every_rule() {
+            let fake = Fake::with(std::slice::from_ref(&one));
+            let (rule, _) = one;
+            let Location::Paths(patterns) = &rule.location else {
+                continue;
+            };
+            for pattern in patterns {
+                let alone = Rule {
+                    location: Location::Paths(vec![pattern.clone()]),
+                    ..rule.clone()
+                };
+                let found = fake.surveyed(std::slice::from_ref(&alone));
+                let found_some = found.items.iter().any(|item| !item.targets.is_empty());
+                assert!(
+                    found_some,
+                    "{}: nothing in its fixture is in {pattern}",
+                    rule.id.0
+                );
+            }
+        }
+    }
+
     #[test]
     fn no_two_rules_overlap() {
         let all = every_rule();
