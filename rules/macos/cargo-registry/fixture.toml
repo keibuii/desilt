@@ -1,0 +1,15 @@
+must_go = [
+    ".cargo/registry/cache/index.crates.io-x/a-1.0.0.crate",
+    ".cargo/registry/src/index.crates.io-x/a-1.0.0/src/lib.rs",
+]
+must_stay = [
+    ".cargo/bin/x",
+    ".cargo/registry/index/x",
+    ".cargo/.crates.toml",
+    ".cargo/.crates2.json",
+    ".cargo/git/db/x",
+    ".cargo/git/checkouts/x",
+    ".cargo/config.toml",
+    ".cargo/credentials.toml",
+    ".rustup/toolchains/x",
+]
