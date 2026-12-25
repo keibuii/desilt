@@ -25,22 +25,25 @@ sequenceDiagram
     participant G as core::guard
     participant R as ReadPorts
     C->>S: survey(rules, policy, read, on_item)
-    loop từng luật: inspect
+    loop từng luật: locate
         S->>R: locator.locate
         R-->>S: các đường dẫn cache
+        S->>R: paths.facts
+        R-->>S: PathFacts
+    end
+    Note over S: hai luật chồng lên nhau thì giữ lại cả hai và không đo
+    loop từng luật: inspect
         loop từng đường dẫn: approve_and_measure
-            S->>R: paths.facts
-            R-->>S: PathFacts
             S->>G: approve(facts, policy)
             alt được duyệt
                 G-->>S: ApprovedPath
-                Note over S: chồng lên target trước đó thì giữ lại và không đo
                 S->>R: meter.measure
-                R-->>S: Usage
+                R-->>S: Measurement
             else bị từ chối
                 G-->>S: Refusal, item bị giữ lại
             end
         end
+        S->>R: prechecks.passes
         S->>R: apps.any_running
         S->>C: on_item(item)
     end
@@ -114,7 +117,7 @@ flowchart LR
 | Chuyện xảy ra | Xử lý |
 |---|---|
 | Một mục bị từ chối hoặc không đọc được | Là dữ liệu: `Item.hold`. Các mục khác vẫn chạy. |
-| Hai mục trỏ vào cùng một thư mục, hoặc thư mục này nằm trong thư mục kia | Mục sau bị giữ lại với lý do `Overlaps`, để không đếm dung lượng hai lần |
+| Hai mục trỏ vào cùng một thư mục, hoặc thư mục này nằm trong thư mục kia | Cả hai bị giữ lại với lý do `Overlaps`: không đếm dung lượng hai lần, và không xoá nhầm cache của ứng dụng đang chạy |
 | Đường dẫn bị thay bằng thứ khác sau khi quét | `Skipped(ChangedSinceScan)`, không xoá |
 | Ứng dụng vừa được mở | `Skipped(AppRunning)`, không xoá |
 | Không ghi được log | `Failed`, không xoá |
@@ -129,8 +132,7 @@ Chỉ `main` đổi lỗi thành mã thoát: `0` là xong, `1` là cả lệnh t
 
 ```rust
 // Good: reads like a list of steps
-fn approve_and_measure(path: &Path, policy: &Policy, read: &ReadPorts<'_>) -> Result<Target, Hold> {
-    let facts = read.paths.facts(path).map_err(Hold::Unreadable)?;
+fn approve_and_measure(facts: PathFacts, policy: &Policy, read: &ReadPorts<'_>) -> Result<Target, Hold> {
     let path = guard::approve(facts, policy).map_err(Hold::Refused)?;
     let usage = read.meter.measure(&path).map_err(Hold::Unreadable)?;
     Ok(Target { path, usage })

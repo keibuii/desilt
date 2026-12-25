@@ -283,12 +283,12 @@ pub fn survey(rules: &[Rule], policy: &Policy, read: &ReadPorts<'_>, on_item: &m
   - `holds_a_trash_folder_that_was_not_fully_read`: `unreadable` lớn hơn 0, hành động `Trash`, không có `allow_git` thì là `Unreadable(Denied)`, vì phần không đọc được có thể chứa một repo. Luật dạng lệnh và luật có `allow_git` thì chỉ hiện số thư mục không đọc được.
   - `holds_a_folder_inside_one_the_guard_refused`: so trùng với mọi đường dẫn đã đọc thông tin, kể cả đường dẫn bị chốt chặn từ chối.
   - `one_refused_rule_does_not_stop_the_others`
-  - `holds_a_folder_already_listed_by_another_rule`: luật thứ hai trỏ vào cùng thư mục, vào thư mục con, rồi vào thư mục cha của target thuộc luật thứ nhất. Cả ba lần luật thứ hai là `Overlaps(<id luật thứ nhất>)`, không gọi `measure`, và luật thứ nhất không đổi. Thư mục `a/bc` không bị coi là nằm trong `a/b`.
-  - `the_owner_tool_claims_its_folder_before_a_trash_rule`: luật `trash` đứng trước theo id nhưng trùng thư mục mà công cụ trả về thì luật `trash` mới là mục bị giữ. `survey` xét các luật dạng lệnh trước. Lý do: người dùng có thể đã chuyển cache của `uv` sang chỗ khác, nơi phép kiểm tra lúc build không biết tới.
+  - `holds_a_folder_already_listed_by_another_rule`: hai luật trỏ vào cùng thư mục, hoặc thư mục này nằm trong thư mục kia, thì **cả hai** là `Overlaps(<id luật kia>)` và không gọi `measure`, bất kể thứ tự luật. Lý do: xoá thư mục ngoài cũng xoá luôn cache bên trong, kể cả khi ứng dụng của nó đang chạy. Thư mục `a/bc` không bị coi là nằm trong `a/b`.
+  - `an_owner_tool_and_a_trash_rule_in_the_same_folder_are_both_held`: xảy ra khi người dùng đã chuyển cache của `uv` sang chỗ mà phép kiểm tra lúc build không biết tới.
   - `an_overlap_with_a_held_item_is_still_held`: luật thứ nhất là `AppRunning` thì luật thứ hai vẫn là `Overlaps`, nếu không nó sẽ dọn cache của ứng dụng đang chạy.
   - `does_not_measure_a_partial_command`: `partial` thì không gọi `measure`.
   - `lists_large_unknown_folders_only`: ba thư mục con của `cache_roots` gồm 317 MB không rõ, 40 MB không rõ, và thư mục cha của một target. Chỉ mục đầu xuất hiện. Ngưỡng là 100 MB.
-- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code theo sơ đồ `scan` trong `call-flow.md`. Khi có nhiều lý do giữ, lấy theo thứ tự: `Refused`, `Unreadable`, `Overlaps`, `ToolMissing`, `PrecheckFailed`, `NotVerified`, `AppRunning`. `Unrecognized` chỉ có `PathBuf`, không có `ApprovedPath`, nên không thể đưa vào kế hoạch xoá. So trùng bằng `Path::starts_with` theo cả hai chiều trên đường dẫn đã duyệt của mọi target trước đó, kể cả trong cùng một luật. Lý do: `Usage` không biết một file bị đếm hai lần, nên hai target chồng nhau sẽ báo quá dung lượng.
+- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code theo sơ đồ `scan` trong `call-flow.md`. Khi có nhiều lý do giữ, lấy theo thứ tự: `Refused`, `Unreadable`, `Overlaps`, `ToolMissing`, `PrecheckFailed`, `NotVerified`, `AppRunning`. `Unrecognized` chỉ có `PathBuf`, không có `ApprovedPath`, nên không thể đưa vào kế hoạch xoá. `survey` chạy hai lượt: lượt đầu tìm vị trí và đọc thông tin mọi đường dẫn, lượt sau mới xét từng luật. So trùng bằng `Path::starts_with` theo cả hai chiều trên mọi đường dẫn đã đọc thông tin, kể cả bị từ chối và kể cả trong cùng một luật. Lý do: `Usage` không biết một file bị đếm hai lần, nên hai target chồng nhau sẽ báo quá dung lượng.
 - [ ] **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(core): survey caches through ports`.
 
 ### Task 6: Đọc thông tin đường dẫn và danh sách bảo vệ
@@ -428,6 +428,7 @@ if !has_edited_clone { assert!(freed.abs_diff(predicted.likely.0) <= max(4 * MIB
 Nguồn lấy từ mục 6 của bản thiết kế. `uv-cache` có `precheck = "uv-link-mode-not-symlink"`.
 
 - [ ] **Bước 1: Viết `every_rule_keeps_what_must_stay`:** với mỗi luật, tạo mọi đường dẫn của `fixture.toml` trong home tạm, chạy `survey`. Luật dạng `trash`: mọi `must_go` nằm trong một target, không `must_stay` nào nằm trong target nào. Luật dạng `command`: công cụ giả trả vị trí trong home tạm, target phải đúng vị trí đó. Luật thiếu `fixture.toml`, hoặc thiếu `must_go` hay `must_stay`, thì test thất bại.
+  Thêm `no_two_rules_overlap`: `survey` với mọi luật trên một home chuẩn không có mục nào bị giữ vì `Overlaps`.
 - [ ] **Bước 2:** Viết luật. `must_stay` bắt buộc có: `Bookmarks`, `Login Data` và `Cookies` của từng trình duyệt trong `Application Support`; `.cargo/bin/x`, `.cargo/registry/index/x`, `.cargo/.crates.toml`; `Library/pnpm/global/x`, `Library/pnpm/bin/x`; `.npm/_npx/x`; `Library/Caches/Firefox/Profiles/p/activity-stream.x.json`.
 - [ ] **Bước 3:** Cả 10 luật để `verified = "pending"`. Chúng được thử xoá thật ở Task 15, không phải trên máy này.
 - [ ] **Bước 4:** Bộ kiểm tra. Mỗi luật một commit `rule(<id>): add ...`. Gộp `feat/scan` vào `main`.
