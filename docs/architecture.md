@@ -50,7 +50,8 @@ desilt/
 │       ├── main.rs             chỉ nối các phần lại
 │       ├── commands/           scan.rs, clean.rs, explain.rs
 │       ├── prompt.rs           chọn mục, xác nhận
-│       └── render.rs           mọi chữ in ra màn hình
+│       ├── render.rs           phần chung của mọi chữ in ra màn hình
+│       └── render/             dòng của scan, JSON, nội dung của explain
 ├── rules/macos/<rule-id>/
 │   ├── rule.toml               nội dung luật
 │   └── fixture.toml            đường dẫn phải mất và phải còn
