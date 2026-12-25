@@ -124,8 +124,13 @@ impl Usage {
     pub fn reclaimable(&self) -> Reclaimable {
         let mut measured = self.single;
         let mut linked_groups = HashMap::new();
-        // A name left outside keeps all the data alive, so such a file counts for nothing.
-        for file in self.linked.values().filter(|file| file.has_every_name()) {
+        for file in self.linked.values() {
+            // A name left outside keeps all the data alive, so such a file counts for
+            // nothing, and neither can the group it belongs to.
+            if !file.has_every_name() {
+                mark_uncounted(&mut linked_groups, file.clone);
+                continue;
+            }
             measured.count(file.allocated, file.private);
             if let Some((id, group)) = clone_member(file.allocated, file.private, file.clone) {
                 join(&mut linked_groups, id, group);
@@ -146,10 +151,16 @@ impl Usage {
     }
 
     fn add_linked(&mut self, inode: u64, file: LinkedFile) {
-        self.linked
-            .entry(inode)
-            .and_modify(|seen| seen.merge(file))
-            .or_insert(file);
+        let Some(seen) = self.linked.get_mut(&inode) else {
+            self.linked.insert(inode, file);
+            return;
+        };
+        // `merge` forgets a disputed group, so both are marked while still known.
+        if seen.clone != file.clone {
+            mark_uncounted(&mut self.groups, seen.clone);
+            mark_uncounted(&mut self.groups, file.clone);
+        }
+        seen.merge(file);
     }
 
     /// Sums the data that complete clone groups share. `linked_groups` holds the members
@@ -201,9 +212,20 @@ struct CloneGroup {
     /// The smallest size of any member.
     allocated: Bytes,
     private: Bytes,
+    /// Some member does not count, so the shared data may survive.
+    has_uncounted: bool,
 }
 
 impl CloneGroup {
+    /// Marks a group without adding a member to it.
+    const UNCOUNTED: CloneGroup = CloneGroup {
+        files: 0,
+        copies: 0,
+        allocated: Bytes(u64::MAX),
+        private: Bytes(0),
+        has_uncounted: true,
+    };
+
     // Taking the larger `copies` and the smaller size never overstates, and keeps the
     // result independent of the order of records that disagree.
     fn merge(&mut self, other: CloneGroup) {
@@ -211,31 +233,43 @@ impl CloneGroup {
         self.copies = self.copies.max(other.copies);
         self.allocated = self.allocated.min(other.allocated);
         self.private = self.private.plus(other.private);
+        self.has_uncounted |= other.has_uncounted;
     }
 
     /// The data that only removing the whole group frees, beyond the private bytes.
     fn shared(&self) -> Bytes {
-        if self.files != self.copies {
+        if self.has_uncounted || self.files != self.copies {
             return Bytes::default();
         }
         self.allocated.minus(self.private)
     }
 }
 
-/// A file with a clone group of one, or `None` when it cannot be part of a shared group.
+/// What one file adds to its clone group: itself, a mark when its shared data is unknown,
+/// or `None` when it is in no shared group.
 fn clone_member(
     allocated: Bytes,
     private: Option<Bytes>,
     clone: Option<CloneInfo>,
 ) -> Option<(u64, CloneGroup)> {
-    let clone = clone.filter(|clone| clone.copies > 1)?;
+    let clone = clone?;
+    let Some(private) = private else {
+        return Some((clone.id, CloneGroup::UNCOUNTED));
+    };
     let group = CloneGroup {
         files: 1,
         copies: clone.copies,
         allocated,
-        private: private?,
+        private,
+        has_uncounted: false,
     };
-    Some((clone.id, group))
+    (clone.copies > 1).then_some((clone.id, group))
+}
+
+fn mark_uncounted(groups: &mut HashMap<u64, CloneGroup>, clone: Option<CloneInfo>) {
+    if let Some(clone) = clone {
+        join(groups, clone.id, CloneGroup::UNCOUNTED);
+    }
 }
 
 fn join(groups: &mut HashMap<u64, CloneGroup>, id: u64, group: CloneGroup) {
@@ -420,7 +454,7 @@ mod tests {
     }
 
     // Records that disagree with each other, as a file system that changes during a scan gives.
-    fn disagreeing_records() -> [FileRecord; 7] {
+    fn disagreeing_records() -> [FileRecord; 9] {
         let shared_name = FileRecord {
             links: 2,
             ..clone_of(7, 3, 3, 90, 5)
@@ -442,13 +476,16 @@ mod tests {
             unknown_name,
             linked(4, 2, 40),
             file(5, 10),
+            // A complete group whose members differ in size.
+            clone_of(8, 2, 8, 100, 10),
+            clone_of(8, 2, 9, 60, 5),
         ]
     }
 
-    #[test]
-    fn gives_the_same_result_in_any_order_and_any_split() {
-        let mut records = disagreeing_records();
-        let expected = usage_of(&records);
+    // Rotations of the records and of their reverse, each split in two and merged.
+    fn every_order_and_split(records: &[FileRecord]) -> Vec<Usage> {
+        let mut records = records.to_vec();
+        let mut usages = Vec::new();
         for turn in 0..2 * records.len() {
             records.rotate_left(1);
             if turn == records.len() {
@@ -458,9 +495,23 @@ mod tests {
                 let (head, tail) = records.split_at(split);
                 let mut usage = usage_of(tail);
                 usage.merge(&usage_of(head));
-                assert_eq!(usage.reclaimable(), expected.reclaimable());
-                assert_eq!(usage.allocated(), expected.allocated());
+                usages.push(usage);
             }
+        }
+        usages
+    }
+
+    fn assert_in_every_order(records: &[FileRecord], expected: Reclaimable) {
+        for usage in every_order_and_split(records) {
+            assert_eq!(usage.reclaimable(), expected);
+        }
+    }
+
+    #[test]
+    fn gives_the_same_result_in_any_order_and_any_split() {
+        for usage in every_order_and_split(&disagreeing_records()) {
+            assert_eq!(usage.reclaimable(), reclaimable(27, 72, 30));
+            assert_eq!(usage.allocated(), mb(450));
         }
     }
 
@@ -468,6 +519,85 @@ mod tests {
     fn counts_the_smallest_size_of_a_clone_group() {
         let usage = usage_of(&[clone_of(7, 2, 1, 100, 0), clone_of(7, 2, 2, 80, 0)]);
         assert_eq!(usage.reclaimable(), reclaimable(0, 80, 0));
+    }
+
+    // Two counted members of group 7, which look complete on their own.
+    fn pair_of_group_seven() -> [FileRecord; 2] {
+        [clone_of(7, 2, 2, 100, 0), clone_of(7, 2, 3, 100, 0)]
+    }
+
+    #[test]
+    fn leaves_out_a_group_with_a_hard_linked_member_that_stays() {
+        let [b, c] = pair_of_group_seven();
+        for copies in [3, 2] {
+            let a = FileRecord {
+                links: 2,
+                ..clone_of(7, copies, 1, 100, 0)
+            };
+            assert_in_every_order(&[a, b, c], reclaimable(0, 0, 0));
+        }
+    }
+
+    #[test]
+    fn leaves_out_a_group_with_a_member_without_attributes() {
+        let [b, c] = pair_of_group_seven();
+        for copies in [3, 2] {
+            let a = FileRecord {
+                private: None,
+                ..clone_of(7, copies, 1, 100, 0)
+            };
+            assert_in_every_order(&[a, b, c], reclaimable(0, 0, 100));
+        }
+    }
+
+    #[test]
+    fn leaves_out_every_group_that_the_names_of_a_file_disagree_on() {
+        let [b, c] = pair_of_group_seven();
+        let (d, e) = (clone_of(9, 2, 4, 100, 0), clone_of(9, 2, 5, 100, 0));
+        // With three links the file stays, with two it goes; neither group is certain.
+        for links in [3, 2] {
+            let in_seven = FileRecord {
+                links,
+                ..clone_of(7, 2, 1, 100, 0)
+            };
+            let in_nine = FileRecord {
+                links,
+                ..clone_of(9, 2, 1, 100, 0)
+            };
+            for other in [in_nine, linked(1, links, 100)] {
+                assert_in_every_order(&[in_seven, other, b, c], reclaimable(0, 0, 0));
+            }
+            assert_in_every_order(&[in_seven, in_nine, b, c, d, e], reclaimable(0, 0, 0));
+        }
+    }
+
+    #[test]
+    fn believes_the_larger_link_count() {
+        let usage = usage_of(&[linked(1, 2, 100), linked(1, 3, 100)]);
+        assert_eq!(usage.reclaimable(), reclaimable(0, 0, 0));
+    }
+
+    #[test]
+    fn ignores_a_file_with_more_names_than_links() {
+        let usage = usage_of(&[linked(1, 2, 100); 3]);
+        assert_eq!(usage.reclaimable(), reclaimable(0, 0, 0));
+    }
+
+    #[test]
+    fn ignores_a_group_with_more_files_than_copies() {
+        let [b, c] = pair_of_group_seven();
+        let usage = usage_of(&[clone_of(7, 2, 1, 100, 0), b, c]);
+        assert_eq!(usage.reclaimable(), reclaimable(0, 0, 0));
+    }
+
+    #[test]
+    fn believes_the_smaller_private_size_of_a_hard_link() {
+        let name = |private| FileRecord {
+            private: Some(mb(private)),
+            ..linked(1, 2, 100)
+        };
+        let usage = usage_of(&[name(10), name(30)]);
+        assert_eq!(usage.reclaimable(), reclaimable(10, 10, 0));
     }
 
     #[test]
