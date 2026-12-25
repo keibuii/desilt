@@ -136,7 +136,7 @@ verified = "Edge <version>, macOS <version>, <date>"
 
 - Mọi trường trên đều bắt buộc. Thiếu trường hoặc gõ sai tên trường thì build thất bại. Nguồn phải là tài liệu chính thức của ứng dụng hoặc của OS.
 - `verified` ghi lại một lần thử thật trên máy ảo dùng một lần: xoá, mở lại ứng dụng, xác nhận dữ liệu người dùng còn nguyên. Quy định chung của Apple về thư mục Caches **chưa đủ** làm căn cứ nếu thiếu lần thử này, vì Playwright và Colima cũng nằm ở đó mà không tự tạo lại. Luật chưa thử ghi `verified = "pending"`: vẫn hiển thị trong `scan` nhưng không chọn để xoá được.
-- `action` là `trash` hoặc `command`. Với `command`, luật khai báo chương trình và tham số cố định. Danh sách chương trình được phép nằm trong code, không nằm trong file luật.
+- `action` là `trash` hoặc `command`. Với `command`, luật khai báo chương trình và tham số cố định. Danh sách lệnh được phép, **gồm cả tham số**, nằm trong code. File luật chỉ chọn một lệnh trong danh sách đó, không tự đặt ra lệnh mới.
 - Luật `command` dùng `location.ask` thay cho `location.paths`: lệnh hỏi chính công cụ đó xem cache đang ở đâu (ví dụ `uv cache dir`). Chốt chặn và phép tính dung lượng chạy trên đường dẫn trả về, không chạy trên đường dẫn đoán. Không hỏi được, hoặc chốt chặn từ chối, thì mục đó chỉ hiển thị.
 - Luật có thể khai báo `precheck`, tên của một phép kiểm tra viết sẵn trong code. Không đạt thì mục đó chỉ hiển thị.
 - `paths` chỉ cho `*` trong một cấp thư mục, không cho `**`.

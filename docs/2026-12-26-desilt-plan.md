@@ -195,7 +195,8 @@ pub struct Safety { pub running: Vec<String>, pub allow_git: Option<String>, pub
 pub struct RuleText { pub name: String, pub recreated_by: String, pub cost: String, pub after: Option<String> }
 pub struct Evidence { pub source: String, pub verified: Verified }
 pub struct Rule { pub id: RuleId, pub tier: Tier, pub location: Location, pub action: Action, pub safety: Safety, pub text: RuleText, pub evidence: Evidence }
-pub const ALLOWED_PROGRAMS: [&str; 4] = ["uv", "npm", "pip3", "pnpm"];
+pub struct OwnerTool { pub program: &'static str, pub ask: &'static [&'static str], pub clean: &'static [&'static str] }
+pub const OWNER_TOOLS: [OwnerTool; 4];   // uv, npm, pip3, pnpm: the only commands a rule may name, arguments included
 pub fn parse(folder: &str, toml: &str) -> Result<Rule, RuleError>;   // folder must equal id
 pub fn embedded() -> Vec<Rule>;                                       // sorted by id
 pub fn find<'r>(rules: &'r [Rule], id: &str) -> Option<&'r Rule>;
@@ -232,7 +233,9 @@ Dạng lệnh: `location.ask = { program = "npm", args = [...], subdir = "_cacac
   - `rejects_a_misspelled_field`: đổi `running` thành `runing`.
   - `rejects_an_empty_source_or_running_list`: nguồn phải bắt đầu bằng `https://`.
   - `rejects_a_program_that_is_not_allowed`: `rm`, ở cả `ask` và `command`.
-  - `rejects_wide_patterns`: `{home}/**`, `{home}/*`, `/tmp/x`, `{user_caches}`, `{user_caches}/a*`. Dấu `*` phải đứng riêng thành một cấp và không nằm ngay dưới `{home}` hay `{user_caches}`.
+  - `rejects_arguments_that_are_not_allowed`: `npm exec -- rm -rf x`, `uv run x`, thừa hoặc thiếu một tham số, đổi chỗ lệnh hỏi và lệnh dọn. Lệnh và tham số phải khớp đúng một dòng của `OWNER_TOOLS`, nếu không một file luật có thể chạy bất cứ thứ gì.
+  - `rejects_a_vague_verified_text`: chỉ nhận `pending` hoặc `<ứng dụng> <phiên bản>, macOS <phiên bản>, <YYYY-MM-DD>`.
+  - `rejects_wide_patterns`: `{home}/**`, `{home}/*`, `/tmp/x`, `{user_caches}`, `{user_caches}/a*`. Dấu `*` phải đứng riêng thành một cấp, có ít nhất một thư mục có tên đứng trước dưới `{user_caches}` và ít nhất hai dưới `{home}`. `{home}/Library/Caches/...` bị từ chối, phải viết `{user_caches}`.
   - `rejects_a_folder_name_that_differs_from_the_id`
   - `every_embedded_rule_parses`: `embedded()` không rỗng.
 - [ ] **Bước 2:** Chạy, thấy lỗi. **Bước 3:** Viết code. Mọi kiểu ở trên, `RuleError` và `parse` nằm trong `rule/file.rs`, file này không dùng gì khác của crate. `rule.rs` xuất lại chúng và thêm `embedded`, `find`. `build.rs` dùng lại `src/rule/file.rs` qua `#[path]`, đọc `../../rules/macos/*/rule.toml`, gọi cùng phép kiểm tra, rồi ghi bảng `include_str!` vào `OUT_DIR`. Sai thì build thất bại, thông báo gồm tên file và lý do. Có `cargo::rerun-if-changed`.
@@ -517,8 +520,9 @@ Workflow chạy trên máy ảo macOS của GitHub, máy đó bị huỷ sau m�
 - [ ] **Bước 2:** Trên một nhánh, điền `verified = "<ứng dụng> <phiên bản>, macOS <phiên bản>, <ngày>"` cho từng luật định thử. Chỉ gộp khi workflow xanh.
 - [ ] **Bước 3: Luật công cụ** (uv, npm, pip, pnpm, Cargo, Playwright). Mỗi script: tạo một dự án nhỏ có một gói, chạy bản release `desilt clean --only <id> --yes --permanent`, rồi xác nhận dự án **vẫn chạy**, cài lại từ đầu **được**, và dung lượng trống tăng không ít hơn "at least" quá 4 MB.
 - [ ] **Bước 4: Luật trình duyệt.** Trình duyệt nào có sẵn trên máy ảo thì: mở ở chế độ headless với profile mặc định để sinh cache, thêm một bookmark, đóng lại, băm toàn bộ profile trong `Application Support`, dọn, so lại mã băm, rồi mở lại thành công. Trình duyệt không có thì giữ `pending`.
-- [ ] **Bước 5:** Thử cả đường Trash: `clean --only cargo-registry --yes` không có `--permanent`, các mục phải nằm trong `~/.Trash` của máy ảo.
-- [ ] **Bước 6:** Mỗi luật một commit `rule(<id>): record verification`. Gộp `feat/clean` vào `main`.
+- [ ] **Bước 5:** Với mỗi luật, mở ứng dụng hoặc chạy công cụ rồi chạy `scan`: mục đó phải bị giữ với lý do `AppRunning`. Gõ sai tên trong `running` thì chỉ bước này phát hiện được.
+- [ ] **Bước 6:** Thử cả đường Trash: `clean --only cargo-registry --yes` không có `--permanent`, các mục phải nằm trong `~/.Trash` của máy ảo.
+- [ ] **Bước 7:** Mỗi luật một commit `rule(<id>): record verification`. Gộp `feat/clean` vào `main`.
 
 Giới hạn: máy ảo không có tài khoản đăng nhập thật, nên cách này chứng minh profile không bị thay đổi, chứ không thử được từng trang web.
 
