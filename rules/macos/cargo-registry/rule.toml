@@ -10,7 +10,7 @@ running = ["cargo", "rust-analyzer"]
 [text]
 name = "Cargo registry cache"
 recreated_by = "Cargo unpacks or downloads crates again on the next build"
-cost = "The next build takes longer and may need a network connection"
+cost = "The next build takes longer and needs a network connection"
 
 [evidence]
 source = "https://doc.rust-lang.org/cargo/guide/cargo-home.html"
