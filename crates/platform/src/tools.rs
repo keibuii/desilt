@@ -22,7 +22,24 @@ const FORWARDERS: &[&str] = &["/usr/bin/pip3"];
 /// Succeeds only when the developer tools are installed.
 const XCODE_SELECT: &str = "/usr/bin/xcode-select";
 
-/// Keep a tool that is asked a question from writing files or downloading anything.
+/// Runs a program under rules that macOS itself enforces on it and on everything it starts.
+/// Apple calls it deprecated, but still ships it.
+const SANDBOX: &str = "/usr/bin/sandbox-exec";
+/// What a tool that is asked may not do: write a file or use the network. `pnpm` would write one
+/// to choose its store, and `npm` would create its cache folder.
+///
+/// Folders may be opened for writing, because `pip3` does not answer when `access(W_OK)` on its
+/// folder fails. That creates and removes nothing in them, which stays refused.
+const PROFILE: &str = concat!(
+    "(version 1)(allow default)",
+    "(deny file-write*)",
+    r#"(allow file-write* (literal "/dev/null"))"#,
+    "(allow file-write-data (vnode-type DIRECTORY))",
+    "(deny network*)",
+);
+
+/// Keep a tool that is asked a question from trying to write files or to download anything,
+/// which the sandbox would refuse, and the tool might then fail.
 const QUIET: &[(&str, &str)] = &[
     // `npm` writes a log file on every run, and removes old ones.
     ("npm_config_logs_dir", "/dev/null"),
@@ -31,9 +48,9 @@ const QUIET: &[(&str, &str)] = &[
     // `pnpm` would download the version that a `package.json` asks for.
     ("COREPACK_ENABLE_NETWORK", "0"),
     ("pnpm_config_pm_on_fail", "ignore"),
-    // The same for pnpm 10 and older.
-    ("npm_config_manage_package_manager_versions", "false"),
 ];
+/// The same for pnpm 10 and older. Only `pnpm` gets it, because `npm` warns about it.
+const QUIET_PNPM: (&str, &str) = ("npm_config_manage_package_manager_versions", "false");
 
 const OUTPUT_LIMIT: usize = 64 * 1024;
 /// How often to look whether a tool has exited.
@@ -74,9 +91,22 @@ impl Tools {
 
     /// Everything `command` prints, when it exits with success within `limit`. Whatever it
     /// started and left running is killed.
+    ///
+    /// For questions only: the program runs where it cannot write a file or use the network, so a
+    /// command that has to change something needs a function of its own. When the sandbox is
+    /// missing or fails, this is an error. The program never runs without it.
     pub fn capture(&self, command: &OwnerCommand, limit: Duration) -> Result<String, PortError> {
+        self.capture_in(command, limit, Path::new(SANDBOX))
+    }
+
+    fn capture_in(
+        &self,
+        command: &OwnerCommand,
+        limit: Duration,
+        sandbox: &Path,
+    ) -> Result<String, PortError> {
         let program = &command.program;
-        let mut child = self.start(command)?;
+        let mut child = self.start(command, sandbox)?;
         let answer = listen(&mut child, program, limit);
         // Before `wait` reaps the child: until then its id, which names the group, is not reused.
         process::kill_group(child.id());
@@ -89,13 +119,16 @@ impl Tools {
         String::from_utf8(output).map_err(|_| failure(program, "the output is not UTF-8"))
     }
 
-    /// Starts `command` in home, as the leader of its own process group.
+    /// Starts `command` in home, inside `sandbox`, as the leader of its own process group.
     #[expect(clippy::disallowed_methods, reason = "this is platform::tools")]
-    fn start(&self, command: &OwnerCommand) -> Result<Child, PortError> {
+    fn start(&self, command: &OwnerCommand, sandbox: &Path) -> Result<Child, PortError> {
         let program = &command.program;
         let path =
             std::env::join_paths(self.search_folders()).map_err(|error| failure(program, error))?;
-        Command::new(self.resolve(program)?)
+        let mut sandboxed = Command::new(sandbox);
+        sandboxed
+            .args(["-p", PROFILE])
+            .arg(self.resolve(program)?)
             .args(&command.args)
             // A config file in the current folder could change the answer.
             .current_dir(&self.home)
@@ -105,9 +138,13 @@ impl Tools {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .process_group(0)
+            .process_group(0);
+        if program == "pnpm" {
+            sandboxed.env(QUIET_PNPM.0, QUIET_PNPM.1);
+        }
+        sandboxed
             .spawn()
-            .map_err(|error| failure(program, error))
+            .map_err(|error| failure(program, format!("its sandbox did not start: {error}")))
     }
 }
 
@@ -243,10 +280,13 @@ pub(crate) mod fakes {
 mod tests {
     use std::ffi::OsString;
     use std::fs::{self, Permissions};
+    use std::io::ErrorKind;
+    use std::net::TcpListener;
     use std::os::unix::fs::{PermissionsExt, symlink};
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
     use std::thread;
-    use std::time::{Duration, Instant};
+    use std::time::{Duration, Instant, SystemTime};
 
     use desilt_core::ports::PortError;
 
@@ -310,7 +350,6 @@ mod tests {
             ("PYTHONDONTWRITEBYTECODE", "1"),
             ("COREPACK_ENABLE_NETWORK", "0"),
             ("pnpm_config_pm_on_fail", "ignore"),
-            ("npm_config_manage_package_manager_versions", "false"),
         ];
         let body: Vec<String> = names
             .iter()
@@ -347,7 +386,7 @@ mod tests {
         let fake = Fakes::new();
         fake.script("tool", "true");
         let here = std::env::current_dir().unwrap();
-        let up: std::path::PathBuf = here.components().skip(1).map(|_| "..").collect();
+        let up: PathBuf = here.components().skip(1).map(|_| "..").collect();
         let relative = up.join(fake.bin.strip_prefix("/").unwrap());
         assert!(relative.join("tool").is_file(), "{relative:?}");
         let tools = searching(&fake, &[Path::new("."), &relative]);
@@ -391,19 +430,61 @@ mod tests {
         );
     }
 
+    /// A duration for `sleep` that no other process has, so that `ps` can tell it apart.
+    fn marked_sleep(test: u32) -> String {
+        format!("30.{}{test}", std::process::id())
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test looks for what was left running"
+    )]
+    fn is_sleeping(duration: &str) -> bool {
+        let listed = Command::new("/bin/ps")
+            .args(["-A", "-o", "args="])
+            .output()
+            .unwrap();
+        let wanted = format!("sleep {duration}");
+        let listed = String::from_utf8_lossy(&listed.stdout);
+        listed.lines().any(|line| line.trim_end() == wanted)
+    }
+
+    /// Whether `sleep` with this duration comes to be, or ceases to be, within two seconds.
+    fn turns(duration: &str, sleeping: bool) -> bool {
+        let asked = Instant::now();
+        while is_sleeping(duration) != sleeping {
+            if asked.elapsed() > Duration::from_secs(2) {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        true
+    }
+
+    /// Runs `body` with `sh`, given 300 ms. Not as a script of its own: macOS takes about that
+    /// long to check one before it first runs it.
+    fn answer_in_a_moment(fake: &Fakes, body: &str) -> Result<String, PortError> {
+        let mut asked = command("/bin/sh");
+        asked.args = vec!["-c".to_owned(), body.to_owned()];
+        let start = Instant::now();
+        let output = fake.tools().capture(&asked, Duration::from_millis(300));
+        assert!(start.elapsed() < Duration::from_secs(2));
+        output
+    }
+
     #[test]
     fn stops_a_tool_that_hangs() {
         let fake = Fakes::new();
-        fake.script("tool", "(sleep 1; : > survived) &\n: > started\nsleep 30");
-        let asked = Instant::now();
-        let output = fake
-            .tools()
-            .capture(&command("tool"), Duration::from_millis(300));
-        assert_eq!(output, Err(PortError::TimedOut("tool".to_owned())));
-        assert!(asked.elapsed() < Duration::from_secs(2));
-        assert!(fake.home.join("started").exists());
-        thread::sleep(Duration::from_millis(1500));
-        assert!(!fake.home.join("survived").exists());
+        let (child, tool) = (marked_sleep(1), marked_sleep(2));
+        let body = format!("sleep {child} &\nsleep {tool}");
+        thread::scope(|scope| {
+            let started = scope.spawn(|| turns(&child, true));
+            let output = answer_in_a_moment(&fake, &body);
+            assert_eq!(output, Err(PortError::TimedOut("/bin/sh".to_owned())));
+            assert!(started.join().unwrap());
+        });
+        assert!(turns(&child, false));
+        assert!(turns(&tool, false));
     }
 
     #[test]
@@ -421,24 +502,112 @@ mod tests {
     #[test]
     fn does_not_wait_for_a_child_that_holds_the_output_open() {
         let fake = Fakes::new();
-        fake.script("tool", "(sleep 1; : > survived) &\necho /cache");
-        let asked = Instant::now();
-        let output = fake
-            .tools()
-            .capture(&command("tool"), Duration::from_millis(300));
-        assert_eq!(output, Err(PortError::TimedOut("tool".to_owned())));
-        assert!(asked.elapsed() < Duration::from_secs(2));
-        thread::sleep(Duration::from_millis(1500));
-        assert!(!fake.home.join("survived").exists());
+        let child = marked_sleep(3);
+        let output = answer_in_a_moment(&fake, &format!("sleep {child} &\necho /cache"));
+        assert_eq!(output, Err(PortError::TimedOut("/bin/sh".to_owned())));
+        assert!(turns(&child, false));
     }
 
     #[test]
     fn leaves_nothing_running_after_an_answer() {
         let fake = Fakes::new();
-        let body = "(sleep 1; : > survived) >/dev/null &\necho /cache";
-        assert_eq!(answer(&fake, body), Ok("/cache\n".to_owned()));
-        thread::sleep(Duration::from_millis(1500));
-        assert!(!fake.home.join("survived").exists());
+        let child = marked_sleep(4);
+        let body = format!("sleep {child} >/dev/null &\necho /cache");
+        assert_eq!(answer(&fake, &body), Ok("/cache\n".to_owned()));
+        assert!(turns(&child, false));
+    }
+
+    /// The name, mode, modification time and content of `folder` and of everything in it.
+    fn snapshot(folder: &Path) -> Vec<(PathBuf, u32, SystemTime, Vec<u8>)> {
+        let mut paths: Vec<PathBuf> = fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        paths.sort();
+        paths.insert(0, folder.to_path_buf());
+        let read = |path: PathBuf| {
+            let metadata = fs::symlink_metadata(&path).unwrap();
+            let content = fs::read(&path).unwrap_or_default();
+            let mode = metadata.permissions().mode();
+            (path, mode, metadata.modified().unwrap(), content)
+        };
+        paths.into_iter().map(read).collect()
+    }
+
+    #[test]
+    fn a_tool_that_is_asked_cannot_change_files() {
+        let fake = Fakes::new();
+        let kept = fake.temp.path().join("kept");
+        fs::create_dir_all(kept.join("empty")).unwrap();
+        fs::write(kept.join("file"), "content").unwrap();
+        fs::set_permissions(kept.join("file"), Permissions::from_mode(0o600)).unwrap();
+        let before = snapshot(&kept);
+        let attempts = [
+            "echo new > new",
+            "mkdir folder",
+            "echo more >> file",
+            "mv file moved",
+            "ln file hard",
+            "ln -s file soft",
+            "chmod 777 file",
+            "touch file",
+            "rm file",
+            "rmdir empty",
+        ];
+        let body = format!(
+            "cd '{}' || exit 1\n{}\necho /cache",
+            kept.display(),
+            attempts.join("\n")
+        );
+        assert_eq!(answer(&fake, &body), Ok("/cache\n".to_owned()));
+        assert_eq!(snapshot(&kept), before);
+    }
+
+    #[test]
+    fn a_tool_that_is_asked_has_no_network() {
+        let fake = Fakes::new();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let body = format!("/usr/bin/nc -z -w 2 127.0.0.1 {port}; echo $?");
+        assert_eq!(answer(&fake, &body), Ok("1\n".to_owned()));
+        let arrived = listener.accept().map_err(|error| error.kind());
+        assert_eq!(arrived.err(), Some(ErrorKind::WouldBlock));
+    }
+
+    // `pip3` does not answer when it may not write its folder.
+    #[test]
+    fn a_tool_may_ask_whether_a_folder_is_writable() {
+        let fake = Fakes::new();
+        assert_eq!(
+            answer(&fake, r#"[ -w "$HOME" ]; echo $?"#),
+            Ok("0\n".to_owned())
+        );
+    }
+
+    #[test]
+    fn does_not_run_a_tool_without_the_sandbox() {
+        let fake = Fakes::new();
+        // It can write only when it runs outside the sandbox, which is what must not happen.
+        fake.script("tool", r#"echo > "$HOME/ran"; echo /cache"#);
+        let missing = fake.temp.path().join("no-sandbox");
+        let failing = write_script(&fake.temp.path().join("failing"), "exit 65");
+        for sandbox in [missing, failing] {
+            let output = fake.tools().capture_in(&command("tool"), LIMIT, &sandbox);
+            assert_names_the_tool(output);
+            assert!(!fake.home.join("ran").exists(), "{sandbox:?}");
+        }
+    }
+
+    #[test]
+    fn keeps_the_pnpm_only_setting_from_other_tools() {
+        let fake = Fakes::new();
+        for (program, expected) in [("pnpm", "false\n"), ("npm", "unset\n")] {
+            let body = r#"echo "${npm_config_manage_package_manager_versions-unset}""#;
+            fake.script(program, body);
+            let output = fake.tools().capture(&command(program), LIMIT);
+            assert_eq!(output, Ok(expected.to_owned()), "{program}");
+        }
     }
 
     #[test]

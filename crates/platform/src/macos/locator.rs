@@ -74,15 +74,20 @@ impl MacLocator {
     /// The one folder that the tool reports.
     fn ask(&self, command: &OwnerCommand) -> Result<PathBuf, PortError> {
         let output = self.tools.capture(command, ASK_LIMIT)?;
-        let mut paths = output.lines().filter(|line| line.starts_with('/'));
-        match (paths.next(), paths.next()) {
-            (Some(path), None) => Ok(PathBuf::from(path)),
-            _ => Err(PortError::Other(format!(
-                "`{}` did not name exactly one folder",
-                command.program
-            ))),
-        }
+        only_last_path(&output).ok_or_else(|| {
+            let text = format!("`{}` did not name exactly one folder", command.program);
+            PortError::Other(text)
+        })
     }
+}
+
+/// The last line that is not empty, when it is the only one that is an absolute path. A line
+/// after the path, or a second path, leaves it open which one the tool meant.
+fn only_last_path(output: &str) -> Option<PathBuf> {
+    let mut lines = output.lines().rev().filter(|line| !line.is_empty());
+    let last = lines.next().filter(|line| line.starts_with('/'))?;
+    let is_alone = !lines.any(|line| line.starts_with('/'));
+    is_alone.then(|| PathBuf::from(last))
 }
 
 /// The paths one level below `bases`.
@@ -285,6 +290,18 @@ mod tests {
         let fake = Fakes::new();
         let found = ask(&fake, "echo /a; echo /b", None);
         assert!(matches!(found, Err(PortError::Other(_))), "{found:?}");
+    }
+
+    #[test]
+    fn rejects_a_path_that_is_not_the_last_line() {
+        let fake = Fakes::new();
+        for body in ["echo /a; echo cache", "echo /a; echo ' '"] {
+            let found = ask(&fake, body, None);
+            assert!(
+                matches!(found, Err(PortError::Other(_))),
+                "{body}: {found:?}"
+            );
+        }
     }
 
     #[test]
