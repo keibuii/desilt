@@ -1,0 +1,8 @@
+must_go = ["Library/Caches/BraveSoftware/Brave-Browser/Default/Cache/Cache_Data/data_0"]
+must_stay = [
+    "Library/Application Support/BraveSoftware/Brave-Browser/Default/Bookmarks",
+    "Library/Application Support/BraveSoftware/Brave-Browser/Default/Login Data",
+    "Library/Application Support/BraveSoftware/Brave-Browser/Default/Cookies",
+    "Library/Caches/BraveSoftware/Brave-Browser-Beta/Default/Cache/data_0",
+    "Library/Caches/BraveSoftware/Brave-Browser-Nightly/Default/Cache/data_0",
+]

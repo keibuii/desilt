@@ -1,0 +1,17 @@
+id = "brave-cache"
+os = "macos"
+tier = "safe"
+action = "trash"
+location.paths = ["{user_caches}/BraveSoftware/Brave-Browser"]
+
+[safety]
+running = ["Brave Browser.app"]
+
+[text]
+name = "Brave cache"
+recreated_by = "Brave fills it again as you browse"
+cost = "Pages load slower the first time"
+
+[evidence]
+source = "https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/FileSystemOverview/FileSystemOverview.html"
+verified = "pending"
