@@ -5,7 +5,8 @@
 use std::collections::HashMap;
 use std::fmt;
 
-/// A size in bytes, shown in decimal units as Finder does.
+/// A size in bytes, shown in decimal units as Finder does, but never rounded up: a size is
+/// often a promise of what a removal frees.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Bytes(pub u64);
 
@@ -23,24 +24,19 @@ impl fmt::Display for Bytes {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         const WHOLE: [(u64, &str); 3] = [(1, "B"), (1_000, "KB"), (1_000_000, "MB")];
         for (size, unit) in WHOLE {
-            let count = divide_rounded(self.0, size);
+            let count = self.0 / size;
             if count < 1_000 {
                 return write!(f, "{count} {unit}");
             }
         }
-        let gigabyte_tenths = divide_rounded(self.0, 100_000_000);
+        let gigabyte_tenths = self.0 / 100_000_000;
         let (tenths, unit) = if gigabyte_tenths < 10_000 {
             (gigabyte_tenths, "GB")
         } else {
-            (divide_rounded(self.0, 100_000_000_000), "TB")
+            (self.0 / 100_000_000_000, "TB")
         };
         write!(f, "{}.{} {unit}", tenths / 10, tenths % 10)
     }
-}
-
-/// Divides to the nearest whole number, halves going up, without overflowing.
-fn divide_rounded(value: u64, divisor: u64) -> u64 {
-    value / divisor + u64::from(value % divisor >= divisor - divisor / 2)
 }
 
 /// The group of APFS clones that a file belongs to.
@@ -651,11 +647,27 @@ mod tests {
     }
 
     #[test]
-    fn rounds_up_into_the_next_unit() {
-        assert_eq!(Bytes(999_499).to_string(), "999 KB");
-        assert_eq!(Bytes(999_500).to_string(), "1 MB");
-        assert_eq!(Bytes(999_999_999).to_string(), "1.0 GB");
-        assert_eq!(Bytes(999_950_000_000).to_string(), "1.0 TB");
-        assert_eq!(Bytes(u64::MAX).to_string(), "18446744.1 TB");
+    fn never_rounds_a_size_up() {
+        let sizes = [
+            (1_999, "1 KB"),
+            (999_999, "999 KB"),
+            (1_503_232, "1 MB"),
+            (999_999_999, "999 MB"),
+            (1_699_999_999, "1.6 GB"),
+            (999_999_999_999, "999.9 GB"),
+            (1_099_999_999_999, "1.0 TB"),
+            (u64::MAX, "18446744.0 TB"),
+        ];
+        for (size, shown) in sizes {
+            assert_eq!(Bytes(size).to_string(), shown, "{size}");
+        }
+    }
+
+    #[test]
+    fn starts_a_unit_at_exactly_one() {
+        assert_eq!(Bytes(1_000).to_string(), "1 KB");
+        assert_eq!(Bytes(1_000_000).to_string(), "1 MB");
+        assert_eq!(Bytes(1_000_000_000).to_string(), "1.0 GB");
+        assert_eq!(Bytes(1_000_000_000_000).to_string(), "1.0 TB");
     }
 }
