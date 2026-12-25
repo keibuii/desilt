@@ -64,7 +64,7 @@ $ desilt scan
 SAFE: comes back by itself                    at least
   [x] Microsoft Edge cache    1.6 GB
   [x] Cargo registry          1.0 GB
-  [ ] Firefox cache           1.1 GB   Firefox is running, skipped
+  [ ] Firefox cache           1.1 GB   skipped while Firefox is running
 
 REBUILD: you may have to download or build again
   [ ] uv cache                1.5 GB   likely 2.6 GB (du says 26.3 GB, mostly shared copies)
