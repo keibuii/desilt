@@ -34,6 +34,7 @@ sequenceDiagram
             S->>G: approve(facts, policy)
             alt được duyệt
                 G-->>S: ApprovedPath
+                Note over S: chồng lên target trước đó thì giữ lại và không đo
                 S->>R: meter.measure
                 R-->>S: Usage
             else bị từ chối
@@ -113,6 +114,7 @@ flowchart LR
 | Chuyện xảy ra | Xử lý |
 |---|---|
 | Một mục bị từ chối hoặc không đọc được | Là dữ liệu: `Item.hold`. Các mục khác vẫn chạy. |
+| Hai mục trỏ vào cùng một thư mục, hoặc thư mục này nằm trong thư mục kia | Mục sau bị giữ lại với lý do `Overlaps`, để không đếm dung lượng hai lần |
 | Đường dẫn bị thay bằng thứ khác sau khi quét | `Skipped(ChangedSinceScan)`, không xoá |
 | Ứng dụng vừa được mở | `Skipped(AppRunning)`, không xoá |
 | Không ghi được log | `Failed`, không xoá |

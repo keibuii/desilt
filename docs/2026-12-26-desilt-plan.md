@@ -253,7 +253,7 @@ pub trait DiskSpace { fn available(&self) -> Result<Bytes, PortError>; fn has_sn
 pub trait Prechecks { fn passes(&self, precheck: Precheck) -> Result<bool, PortError>; }
 pub struct ReadPorts<'a> { paths, locator, meter, apps, space, prechecks }   // each: &'a dyn Trait
 
-pub enum Hold { AppRunning, Refused(Refusal), Unreadable(PortError), ToolMissing(String), PrecheckFailed, NotVerified }
+pub enum Hold { AppRunning, Refused(Refusal), Unreadable(PortError), Overlaps(RuleId), ToolMissing(String), PrecheckFailed, NotVerified }
 pub struct Target { pub path: ApprovedPath, pub usage: Usage, pub unreadable: u64 }
 pub struct Item { pub rule: Rule, pub targets: Vec<Target>, pub hold: Option<Hold> }
 pub struct Unrecognized { pub path: PathBuf, pub size: Bytes }
@@ -270,9 +270,11 @@ pub fn survey(rules: &[Rule], policy: &Policy, read: &ReadPorts<'_>, on_item: &m
   - `holds_a_missing_tool`, `holds_a_failed_precheck`.
   - `holds_a_folder_that_contains_a_repository`: `contains_git`, hành động `Trash`, không có `allow_git` là `Refused(ContainsRepository)`. Với hành động `Command` thì không bị giữ.
   - `one_refused_rule_does_not_stop_the_others`
+  - `holds_a_folder_already_listed_by_another_rule`: luật thứ hai trỏ vào cùng thư mục, vào thư mục con, rồi vào thư mục cha của target thuộc luật thứ nhất. Cả ba lần luật thứ hai là `Overlaps(<id luật thứ nhất>)`, không gọi `measure`, và luật thứ nhất không đổi. Thư mục `a/bc` không bị coi là nằm trong `a/b`.
+  - `an_overlap_with_a_held_item_is_still_held`: luật thứ nhất là `AppRunning` thì luật thứ hai vẫn là `Overlaps`, nếu không nó sẽ dọn cache của ứng dụng đang chạy.
   - `does_not_measure_a_partial_command`: `partial` thì không gọi `measure`.
   - `lists_large_unknown_folders_only`: ba thư mục con của `cache_roots` gồm 317 MB không rõ, 40 MB không rõ, và thư mục cha của một target. Chỉ mục đầu xuất hiện. Ngưỡng là 100 MB.
-- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code theo sơ đồ `scan` trong `call-flow.md`. Khi có nhiều lý do giữ, lấy theo thứ tự: `Refused`, `Unreadable`, `ToolMissing`, `PrecheckFailed`, `NotVerified`, `AppRunning`. `Unrecognized` chỉ có `PathBuf`, không có `ApprovedPath`, nên không thể đưa vào kế hoạch xoá.
+- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code theo sơ đồ `scan` trong `call-flow.md`. Khi có nhiều lý do giữ, lấy theo thứ tự: `Refused`, `Unreadable`, `Overlaps`, `ToolMissing`, `PrecheckFailed`, `NotVerified`, `AppRunning`. `Unrecognized` chỉ có `PathBuf`, không có `ApprovedPath`, nên không thể đưa vào kế hoạch xoá. So trùng bằng `Path::starts_with` theo cả hai chiều trên đường dẫn đã duyệt của mọi target trước đó, kể cả trong cùng một luật. Lý do: `Usage` không biết một file bị đếm hai lần, nên hai target chồng nhau sẽ báo quá dung lượng.
 - [ ] **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(core): survey caches through ports`.
 
 ### Task 6: Đọc thông tin đường dẫn và danh sách bảo vệ
