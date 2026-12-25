@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Fails when a source file has more than 400 lines of code. Blank lines and
-# `//` comments do not count. Counting stops only at a top-level inline test
-# module (`#[cfg(test)]` followed by `mod name {`). Code after that module is
-# not counted; clippy's `items_after_test_module` rejects most, not all, of it.
+# `//` comments do not count. Neither does a top-level inline test module: from
+# `#[cfg(test)]` followed by `mod name {` to the next `}` in column 0, where
+# rustfmt puts the closing brace.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -35,7 +35,8 @@ find crates/*/src -type f -name '*.rs' -exec awk -v max=400 '
     if (NR > 1) report()
     file = FILENAME; lines = 0; held = 0; depth = 0; in_tests = 0
   }
-  in_tests || /^[[:space:]]*($|\/\/)/ { next }
+  in_tests { if (/^\}/) in_tests = 0; next }
+  /^[[:space:]]*($|\/\/)/ { next }
   # Indented attributes are not matched: a nested test module is counted.
   !held && !/^#\[cfg\(test\)\]/ { lines++; next }
   {
@@ -45,7 +46,10 @@ find crates/*/src -type f -name '*.rs' -exec awk -v max=400 '
     sub(/\/\/.*/, "", code)
     code = after_attributes(code)
     if (code == "") next
-    if (code ~ /^(pub(\([^)]*\))?[[:space:]]+)?mod[[:space:]]+[A-Za-z0-9_#]+[[:space:]]*\{/) in_tests = 1
+    if (code ~ /^(pub(\([^)]*\))?[[:space:]]+)?mod[[:space:]]+[A-Za-z0-9_#]+[[:space:]]*\{/) {
+      # A module closed on its own line leaves nothing to skip.
+      in_tests = code !~ /\}[[:space:]]*$/
+    }
     else lines += held
     held = 0
   }

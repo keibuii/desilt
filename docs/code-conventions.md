@@ -83,7 +83,7 @@ Cách đếm:
 - `enum` không giới hạn số nhánh, vì `match` đã buộc xử lý đủ.
 - Hàm test theo cùng giới hạn hàm. File chỉ chứa test không bị giới hạn.
 - Clippy tính cả khối `impl` là một cấp lồng. Nó chặn từ cấp thứ ba trong `impl`, nhưng hàm nằm ngoài `impl` thì tới cấp thứ tư mới chặn. Quy ước vẫn là hai cho cả hai trường hợp.
-- Clippy không có luật cho kích thước kiểu và file. Số dòng của file do `scripts/check-size.sh` kiểm tra. Script chỉ ngừng đếm ở module test viết ngay trong file (`#[cfg(test)]` rồi `mod <tên> {`); `#[cfg(test)]` đặt trên thứ khác vẫn được đếm tiếp.
+- Clippy không có luật cho kích thước kiểu và file. Số dòng của file do `scripts/check-size.sh` kiểm tra. Script chỉ bỏ qua module test viết ngay trong file (từ `#[cfg(test)]` rồi `mod <tên> {` tới dấu `}` ở đầu dòng); `#[cfg(test)]` đặt trên thứ khác vẫn được đếm tiếp.
 
 **Vượt mức "nên"** thì tự hỏi có tách được không. **Vượt mức "tối đa"** thì phải tách:
 
