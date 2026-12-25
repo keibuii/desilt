@@ -1,0 +1,17 @@
+id = "pnpm-store"
+os = "macos"
+tier = "safe"
+action.command = { program = "pnpm", args = ["store", "prune"], partial = true }
+location.ask = { program = "pnpm", args = ["store", "path"] }
+
+[safety]
+running = ["pnpm", "pn", "pnpx", "pnx"]
+
+[text]
+name = "pnpm package store"
+recreated_by = "pnpm downloads a removed package again when a project needs it"
+cost = "Needs pnpm 12 or later. Only what no project uses is removed"
+
+[evidence]
+source = "https://pnpm.io/cli/store"
+verified = "pending"

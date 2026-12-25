@@ -1,0 +1,10 @@
+reports = "Library/pnpm/store/v11"
+must_go = ["Library/pnpm/store/v11/files/00/x"]
+must_stay = [
+    "Library/pnpm/global/x",
+    "Library/pnpm/bin/x",
+    "Library/pnpm/package-manager-store/x",
+    "Library/pnpm/nodejs/x",
+    "Library/pnpm/pnpm",
+    ".npmrc",
+]
