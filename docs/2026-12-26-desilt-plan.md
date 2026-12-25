@@ -152,8 +152,8 @@ Thêm:
 pub struct FileIdentity { pub device: u64, pub inode: u64 }
 /// `path` is absolute and in its on-disk spelling.
 pub struct PathFacts { pub path: PathBuf, pub identity: FileIdentity, pub crosses_symlink: bool, pub owned_by_user: bool }
-pub struct Policy { pub home: PathBuf, pub home_device: u64, pub protected: Vec<PathBuf>, pub cache_roots: Vec<PathBuf> }
-pub enum Refusal { NotPlainPath, OutsideHome, Protected, Symlink, OtherVolume, NotOwned, ContainsRepository, ChangedSinceScan }
+pub struct Policy { pub home: PathBuf, pub home_device: u64, pub protected: Vec<PathBuf>, pub cache_roots: Vec<PathBuf>, pub cache_folders: Vec<PathBuf> }
+pub enum Refusal { NotPlainPath, OutsideHome, Protected, NotACacheFolder, Symlink, OtherVolume, NotOwned, ContainsRepository, ChangedSinceScan }
 pub struct ApprovedPath { /* private */ }        // Clone; as_path()
 pub struct ClearedPath { /* private */ }         // not Clone; as_path(), identity()
 pub fn approve(facts: PathFacts, policy: &Policy) -> Result<ApprovedPath, Refusal>;
@@ -164,12 +164,15 @@ pub fn clear(approved: &ApprovedPath, fresh: PathFacts, policy: &Policy) -> Resu
   - `approves_a_cache_folder`: `/Users/u/Library/Caches/X` qua.
   - `refuses_home_its_parents_and_other_places`: `/`, `/Users`, `/Users/u`, `/etc`, `/Users/u2/Library/Caches` đều `OutsideHome`.
   - `refuses_a_protected_folder_its_content_and_its_parent`: `Documents`, `Documents/a`, `Library` đều `Protected`.
+  - `refuses_everything_outside_known_cache_folders`: `SourceCode/app`, `Dropbox`, `.aws`, `.config/x`, `Library/Safari`, `.cargo/bin`, `.cargo/registry`, `.npm` đều `NotACacheFolder`. Chính `Library/Caches` và `.cache` cũng vậy: chỉ thứ nằm **bên trong** `cache_roots` mới qua.
+  - `approves_a_known_cache_folder_and_its_content`: `.npm/_cacache` và `.cargo/registry/src/x` qua, vì mục trong `cache_folders` được tính cả chính nó.
+  - `protected_wins_inside_a_cache_root`: một mục `protected` đặt trong `Library/Caches` vẫn bị từ chối.
   - `compares_protected_names_without_case`: `/Users/u/DOCUMENTS/a` là `Protected`.
   - `refuses_dot_dot_and_relative_paths`: `/Users/u/Library/Caches/../../Documents` và `Library/Caches` là `NotPlainPath`.
   - `refuses_symlink_other_volume_and_other_owner`: mỗi cờ một ca.
   - `clearing_fails_when_the_folder_was_replaced`: inode khác là `ChangedSinceScan`.
   - `clearing_fails_when_it_became_a_symlink`: `Symlink`.
-  - proptest `never_approves_anything_touching_a_protected_folder`: sinh đường dẫn từ 1 đến 6 phần, lấy từ `["Library","Caches","Documents","documents",".ssh","..",".","a b","ạ"]`. Nếu `approve` trả về `Ok` thì đường dẫn nằm hẳn trong home, không có `..`, không nằm trong và không chứa mục nào của `protected`.
+  - proptest `never_approves_anything_touching_a_protected_folder`: sinh đường dẫn từ 1 đến 6 phần, lấy từ `["Library","Caches","Documents","documents",".ssh","..",".","a b","ạ"]`. Nếu `approve` trả về `Ok` thì đường dẫn nằm hẳn trong home, không có `..`, không nằm trong và không chứa mục nào của `protected`, và nằm trong một thư mục cache đã biết. Một phần đường dẫn sinh ra phải bắt đầu từ `Library/Caches` hoặc `.cache`, nếu không gần như không có đường dẫn nào được duyệt.
 - [ ] **Bước 2:** Chạy, thấy lỗi biên dịch. **Bước 3:** Viết code. So sánh từng thành phần bằng `eq_ignore_ascii_case`, không so chuỗi cả đường dẫn, để `Documents2` không bị coi là nằm trong `Documents`. **Bước 4:** Test qua.
 - [ ] **Bước 5:** Thêm hai doc-test `compile_fail` trên `ClearedPath`: tự tạo bằng struct literal, và dùng một giá trị hai lần. `cargo test -p desilt-core --doc` qua.
 - [ ] **Bước 6:** Bộ kiểm tra. Commit `feat(core): add the path guard`.
@@ -283,13 +286,14 @@ pub fn survey(rules: &[Rule], policy: &Policy, read: &ReadPorts<'_>, on_item: &m
 
 **Interfaces:** Produces: `paths::MacPaths { home: PathBuf }: PathInspector`. `pub fn policy_for(home: &Path) -> Result<Policy, PortError>`, trong đó home được `canonicalize` trước.
 
-`protected`, tính từ home: `Documents`, `Desktop`, `Downloads`, `Pictures`, `Movies`, `Music`, `.ssh`, `.gnupg`, `.Trash`, và trong `Library`: `Application Support`, `CloudStorage`, `Mobile Documents`, `Keychains`, `Mail`, `Messages`, `Containers`, `Group Containers`, `Preferences`. `cache_roots`: `Library/Caches`, `.cache`.
+`protected`, tính từ home: `Documents`, `Desktop`, `Downloads`, `Pictures`, `Movies`, `Music`, `.ssh`, `.gnupg`, `.Trash`, và trong `Library`: `Application Support`, `CloudStorage`, `Mobile Documents`, `Keychains`, `Mail`, `Messages`, `Containers`, `Group Containers`, `Preferences`. `cache_roots`: `Library/Caches`, `.cache`. `cache_folders`: `.npm/_cacache`, `Library/pnpm/store`, `.cargo/registry/cache`, `.cargo/registry/src`. Danh sách này nằm trong code, nên một file luật không thể tự mở rộng nơi được xoá.
 
 - [ ] **Bước 1: Viết test** trong thư mục tạm. Trên macOS thư mục tạm nằm sau symlink `/var`, nên các test này cũng thử trường hợp home đi qua symlink:
   - `accepts_a_home_with_accents_and_spaces`: home giả `Hương Bùi`, `approve(facts(cache))` là `Ok`.
   - `reports_the_on_disk_spelling`: hỏi `library/caches/x`, nhận `Library/Caches/x`.
   - `flags_a_cache_moved_away_with_a_symlink`: `Library/Caches/X` là symlink thì `crosses_symlink` đúng, và `approve` trả `Symlink`.
   - `flags_a_symlinked_parent`: `Library/Caches` là symlink.
+  - `policy_paths_are_absolute`: mọi mục của `protected`, `cache_roots` và `cache_folders` nằm trong home đã `canonicalize`.
   - `ignores_symlinks_above_home`
   - `missing_path_is_not_found`: `PortError::NotFound`.
 - [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. `crosses_symlink` xét bằng `symlink_metadata` từng thành phần **dưới** home, trước khi `canonicalize`. **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(platform): read path facts and the protected list`.
