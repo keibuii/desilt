@@ -1,0 +1,509 @@
+//! How many bytes a removal would really free.
+//!
+//! On APFS, clones and hard links share data, so adding up file sizes overstates the result.
+
+use std::collections::HashMap;
+use std::fmt;
+
+/// A size in bytes, shown in decimal units as Finder does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Bytes(pub u64);
+
+impl Bytes {
+    fn plus(self, other: Bytes) -> Bytes {
+        Bytes(self.0.saturating_add(other.0))
+    }
+
+    fn minus(self, other: Bytes) -> Bytes {
+        Bytes(self.0.saturating_sub(other.0))
+    }
+}
+
+impl fmt::Display for Bytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const WHOLE: [(u64, &str); 3] = [(1, "B"), (1_000, "KB"), (1_000_000, "MB")];
+        for (size, unit) in WHOLE {
+            let count = divide_rounded(self.0, size);
+            if count < 1_000 {
+                return write!(f, "{count} {unit}");
+            }
+        }
+        let gigabyte_tenths = divide_rounded(self.0, 100_000_000);
+        let (tenths, unit) = if gigabyte_tenths < 10_000 {
+            (gigabyte_tenths, "GB")
+        } else {
+            (divide_rounded(self.0, 100_000_000_000), "TB")
+        };
+        write!(f, "{}.{} {unit}", tenths / 10, tenths % 10)
+    }
+}
+
+/// Divides to the nearest whole number, halves going up, without overflowing.
+fn divide_rounded(value: u64, divisor: u64) -> u64 {
+    value / divisor + u64::from(value % divisor >= divisor - divisor / 2)
+}
+
+/// The group of APFS clones that a file belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CloneInfo {
+    /// Shared by all files of the group.
+    pub id: u64,
+    /// How many files the group has on the whole volume.
+    pub copies: u32,
+}
+
+/// What the file system says about one name of a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileRecord {
+    pub inode: u64,
+    /// How many names the inode has on the whole volume.
+    pub links: u32,
+    pub allocated: Bytes,
+    /// Bytes that no other file shares. `None` when the system could not tell.
+    pub private: Option<Bytes>,
+    pub clone: Option<CloneInfo>,
+}
+
+/// What removing the counted files would free.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reclaimable {
+    /// Never more than what is really freed.
+    pub at_least: Bytes,
+    /// `at_least` plus the data shared only among the counted files.
+    pub likely: Bytes,
+    /// Size of the files whose shared data is unknown.
+    pub unmeasured: Bytes,
+}
+
+/// Collects file records and works out what removing all of them would free.
+///
+/// Only clone groups and hard-linked files are kept one by one, because a cache can hold
+/// hundreds of thousands of files. So each name must be added exactly once, here or in a
+/// merged `Usage`: a repeated name would pass for another copy or another hard link.
+#[derive(Debug, Clone, Default)]
+pub struct Usage {
+    /// Files with a single name.
+    single: Measured,
+    single_allocated: Bytes,
+    /// Single-name clones, by clone id.
+    groups: HashMap<u64, CloneGroup>,
+    /// Files with several names, by inode.
+    linked: HashMap<u64, LinkedFile>,
+}
+
+impl Usage {
+    /// Takes in one name of a file.
+    pub fn add(&mut self, record: &FileRecord) {
+        if record.links > 1 {
+            self.add_linked(record.inode, LinkedFile::from(record));
+            return;
+        }
+        self.single.count(record.allocated, record.private);
+        self.single_allocated = self.single_allocated.plus(record.allocated);
+        if let Some((id, group)) = clone_member(record.allocated, record.private, record.clone) {
+            join(&mut self.groups, id, group);
+        }
+    }
+
+    /// Takes in everything another `Usage` has seen.
+    pub fn merge(&mut self, other: &Usage) {
+        self.single.merge(other.single);
+        self.single_allocated = self.single_allocated.plus(other.single_allocated);
+        for (&id, &group) in &other.groups {
+            join(&mut self.groups, id, group);
+        }
+        for (&inode, &file) in &other.linked {
+            self.add_linked(inode, file);
+        }
+    }
+
+    /// Returns what removing every added name would free.
+    pub fn reclaimable(&self) -> Reclaimable {
+        let mut measured = self.single;
+        let mut linked_groups = HashMap::new();
+        // A name left outside keeps all the data alive, so such a file counts for nothing.
+        for file in self.linked.values().filter(|file| file.has_every_name()) {
+            measured.count(file.allocated, file.private);
+            if let Some((id, group)) = clone_member(file.allocated, file.private, file.clone) {
+                join(&mut linked_groups, id, group);
+            }
+        }
+        let shared = self.shared_by_groups(linked_groups);
+        Reclaimable {
+            at_least: measured.at_least,
+            likely: measured.at_least.plus(shared),
+            unmeasured: measured.unmeasured,
+        }
+    }
+
+    /// Returns what `du` would print: every clone in full and every inode once.
+    pub fn allocated(&self) -> Bytes {
+        let linked = self.linked.values().map(|file| file.allocated);
+        linked.fold(self.single_allocated, Bytes::plus)
+    }
+
+    fn add_linked(&mut self, inode: u64, file: LinkedFile) {
+        self.linked
+            .entry(inode)
+            .and_modify(|seen| seen.merge(file))
+            .or_insert(file);
+    }
+
+    /// Sums the data that complete clone groups share. `linked_groups` holds the members
+    /// with several names, which are only known to count once all records are in.
+    fn shared_by_groups(&self, linked_groups: HashMap<u64, CloneGroup>) -> Bytes {
+        let single_only = self
+            .groups
+            .iter()
+            .filter(|(id, _)| !linked_groups.contains_key(id))
+            .map(|(_, group)| group.shared());
+        let with_linked = linked_groups.iter().map(|(id, &(mut group))| {
+            if let Some(&single) = self.groups.get(id) {
+                group.merge(single);
+            }
+            group.shared()
+        });
+        single_only
+            .chain(with_linked)
+            .fold(Bytes::default(), Bytes::plus)
+    }
+}
+
+/// The running totals of files that are certain to count.
+#[derive(Debug, Clone, Copy, Default)]
+struct Measured {
+    at_least: Bytes,
+    unmeasured: Bytes,
+}
+
+impl Measured {
+    fn count(&mut self, allocated: Bytes, private: Option<Bytes>) {
+        match private {
+            Some(private) => self.at_least = self.at_least.plus(private),
+            None => self.unmeasured = self.unmeasured.plus(allocated),
+        }
+    }
+
+    fn merge(&mut self, other: Measured) {
+        self.at_least = self.at_least.plus(other.at_least);
+        self.unmeasured = self.unmeasured.plus(other.unmeasured);
+    }
+}
+
+/// The members of one clone group seen so far.
+#[derive(Debug, Clone, Copy)]
+struct CloneGroup {
+    files: u32,
+    copies: u32,
+    /// The smallest size of any member.
+    allocated: Bytes,
+    private: Bytes,
+}
+
+impl CloneGroup {
+    // Taking the larger `copies` and the smaller size never overstates, and keeps the
+    // result independent of the order of records that disagree.
+    fn merge(&mut self, other: CloneGroup) {
+        self.files = self.files.saturating_add(other.files);
+        self.copies = self.copies.max(other.copies);
+        self.allocated = self.allocated.min(other.allocated);
+        self.private = self.private.plus(other.private);
+    }
+
+    /// The data that only removing the whole group frees, beyond the private bytes.
+    fn shared(&self) -> Bytes {
+        if self.files != self.copies {
+            return Bytes::default();
+        }
+        self.allocated.minus(self.private)
+    }
+}
+
+/// A file with a clone group of one, or `None` when it cannot be part of a shared group.
+fn clone_member(
+    allocated: Bytes,
+    private: Option<Bytes>,
+    clone: Option<CloneInfo>,
+) -> Option<(u64, CloneGroup)> {
+    let clone = clone.filter(|clone| clone.copies > 1)?;
+    let group = CloneGroup {
+        files: 1,
+        copies: clone.copies,
+        allocated,
+        private: private?,
+    };
+    Some((clone.id, group))
+}
+
+fn join(groups: &mut HashMap<u64, CloneGroup>, id: u64, group: CloneGroup) {
+    groups
+        .entry(id)
+        .and_modify(|seen| seen.merge(group))
+        .or_insert(group);
+}
+
+/// A file with several names, kept until it is known whether all of them were added.
+#[derive(Debug, Clone, Copy)]
+struct LinkedFile {
+    names: u32,
+    links: u32,
+    allocated: Bytes,
+    private: Option<Bytes>,
+    clone: Option<CloneInfo>,
+}
+
+impl LinkedFile {
+    fn from(record: &FileRecord) -> LinkedFile {
+        LinkedFile {
+            names: 1,
+            links: record.links,
+            allocated: record.allocated,
+            private: record.private,
+            clone: record.clone,
+        }
+    }
+
+    // Where two names disagree, the answer that frees less wins.
+    fn merge(&mut self, other: LinkedFile) {
+        self.names = self.names.saturating_add(other.names);
+        self.links = self.links.max(other.links);
+        self.allocated = self.allocated.min(other.allocated);
+        self.private = self.private.zip(other.private).map(|(a, b)| a.min(b));
+        self.clone = self.clone.filter(|&clone| other.clone == Some(clone));
+    }
+
+    /// More names than links means the records cannot be trusted, so that fails too.
+    fn has_every_name(&self) -> bool {
+        self.names == self.links
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mb(n: u64) -> Bytes {
+        Bytes(n * 1_000_000)
+    }
+
+    fn file(inode: u64, size: u64) -> FileRecord {
+        FileRecord {
+            inode,
+            links: 1,
+            allocated: mb(size),
+            private: Some(mb(size)),
+            clone: None,
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one column of the measured table each"
+    )]
+    fn clone_of(id: u64, copies: u32, inode: u64, size: u64, private: u64) -> FileRecord {
+        FileRecord {
+            private: Some(mb(private)),
+            clone: Some(CloneInfo { id, copies }),
+            ..file(inode, size)
+        }
+    }
+
+    fn linked(inode: u64, links: u32, size: u64) -> FileRecord {
+        FileRecord {
+            links,
+            ..file(inode, size)
+        }
+    }
+
+    fn usage_of(records: &[FileRecord]) -> Usage {
+        let mut usage = Usage::default();
+        for record in records {
+            usage.add(record);
+        }
+        usage
+    }
+
+    fn reclaimable(at_least: u64, likely: u64, unmeasured: u64) -> Reclaimable {
+        Reclaimable {
+            at_least: mb(at_least),
+            likely: mb(likely),
+            unmeasured: mb(unmeasured),
+        }
+    }
+
+    #[test]
+    fn counts_a_plain_file_once() {
+        let usage = usage_of(&[file(1, 100)]);
+        assert_eq!(usage.reclaimable(), reclaimable(100, 100, 0));
+    }
+
+    #[test]
+    fn counts_a_full_clone_group_only_as_likely() {
+        let usage = usage_of(&[clone_of(7, 2, 1, 100, 0), clone_of(7, 2, 2, 100, 0)]);
+        assert_eq!(usage.reclaimable(), reclaimable(0, 100, 0));
+    }
+
+    #[test]
+    fn ignores_clones_with_a_copy_outside() {
+        let usage = usage_of(&[clone_of(7, 3, 1, 100, 0), clone_of(7, 3, 2, 100, 0)]);
+        assert_eq!(usage.reclaimable(), reclaimable(0, 0, 0));
+    }
+
+    #[test]
+    fn counts_only_private_bytes_of_an_edited_clone() {
+        let usage = usage_of(&[clone_of(7, 1, 1, 100, 10)]);
+        assert_eq!(usage.reclaimable(), reclaimable(10, 10, 0));
+    }
+
+    #[test]
+    fn ignores_a_hard_link_with_a_name_outside() {
+        let usage = usage_of(&[linked(1, 2, 100)]);
+        assert_eq!(usage.reclaimable(), reclaimable(0, 0, 0));
+    }
+
+    #[test]
+    fn counts_a_complete_hard_link_once() {
+        let usage = usage_of(&[linked(1, 2, 100), linked(1, 2, 100)]);
+        assert_eq!(usage.reclaimable(), reclaimable(100, 100, 0));
+    }
+
+    #[test]
+    fn treats_a_hard_linked_clone_as_one_copy() {
+        let a = FileRecord {
+            links: 2,
+            ..clone_of(7, 2, 1, 100, 0)
+        };
+        let usage = usage_of(&[a, a, clone_of(7, 2, 2, 100, 0)]);
+        assert_eq!(usage.reclaimable(), reclaimable(0, 100, 0));
+    }
+
+    #[test]
+    fn merging_two_items_completes_a_shared_group() {
+        let (mut a, mut b) = (Usage::default(), Usage::default());
+        a.add(&clone_of(7, 2, 1, 100, 0));
+        b.add(&clone_of(7, 2, 2, 100, 0));
+        assert_eq!(a.reclaimable().likely, mb(0));
+        a.merge(&b);
+        assert_eq!(a.reclaimable().likely, mb(100));
+    }
+
+    #[test]
+    fn reports_files_without_attributes_separately() {
+        let mut u = Usage::default();
+        u.add(&FileRecord {
+            private: None,
+            ..file(1, 100)
+        });
+        assert_eq!(u.reclaimable(), reclaimable(0, 0, 100));
+    }
+
+    #[test]
+    fn leaves_a_group_incomplete_when_one_copy_has_no_attributes() {
+        let unknown = FileRecord {
+            private: None,
+            ..clone_of(7, 2, 2, 100, 0)
+        };
+        let usage = usage_of(&[clone_of(7, 2, 1, 100, 0), unknown]);
+        assert_eq!(usage.reclaimable(), reclaimable(0, 0, 100));
+    }
+
+    #[test]
+    fn ignores_an_unmeasured_hard_link_with_a_name_outside() {
+        let unknown = FileRecord {
+            private: None,
+            ..linked(1, 2, 100)
+        };
+        assert_eq!(usage_of(&[unknown]).reclaimable(), reclaimable(0, 0, 0));
+    }
+
+    // Records that disagree with each other, as a file system that changes during a scan gives.
+    fn disagreeing_records() -> [FileRecord; 7] {
+        let shared_name = FileRecord {
+            links: 2,
+            ..clone_of(7, 3, 3, 90, 5)
+        };
+        let unknown_name = FileRecord {
+            private: None,
+            ..linked(4, 2, 30)
+        };
+        [
+            clone_of(7, 3, 1, 100, 0),
+            clone_of(7, 2, 2, 80, 0),
+            shared_name,
+            FileRecord {
+                allocated: mb(70),
+                private: Some(mb(2)),
+                clone: None,
+                ..shared_name
+            },
+            unknown_name,
+            linked(4, 2, 40),
+            file(5, 10),
+        ]
+    }
+
+    #[test]
+    fn gives_the_same_result_in_any_order_and_any_split() {
+        let mut records = disagreeing_records();
+        let expected = usage_of(&records);
+        for turn in 0..2 * records.len() {
+            records.rotate_left(1);
+            if turn == records.len() {
+                records.reverse();
+            }
+            for split in 0..=records.len() {
+                let (head, tail) = records.split_at(split);
+                let mut usage = usage_of(tail);
+                usage.merge(&usage_of(head));
+                assert_eq!(usage.reclaimable(), expected.reclaimable());
+                assert_eq!(usage.allocated(), expected.allocated());
+            }
+        }
+    }
+
+    #[test]
+    fn counts_the_smallest_size_of_a_clone_group() {
+        let usage = usage_of(&[clone_of(7, 2, 1, 100, 0), clone_of(7, 2, 2, 80, 0)]);
+        assert_eq!(usage.reclaimable(), reclaimable(0, 80, 0));
+    }
+
+    #[test]
+    fn does_not_overflow_on_wrong_sizes() {
+        let huge = FileRecord {
+            allocated: Bytes(u64::MAX),
+            private: Some(Bytes(u64::MAX)),
+            ..file(1, 0)
+        };
+        let usage = usage_of(&[huge, huge]);
+        assert_eq!(usage.reclaimable().likely, Bytes(u64::MAX));
+        assert_eq!(usage.allocated(), Bytes(u64::MAX));
+    }
+
+    #[test]
+    fn du_total_counts_every_clone_but_each_hard_link_once() {
+        let usage = usage_of(&[
+            clone_of(7, 2, 1, 100, 0),
+            clone_of(7, 2, 2, 100, 0),
+            linked(3, 2, 50),
+            linked(3, 2, 50),
+        ]);
+        assert_eq!(usage.allocated(), mb(250));
+        assert_eq!(usage_of(&[linked(3, 2, 50)]).allocated(), mb(50));
+    }
+
+    #[test]
+    fn formats_like_finder() {
+        assert_eq!(Bytes(999).to_string(), "999 B");
+        assert_eq!(Bytes(572_000_000).to_string(), "572 MB");
+        assert_eq!(Bytes(1_640_000_000).to_string(), "1.6 GB");
+    }
+
+    #[test]
+    fn rounds_up_into_the_next_unit() {
+        assert_eq!(Bytes(999_499).to_string(), "999 KB");
+        assert_eq!(Bytes(999_500).to_string(), "1 MB");
+        assert_eq!(Bytes(999_999_999).to_string(), "1.0 GB");
+        assert_eq!(Bytes(999_950_000_000).to_string(), "1.0 TB");
+        assert_eq!(Bytes(u64::MAX).to_string(), "18446744.1 TB");
+    }
+}

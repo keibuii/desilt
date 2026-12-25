@@ -3,5 +3,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
+pub mod usage;
+
 /// The name of the application, for every place that needs to show or use it.
 pub const APP_NAME: &str = "desilt";
