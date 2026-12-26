@@ -1,0 +1,12 @@
+reports = "Library/Caches/go-build"
+must_go = [
+    "Library/Caches/go-build/00/x",
+    "Library/Caches/go-build/ff/x",
+    "Library/Caches/go-build/log.txt",
+]
+must_stay = [
+    "go/bin/x",
+    "go/src/x/main.go",
+    "go/pkg/mod/x",
+    "Library/Application Support/go/env",
+]

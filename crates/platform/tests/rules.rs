@@ -7,6 +7,7 @@
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::fs::{self, Permissions};
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
@@ -105,25 +106,44 @@ mod tests {
             };
             fs::create_dir(&fake.home).unwrap();
             fs::create_dir(&fake.bin).unwrap();
-            for (rule, fixture) in rules {
-                fake.add(rule, fixture);
+            for (_, fixture) in rules {
+                fake.add(fixture);
             }
+            fake.add_tools(rules);
             fake
         }
 
         /// The files are empty, so that one with a name a precheck reads is valid for it.
-        fn add(&self, rule: &Rule, fixture: &Fixture) {
+        fn add(&self, fixture: &Fixture) {
             for below in fixture.must_go.iter().chain(&fixture.must_stay) {
                 let path = self.home.join(below);
                 fs::create_dir_all(path.parent().unwrap()).unwrap();
                 fs::write(path, "").unwrap();
             }
-            if let (Location::Ask { command, .. }, Some(reports)) =
-                (&rule.location, &fixture.reports)
-            {
-                let tool = self.bin.join(&command.program);
-                let folder = self.home.join(reports);
-                let script = format!("#!/bin/sh\necho '{}'\n", folder.display());
+        }
+
+        /// The line of a fake tool that answers what this rule asks.
+        fn answer<'a>(&self, rule: &'a Rule, fixture: &Fixture) -> Option<(&'a str, String)> {
+            let Location::Ask { command, .. } = &rule.location else {
+                return None;
+            };
+            let folder = self.home.join(fixture.reports.as_ref()?);
+            let arguments = command.args.join(" ");
+            let answer = format!("'{arguments}') echo '{}' ;;\n", folder.display());
+            Some((&command.program, answer))
+        }
+
+        /// One script for each program, which answers by its arguments, because one program
+        /// may be asked about several caches.
+        fn add_tools(&self, rules: &[(Rule, Fixture)]) {
+            let mut answers: BTreeMap<&str, String> = BTreeMap::new();
+            let each = rules.iter();
+            for (program, answer) in each.filter_map(|(rule, fixture)| self.answer(rule, fixture)) {
+                *answers.entry(program).or_default() += &answer;
+            }
+            for (program, answers) in answers {
+                let tool = self.bin.join(program);
+                let script = format!("#!/bin/sh\ncase \"$*\" in\n{answers}*) exit 1 ;;\nesac\n");
                 fs::write(&tool, script).unwrap();
                 fs::set_permissions(&tool, Permissions::from_mode(0o755)).unwrap();
             }

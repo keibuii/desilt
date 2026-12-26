@@ -1,0 +1,19 @@
+id = "go-build-cache"
+os = "macos"
+tier = "safe"
+action.command = { program = "go", args = ["clean", "-cache"], partial = false }
+location.ask = { program = "go", args = ["env", "GOCACHE"] }
+
+# `go clean -cache` keeps the `fuzz` folder, so a cache that holds fuzzing inputs is only shown.
+[safety]
+running = ["go", "gopls", "golangci-lint"]
+precheck = "no-go-fuzz-inputs"
+
+[text]
+name = "Go build cache"
+recreated_by = "Go fills it again as it builds and tests"
+cost = "The next build and test run take longer"
+
+[evidence]
+source = "https://pkg.go.dev/cmd/go#hdr-Build_and_test_caching"
+verified = "pending"

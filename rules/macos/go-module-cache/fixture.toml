@@ -1,0 +1,11 @@
+reports = "go/pkg/mod"
+must_go = [
+    "go/pkg/mod/cache/download/example.com/x/@v/v1.0.0.zip",
+    "go/pkg/mod/example.com/x@v1.0.0/go.mod",
+]
+must_stay = [
+    "go/bin/x",
+    "go/src/x/main.go",
+    "go/pkg/sumdb/x",
+    "Library/Caches/go-build/00/x",
+]

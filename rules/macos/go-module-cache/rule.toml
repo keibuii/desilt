@@ -1,0 +1,17 @@
+id = "go-module-cache"
+os = "macos"
+tier = "rebuild"
+action.command = { program = "go", args = ["clean", "-modcache"], partial = false }
+location.ask = { program = "go", args = ["env", "GOMODCACHE"] }
+
+[safety]
+running = ["go", "gopls", "golangci-lint"]
+
+[text]
+name = "Go module cache"
+recreated_by = "Go downloads modules again on the next build"
+cost = "The next build takes longer and needs a network connection. A module that is gone from its server and its proxy cannot be fetched again"
+
+[evidence]
+source = "https://go.dev/ref/mod#go-clean-modcache"
+verified = "pending"
