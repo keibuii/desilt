@@ -7,6 +7,8 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use crate::evidence::Proof;
+
 /// Which file or folder a path led to when it was read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileIdentity {
@@ -145,6 +147,75 @@ impl ClearedPath {
     }
 }
 
+/// A build folder that passed the guard again right before it is removed whole, with a
+/// [`Proof`] that all evidence was there a moment ago.
+///
+/// Only [`clear_build_folder`] makes one. It cannot be written out by hand:
+///
+/// ```compile_fail
+/// use std::path::PathBuf;
+/// use desilt_core::guard::{ClearedFolder, FileIdentity, PathFacts};
+/// let path = PathBuf::from("/Users/u/code/app/target");
+/// let identity = FileIdentity { device: 1, inode: 2 };
+/// let forged = ClearedFolder { path, identity };
+/// ```
+///
+/// The same lines compile with a type whose fields are public:
+///
+/// ```
+/// use std::path::PathBuf;
+/// use desilt_core::guard::{ClearedFolder, FileIdentity, PathFacts};
+/// let path = PathBuf::from("/Users/u/code/app/target");
+/// let identity = FileIdentity { device: 1, inode: 2 };
+/// let facts = PathFacts { path, identity, crosses_symlink: false, owned_by_user: true };
+/// ```
+///
+/// One clearance is good for one removal. It can neither be used twice nor cloned:
+///
+/// ```compile_fail
+/// use desilt_core::guard::ClearedFolder;
+/// fn remove(_: ClearedFolder) {}
+/// fn use_it(cleared: ClearedFolder) {
+///     remove(cleared);
+///     remove(cleared);
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use desilt_core::guard::ClearedFolder;
+/// fn remove(_: ClearedFolder) {}
+/// fn use_it(cleared: ClearedFolder) {
+///     remove(cleared.clone());
+/// }
+/// ```
+///
+/// Each differs by one line from this, which compiles:
+///
+/// ```
+/// use desilt_core::guard::ClearedFolder;
+/// fn remove(_: ClearedFolder) {}
+/// fn use_it(cleared: ClearedFolder) {
+///     remove(cleared);
+/// }
+/// ```
+#[derive(Debug)]
+pub struct ClearedFolder {
+    path: PathBuf,
+    identity: FileIdentity,
+}
+
+impl ClearedFolder {
+    /// The folder to remove.
+    pub fn as_path(&self) -> &Path {
+        &self.path
+    }
+
+    /// What the path led to when it was cleared.
+    pub fn identity(&self) -> FileIdentity {
+        self.identity
+    }
+}
+
 /// Decides whether the path the facts describe may be removed at all.
 pub fn approve(facts: PathFacts, policy: &Policy) -> Result<ApprovedPath, Refusal> {
     check(&facts, policy)?;
@@ -188,6 +259,25 @@ pub fn clear(
         return Err(Refusal::ChangedSinceScan);
     }
     Ok(ClearedPath {
+        path: fresh.path,
+        identity: fresh.identity,
+    })
+}
+
+/// Checks an approved build folder again with facts read just before its removal. The proof is
+/// used up, and has to be about this very folder.
+pub fn clear_build_folder(
+    approved: &ApprovedPath,
+    fresh: PathFacts,
+    proof: Proof,
+    policy: &Policy,
+) -> Result<ClearedFolder, Refusal> {
+    let fresh = approve_build_folder(fresh, policy)?;
+    let is_the_same = fresh.path == approved.path && fresh.identity == approved.identity;
+    if !is_the_same || !proof.is_about(&fresh.path) {
+        return Err(Refusal::ChangedSinceScan);
+    }
+    Ok(ClearedFolder {
         path: fresh.path,
         identity: fresh.identity,
     })
@@ -617,9 +707,11 @@ mod tests {
 
         let of_a_cache = refusals_as_mended(refusal, &places(CACHE));
         let of_a_build_folder = refusals_as_mended(build_refusal, &places(BUILD));
+        let of_its_clearance = refusals_as_mended(clearing_a_build_folder, &places(BUILD));
 
         assert_eq!(of_a_cache, said(Refusal::NotACacheFolder));
         assert_eq!(of_a_build_folder, said(Refusal::OutsideProjects));
+        assert_eq!(of_its_clearance, said(Refusal::OutsideProjects));
     }
 
     const BUILD: &str = "/Users/u/SourceCode/app/target";
@@ -732,6 +824,89 @@ mod tests {
             let cache = approve(facts(CACHE), &policy)?;
             assert_eq!(clear(&cache, facts(CACHE), &policy).err(), None);
         }
+        Ok(())
+    }
+
+    fn approved_build_folder() -> ApprovedPath {
+        approve_build_folder(facts(BUILD), &policy()).unwrap()
+    }
+
+    /// What clearing [`BUILD`] says to these facts, with a proof about it.
+    fn clearing_a_build_folder(fresh: PathFacts) -> Option<Refusal> {
+        let proof = Proof::about(BUILD);
+        clear_build_folder(&approved_build_folder(), fresh, proof, &policy()).err()
+    }
+
+    #[test]
+    fn clears_an_unchanged_build_folder_with_a_proof() -> Result<(), Refusal> {
+        let (approved, proof) = (approved_build_folder(), Proof::about(BUILD));
+
+        let cleared = clear_build_folder(&approved, facts(BUILD), proof, &policy())?;
+
+        assert_eq!(cleared.as_path(), Path::new(BUILD));
+        assert_eq!(cleared.identity(), facts(BUILD).identity);
+        Ok(())
+    }
+
+    #[test]
+    fn clears_no_build_folder_with_a_proof_about_another() {
+        for other in [
+            "/Users/u/SourceCode/other/target",
+            "/Users/u/SourceCode/app",
+            "/Users/u/SourceCode/app/target/debug",
+            "/Users/u/SourceCode/app/Target",
+            "",
+        ] {
+            let (approved, proof) = (approved_build_folder(), Proof::about(other));
+            let refused = clear_build_folder(&approved, facts(BUILD), proof, &policy()).err();
+            assert_eq!(refused, Some(Refusal::ChangedSinceScan), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn clears_no_build_folder_that_was_replaced() {
+        let mut inode = facts(BUILD);
+        inode.identity.inode = 11;
+        assert_eq!(
+            clearing_a_build_folder(inode),
+            Some(Refusal::ChangedSinceScan)
+        );
+
+        // The proof is about the path that is there now, so only the approval speaks against it.
+        let other = "/Users/u/SourceCode/other/target";
+        let (approved, proof) = (approved_build_folder(), Proof::about(other));
+        let refused = clear_build_folder(&approved, facts(other), proof, &policy()).err();
+        assert_eq!(refused, Some(Refusal::ChangedSinceScan));
+    }
+
+    #[test]
+    fn clearing_a_build_folder_checks_the_policy_again() {
+        let mut protecting = policy();
+        protecting.protected.push(PathBuf::from(BUILD));
+        let mut caching = policy();
+        let around = PathBuf::from("/Users/u/SourceCode/app");
+        caching.cache_folders.push(around);
+        let cases = [
+            (protecting, Refusal::Protected),
+            (caching, Refusal::OutsideProjects),
+            (with_project_roots(&[]), Refusal::OutsideProjects),
+        ];
+        for (policy, expected) in cases {
+            let (approved, proof) = (approved_build_folder(), Proof::about(BUILD));
+            let refused = clear_build_folder(&approved, facts(BUILD), proof, &policy).err();
+            assert_eq!(refused, Some(expected));
+        }
+    }
+
+    #[test]
+    fn clears_no_cache_as_a_build_folder() -> Result<(), Refusal> {
+        let cache = "/Users/u/.npm/_cacache";
+        let policy = with_project_roots(&["/Users/u/.npm"]);
+        let approved = approve(facts(cache), &policy)?;
+
+        let cleared = clear_build_folder(&approved, facts(cache), Proof::about(cache), &policy);
+
+        assert_eq!(cleared.err(), Some(Refusal::OutsideProjects));
         Ok(())
     }
 

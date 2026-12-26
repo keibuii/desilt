@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::clean::Outcome;
-use crate::guard::{ApprovedPath, ClearedPath, PathFacts};
+use crate::guard::{ApprovedPath, ClearedFolder, ClearedPath, PathFacts};
 use crate::plan::Step;
 use crate::rule::{FolderSigns, Location, OwnerCommand, Precheck};
 use crate::usage::{Bytes, Usage};
@@ -146,12 +146,43 @@ pub trait Prechecks {
     fn passes(&self, precheck: Precheck) -> Result<bool, PortError>;
 }
 
-/// Removes what is in a folder. Each call uses up one clearance.
+/// Removes what is in a cache folder, or a whole build folder. Each call uses up one clearance.
+///
+/// The two kinds of clearance do not stand for each other:
+///
+/// ```compile_fail
+/// use desilt_core::guard::{ClearedFolder, ClearedPath};
+/// use desilt_core::ports::Remover;
+/// fn remove(remover: &dyn Remover, cache: ClearedPath, build: ClearedFolder) {
+///     let _ = remover.trash_contents(build);
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use desilt_core::guard::{ClearedFolder, ClearedPath};
+/// use desilt_core::ports::Remover;
+/// fn remove(remover: &dyn Remover, cache: ClearedPath, build: ClearedFolder) {
+///     let _ = remover.trash_folder(cache);
+/// }
+/// ```
+///
+/// ```
+/// use desilt_core::guard::{ClearedFolder, ClearedPath};
+/// use desilt_core::ports::Remover;
+/// fn remove(remover: &dyn Remover, cache: ClearedPath, build: ClearedFolder) {
+///     let _ = remover.trash_contents(cache);
+///     let _ = remover.trash_folder(build);
+/// }
+/// ```
 pub trait Remover {
-    /// Moves it to the Trash.
+    /// Moves what is in a cache folder to the Trash. The folder itself stays.
     fn trash_contents(&self, target: ClearedPath) -> Result<(), PortError>;
-    /// Deletes it for good.
+    /// Deletes what is in a cache folder for good. The folder itself stays.
     fn delete_contents(&self, target: ClearedPath) -> Result<(), PortError>;
+    /// Moves a build folder itself to the Trash, as one item.
+    fn trash_folder(&self, target: ClearedFolder) -> Result<(), PortError>;
+    /// Deletes a build folder for good, with all that it holds.
+    fn delete_folder(&self, target: ClearedFolder) -> Result<(), PortError>;
 }
 
 /// Lets a tool clean its own cache.

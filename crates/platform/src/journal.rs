@@ -81,7 +81,7 @@ impl Journal for FileJournal {
         let event = json!({
             "at": unix_seconds(),
             "event": "started",
-            "rule": step.rule.id.0,
+            "rule": step.rule_id().0,
             // A path that is not UTF-8 is written as well as it can be.
             "path": step.target.as_path().to_string_lossy(),
             "operation": operation(&step.operation),
@@ -209,7 +209,7 @@ mod tests {
 
     fn outcome(step: &Step, status: Status) -> Outcome {
         Outcome {
-            rule: step.rule.id.clone(),
+            rule: step.rule_id().clone(),
             target: step.target.clone(),
             status,
         }

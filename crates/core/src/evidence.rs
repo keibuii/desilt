@@ -5,8 +5,11 @@
 //! When something is missing, unknown or cannot be read, the folder is held.
 
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::slice;
 
+use crate::checks::git_hold;
+use crate::guard::Refusal;
 use crate::ports::{Named, NamedKind, PortError, ReadPorts};
 use crate::rule::{
     FolderSigns, Known, ProjectRule, Recipe, Sign, SignKind, Verified, level_matches,
@@ -15,6 +18,95 @@ use crate::survey::Hold;
 
 /// What Finder leaves in any folder that it shows.
 const LEFT_BY_FINDER: &str = ".DS_Store";
+
+/// That all evidence for one build folder was there when it was asked for anew, right before a
+/// removal. [`clear_build_folder`](crate::guard::clear_build_folder) takes it, so nothing
+/// clears a folder that nobody asked about.
+///
+/// Only the check right before a removal makes one, and no other crate can:
+///
+/// ```compile_fail
+/// use std::path::PathBuf;
+/// use desilt_core::evidence::Proof;
+/// let folder = PathBuf::from("/Users/u/code/app/target");
+/// let forged = Proof { folder };
+/// ```
+///
+/// ```compile_fail
+/// use desilt_core::evidence::{Proof, prove};
+/// ```
+///
+/// The type alone can be named:
+///
+/// ```
+/// use desilt_core::evidence::Proof;
+/// ```
+///
+/// One proof is good for one clearance:
+///
+/// ```compile_fail
+/// use desilt_core::evidence::Proof;
+/// use desilt_core::guard::{ApprovedPath, PathFacts, Policy, clear_build_folder};
+/// fn clear(approved: &ApprovedPath, fresh: PathFacts, proof: Proof, policy: &Policy) {
+///     let _ = clear_build_folder(approved, fresh.clone(), proof, policy);
+///     let _ = clear_build_folder(approved, fresh, proof, policy);
+/// }
+/// ```
+///
+/// ```
+/// use desilt_core::evidence::Proof;
+/// use desilt_core::guard::{ApprovedPath, PathFacts, Policy, clear_build_folder};
+/// fn clear(approved: &ApprovedPath, fresh: PathFacts, proof: Proof, policy: &Policy) {
+///     let _ = clear_build_folder(approved, fresh, proof, policy);
+/// }
+/// ```
+#[derive(Debug)]
+pub struct Proof {
+    folder: PathBuf,
+}
+
+impl Proof {
+    /// Whether this is about the folder at `path`.
+    pub(crate) fn is_about(&self, path: &Path) -> bool {
+        self.folder == path
+    }
+}
+
+#[cfg(test)]
+impl Proof {
+    /// For the tests of the guard, which cannot ask for evidence.
+    pub(crate) fn about(folder: &str) -> Proof {
+        Proof {
+            folder: PathBuf::from(folder),
+        }
+    }
+}
+
+/// Asks for all evidence about one build folder anew: the names in and around it, a way to make
+/// it again that was tried, and Git. Nothing that was asked before is taken, not even which
+/// repository the folder is in.
+///
+/// Only `rule` is asked about, the one that the scan chose. A folder that another tool took over
+/// since then has lost the mark of this one, or holds something foreign to it.
+pub(crate) fn prove(
+    rule: &ProjectRule,
+    folder: &Path,
+    read: &ReadPorts<'_>,
+) -> Result<Proof, Hold> {
+    // The rule is not about it any more.
+    let changed = || Hold::Refused(Refusal::ChangedSinceScan);
+    let judged = judge(slice::from_ref(rule), folder, read).ok_or_else(changed)?;
+    if let Some(hold) = judged.hold {
+        return Err(hold);
+    }
+    let folder = folder.to_owned();
+    let repository = read.git.repository_of(&folder).map_err(Hold::GitUnknown)?;
+    let ask = |repository: PathBuf| git_hold(&repository, slice::from_ref(&folder), read);
+    if let Some(hold) = repository.and_then(ask) {
+        return Err(hold);
+    }
+    Ok(Proof { folder })
+}
 
 /// What the names in and around a build folder say about it.
 pub(crate) struct Judged<'r> {

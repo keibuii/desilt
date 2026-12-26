@@ -88,6 +88,13 @@ pub(crate) fn git_hold(
     }
 }
 
+/// The project of a build folder, where a program that works on what it is built from would be:
+/// the repository around it, or else the folder it is in.
+pub(crate) fn project_of<'p>(folder: &'p Path, repository: Option<&'p Path>) -> &'p Path {
+    let around = || folder.parent().unwrap_or(folder);
+    repository.unwrap_or_else(around)
+}
+
 /// Whether one of these programs works in the project of a build folder.
 pub(crate) fn project_hold(
     programs: &[String],

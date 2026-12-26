@@ -9,7 +9,7 @@ use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use desilt_core::guard::ClearedPath;
+use desilt_core::guard::{ClearedFolder, ClearedPath};
 use desilt_core::ports::{PortError, Remover};
 
 use crate::macos::paths::leads_to_cleared;
@@ -29,6 +29,20 @@ impl Remover for FsRemover {
     fn delete_contents(&self, target: ClearedPath) -> Result<(), PortError> {
         empty(&target, delete)
     }
+
+    fn trash_folder(&self, _target: ClearedFolder) -> Result<(), PortError> {
+        Err(cannot_remove_whole())
+    }
+
+    fn delete_folder(&self, _target: ClearedFolder) -> Result<(), PortError> {
+        Err(cannot_remove_whole())
+    }
+}
+
+/// Nothing plans the removal of a whole folder yet.
+fn cannot_remove_whole() -> PortError {
+    let text = "whole folders cannot be removed yet, so nothing was removed";
+    PortError::Other(text.to_owned())
 }
 
 /// Keeps debug builds, and so every test, away from the user's own Trash. The Trash belongs to

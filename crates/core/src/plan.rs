@@ -1,11 +1,12 @@
 //! Turns what the user chose into the steps of a cleaning. Nothing here touches the disk.
 
 use crate::guard::ApprovedPath;
-use crate::rule::{Action, OwnerCommand, Rule, RuleId};
+use crate::projects::BuildFolder;
+use crate::rule::{Action, OwnerCommand, ProjectRule, Rule, RuleId};
 use crate::survey::{Item, Survey, Target};
 use crate::usage::{Reclaimable, Usage};
 
-/// Where removed files go. Only trash rules have the choice.
+/// Where removed files go. Only trash rules and build folders have the choice.
 #[derive(Clone, Copy)]
 pub enum Removal {
     Trash,
@@ -20,16 +21,35 @@ pub enum Operation {
     Command(OwnerCommand),
 }
 
+/// What the folder of a step is, with the rule that found it. It decides what is asked again
+/// before the removal, and what is removed.
+#[derive(Debug, Clone)]
+pub enum Subject {
+    /// A cache, which is emptied or left to its tool.
+    Cache(Rule),
+    /// A folder that a tool built in a project, which is removed whole.
+    Build(ProjectRule),
+}
+
+impl Subject {
+    /// The id of the rule, of whichever kind.
+    pub fn rule_id(&self) -> &RuleId {
+        match self {
+            Subject::Cache(rule) => &rule.id,
+            Subject::Build(rule) => &rule.id,
+        }
+    }
+}
+
 /// One folder to clean.
 ///
 /// No other crate can write one out:
 ///
 /// ```compile_fail
 /// use desilt_core::guard::ApprovedPath;
-/// use desilt_core::plan::{Operation, Step};
-/// use desilt_core::rule::Rule;
-/// fn make(rule: Rule, operation: Operation, target: ApprovedPath) -> Step {
-///     Step { rule, operation, target, expected: None }
+/// use desilt_core::plan::{Operation, Step, Subject};
+/// fn make(subject: Subject, operation: Operation, target: ApprovedPath) -> Step {
+///     Step { subject, operation, target, expected: None }
 /// }
 /// ```
 ///
@@ -37,19 +57,25 @@ pub enum Operation {
 ///
 /// ```
 /// use desilt_core::guard::ApprovedPath;
-/// use desilt_core::plan::{Operation, Step};
-/// use desilt_core::rule::Rule;
-/// fn read(step: &Step) -> (&Rule, &Operation, &ApprovedPath) {
-///     (&step.rule, &step.operation, &step.target)
+/// use desilt_core::plan::{Operation, Step, Subject};
+/// fn read(step: &Step) -> (&Subject, &Operation, &ApprovedPath) {
+///     (&step.subject, &step.operation, &step.target)
 /// }
 /// ```
 #[non_exhaustive]
 pub struct Step {
-    pub rule: Rule,
+    pub subject: Subject,
     pub operation: Operation,
     pub target: ApprovedPath,
     /// What this folder alone frees. `None` when cleaning keeps a part of it.
     pub expected: Option<Reclaimable>,
+}
+
+impl Step {
+    /// The id of the rule that found the folder.
+    pub fn rule_id(&self) -> &RuleId {
+        self.subject.rule_id()
+    }
 }
 
 /// A rule left out of a plan, as a step of another one cleans all of its folder.
@@ -61,7 +87,8 @@ pub struct Covered {
 
 /// Everything a cleaning will do, in order.
 ///
-/// Only [`build`] makes the steps, and no other crate can change them:
+/// Only [`build`] and [`build_for_projects`] make the steps, and no other crate can change
+/// them:
 ///
 /// ```compile_fail
 /// use desilt_core::plan::{Operation, Plan};
@@ -133,6 +160,32 @@ pub fn build(survey: &Survey, chosen: &[RuleId], removal: Removal) -> Plan {
     }
 }
 
+/// One step for each folder, in the order they are given and each once. A held one is left out.
+pub fn build_for_projects(chosen: &[&BuildFolder], removal: Removal) -> Plan {
+    let mut steps: Vec<Step> = Vec::new();
+    // Merged before it is added up, as in `build`.
+    let mut usage = Usage::default();
+    let free = chosen.iter().filter(|folder| folder.hold.is_none());
+    for (rule, target) in free.filter_map(|folder| Some((&folder.rule, folder.target.as_ref()?))) {
+        let is_same = |step: &Step| step.target.as_path() == target.path.as_path();
+        if steps.iter().any(is_same) {
+            continue;
+        }
+        usage.merge(&target.usage);
+        steps.push(Step {
+            subject: Subject::Build(rule.clone()),
+            operation: without_a_tool(removal),
+            target: target.path.clone(),
+            expected: Some(target.usage.reclaimable()),
+        });
+    }
+    Plan {
+        steps,
+        covered: Vec::new(),
+        expected: usage.reclaimable(),
+    }
+}
+
 /// The item of `planned` that cleans all of this folder, of which `item` cleans only a part.
 fn covering<'a>(planned: &[&'a Item], item: &Item, target: &Target) -> Option<&'a Item> {
     if !item.keeps_a_part() {
@@ -145,7 +198,7 @@ fn covering<'a>(planned: &[&'a Item], item: &Item, target: &Target) -> Option<&'
 
 fn step(item: &Item, target: &Target, removal: Removal) -> Step {
     Step {
-        rule: item.rule.clone(),
+        subject: Subject::Cache(item.rule.clone()),
         operation: operation(&item.rule, removal),
         target: target.path.clone(),
         expected: (!item.keeps_a_part()).then(|| target.usage.reclaimable()),
@@ -156,7 +209,13 @@ fn step(item: &Item, target: &Target, removal: Removal) -> Step {
 fn operation(rule: &Rule, removal: Removal) -> Operation {
     match (&rule.action, removal) {
         (Action::Command { command, .. }, _) => Operation::Command(command.clone()),
-        (Action::Trash, Removal::Trash) => Operation::Trash,
-        (Action::Trash, Removal::Permanent) => Operation::Delete,
+        (Action::Trash, removal) => without_a_tool(removal),
+    }
+}
+
+fn without_a_tool(removal: Removal) -> Operation {
+    match removal {
+        Removal::Trash => Operation::Trash,
+        Removal::Permanent => Operation::Delete,
     }
 }

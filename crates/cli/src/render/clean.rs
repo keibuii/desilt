@@ -170,7 +170,7 @@ pub fn plan(out: &mut dyn Write, view: &PlanView<'_>) -> io::Result<()> {
         }
         writeln!(out, "\n{}", fate.heading(view.dry_run))?;
         for item in &view.survey.items {
-            let own = steps.iter().filter(|step| step.rule.id == item.rule.id);
+            let own = steps.iter().filter(|step| *step.rule_id() == item.rule.id);
             planned(out, item, &own.copied().collect::<Vec<_>>(), view)?;
         }
     }
@@ -186,7 +186,8 @@ fn frees(dry_run: bool) -> &'static str {
 
 /// The planned items whose size is known only after cleaning.
 fn planned_unknown<'a>(view: &PlanView<'a>) -> Vec<&'a str> {
-    let is_planned = |item: &&Item| view.plan.steps().iter().any(|s| s.rule.id == item.rule.id);
+    let steps = view.plan.steps();
+    let is_planned = |item: &&Item| steps.iter().any(|step| *step.rule_id() == item.rule.id);
     let unknown = view.survey.items.iter().filter(|item| item.keeps_a_part());
     unknown
         .filter(is_planned)

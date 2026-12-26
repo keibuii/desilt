@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::slice;
 use std::time::SystemTime;
 
-use crate::checks::{git_hold, inside_hold, project_hold, use_hold};
+use crate::checks::{git_hold, inside_hold, project_hold, project_of, use_hold};
 use crate::evidence::{judge, rule_about};
 use crate::guard::{ApprovedPath, Policy, approve_build_folder};
 use crate::ports::{Measurement, PortError, ReadPorts};
@@ -45,12 +45,6 @@ impl BuildFolder {
     fn at_least(&self) -> Bytes {
         let target = self.target.as_ref();
         target.map_or(Bytes(0), |target| target.usage.reclaimable().at_least)
-    }
-
-    /// Where a program that works on what this folder is built from would be.
-    fn project(&self) -> &Path {
-        let around = || self.path.parent().unwrap_or(&self.path);
-        self.repository.as_deref().unwrap_or_else(around)
     }
 }
 
@@ -199,7 +193,8 @@ fn hold_by_git(inspected: &mut [Inspected], read: &ReadPorts<'_>) {
 fn hold_by_programs(inspected: &mut [Inspected], read: &ReadPorts<'_>) {
     hold_each(unheld(inspected).collect(), &|paths| use_hold(paths, read));
     for folder in unheld(inspected) {
-        folder.hold = project_hold(&folder.rule.running, folder.project(), read);
+        let project = project_of(&folder.path, folder.repository.as_deref());
+        folder.hold = project_hold(&folder.rule.running, project, read);
     }
 }
 

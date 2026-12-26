@@ -10,7 +10,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use desilt_core::clean::{Outcome, Status};
-use desilt_core::guard::{ApprovedPath, ClearedPath, FileIdentity, PathFacts, Policy};
+use desilt_core::guard::{
+    ApprovedPath, ClearedFolder, ClearedPath, FileIdentity, PathFacts, Policy,
+};
 use desilt_core::plan::Step;
 use desilt_core::ports::{
     CacheLocator, DiskSpace, DisplaySize, FoundFolders, Git, Journal, Measurement, Named,
@@ -160,6 +162,8 @@ pub enum Call {
     Started(PathBuf),
     Trash(PathBuf),
     Delete(PathBuf),
+    TrashFolder(PathBuf),
+    DeleteFolder(PathBuf),
     Run(OwnerCommand, PathBuf),
     Finished(PathBuf, Status),
 }
@@ -458,6 +462,16 @@ impl Remover for Fakes {
     fn delete_contents(&self, target: ClearedPath) -> Result<(), PortError> {
         let path = target.as_path();
         self.remove(Call::Delete(path.to_owned()), path)
+    }
+
+    fn trash_folder(&self, target: ClearedFolder) -> Result<(), PortError> {
+        let path = target.as_path();
+        self.remove(Call::TrashFolder(path.to_owned()), path)
+    }
+
+    fn delete_folder(&self, target: ClearedFolder) -> Result<(), PortError> {
+        let path = target.as_path();
+        self.remove(Call::DeleteFolder(path.to_owned()), path)
     }
 }
 
