@@ -162,6 +162,7 @@ location.ask = { program = "npm", args = ["config", "get", "cache"], subdir = "_
     parsed("npm-cache", "safe", body)
 }
 
+#[allow(dead_code, reason = "not every test program uses it")]
 /// Every entry below `folder`, and the folder itself, with size and modification time.
 pub fn snapshot(folder: &Path, into: &mut Vec<(PathBuf, u64, i64, i64)>) {
     let metadata = fs::symlink_metadata(folder).unwrap();
