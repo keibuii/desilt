@@ -368,11 +368,12 @@ remove() {
   "$DESILT" clean --only "$only" --yes --permanent | tee "$WORK/cleaned" || code=$?
   AFTER=$(highest_free_space)
   [ "$code" = 0 ] || fail "the cleaning ended with $code"
+  # Shown before anything is compared: it tells whether desilt removed a file that is gone.
+  tail -n +$((logged + 1)) "$LOG" | tee "$WORK/logged"
   names > "$WORK/names.after"
   only_what_may_go "$WORK/names.before" "$WORK/names.after"
   around > "$WORK/around.after"
   same "$WORK/around.before" "$WORK/around.after" "what lies around the cache"
-  tail -n +$((logged + 1)) "$LOG" | tee "$WORK/logged"
   is_logged
 }
 
