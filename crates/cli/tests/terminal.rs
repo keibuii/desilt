@@ -196,10 +196,12 @@ mod tests {
                 "{}",
                 self.screen()
             );
+            // The reader may still be behind the program.
+            self.shows(CANCELLED);
             let screen = self.screen();
             // In the first column: after a line break or a return to it.
             let written = without_codes(&screen);
-            let before = written.split(CANCELLED).next().unwrap_or_default();
+            let (before, _) = written.split_once(CANCELLED).unwrap();
             assert!(before.ends_with(['\n', '\r']), "{screen:?}");
             assert!(self.kept_the_files());
             // The cursor, hidden for a question, is there again.
