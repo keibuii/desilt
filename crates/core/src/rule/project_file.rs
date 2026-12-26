@@ -77,12 +77,18 @@ pub fn parse_project(folder: &str, toml: &str) -> Result<ProjectRule, RuleError>
 fn read_folder(raw: RawFolder) -> Result<FolderSigns, RuleError> {
     let names = require_entries("folder.names", raw.names)?;
     let names = names.into_iter();
+    let beside = read_beside(raw.beside)?;
+    let marks = read_inside("folder.marks", raw.marks)?;
+    if beside.is_empty() && marks.is_empty() {
+        let reason = "needs `beside` or `marks`: a name alone does not say who made a folder";
+        return Err(refuse("folder", reason));
+    }
     Ok(FolderSigns {
         names: names
             .map(|name| check_plain_name("folder.names", name))
             .collect::<Result<_, _>>()?,
-        beside: read_beside(raw.beside)?,
-        marks: read_inside("folder.marks", raw.marks)?,
+        beside,
+        marks,
         known: read_known(raw.known, raw.known_folders_with)?,
     })
 }
@@ -124,6 +130,10 @@ fn read_sign(field: &'static str, text: String) -> Result<Sign, RuleError> {
         None => (None, path),
     };
     check_level(field, pattern)?;
+    if pattern == "*" {
+        let reason = format!("has {text:?}: every name matches `*`, so it is no evidence");
+        return Err(refuse(field, reason));
+    }
     Ok(Sign {
         within: within
             .map(|name| check_plain_name(field, name))
@@ -421,6 +431,41 @@ mod tests {
             assert_refused("folder.beside", &[("\"Cargo.toml\"", &to)]);
         }
         assert_refused("folder.beside", &[("[\"Cargo.toml\"]", "[]")]);
+    }
+
+    #[test]
+    fn refuses_a_sign_that_every_name_matches() {
+        for (from, field) in [
+            ("\"Cargo.toml\"", "folder.beside"),
+            ("\"CACHEDIR.TAG\"", "folder.marks"),
+            ("\"debug/\"", "folder.known"),
+            ("\".cargo-lock\"", "folder.known_folders_with"),
+        ] {
+            for sign in ["\"*\"", "\"*/\"", "\"**\""] {
+                assert_refused(field, &[(from, sign)]);
+            }
+        }
+        assert_refused(
+            "folder.beside",
+            &[("project/build.properties", "project/*")],
+        );
+    }
+
+    #[test]
+    fn refuses_a_rule_that_goes_by_the_name_alone() {
+        let beside = "beside = [[\"Cargo.toml\"], [\"app/\", \"project/build.properties\"]]\n";
+        let marks = "marks = [\"CACHEDIR.TAG\"]\n";
+        for (beside_to, marks_to) in [("", ""), ("beside = []\n", "marks = []\n")] {
+            let toml = changed(beside, beside_to).replacen(marks, marks_to, 1);
+
+            let outcome = parse_project("cargo-target", &toml);
+
+            let message = outcome.expect_err(&toml).to_string();
+            assert!(message.contains("`beside` or `marks`"), "{message}");
+        }
+        for one in [beside, marks] {
+            assert!(parse_project("cargo-target", &changed(one, "")).is_ok());
+        }
     }
 
     #[test]

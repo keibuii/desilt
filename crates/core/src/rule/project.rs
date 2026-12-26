@@ -29,7 +29,8 @@ pub struct FolderSigns {
     pub names: Vec<String>,
     /// Of each group, one has to be beside the folder.
     pub beside: Vec<Vec<Sign>>,
-    /// One of these has to be directly inside. Empty when the name is enough.
+    /// One of these has to be directly inside. Empty when what is beside is enough: `beside` and
+    /// this are never both empty.
     pub marks: Vec<Sign>,
     /// What the tool makes at the top. `None` when anything may be there.
     pub known: Option<Known>,
@@ -48,7 +49,7 @@ pub struct Known {
 pub struct Sign {
     /// The name the parent folder has to have.
     pub within: Option<String>,
-    /// One level, as in `location.paths`: a name, `name-*`, `name_*` or `*`.
+    /// One level, as in `location.paths`: a name, `name-*` or `name_*`. Never `*` alone.
     pub pattern: String,
     pub kind: SignKind,
 }
