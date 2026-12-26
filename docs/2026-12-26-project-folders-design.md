@@ -136,7 +136,7 @@ Chỉ được dọn khi câu 1 trả lời đúng `true` và một dòng trốn
 
 Không dùng `git check-ignore`: `venv` từ Python 3.13 đặt file `.gitignore` ở **bên trong** môi trường, và lệnh đó khi ấy trả lời "không bị bỏ qua".
 
-Git chạy trong cùng sandbox với các công cụ khác (cấm ghi, cấm mạng). `--literal-pathspecs` giữ cho tên thư mục có `*` hay `[` không bị hiểu là mẫu. Tham số `core.fsmonitor=false` là bắt buộc: không có nó, [cấu hình của một repo lạ](https://git-scm.com/docs/git-config) có thể khiến Git chạy một chương trình bất kỳ.
+Git chạy trong cùng sandbox với các công cụ khác (cấm ghi, cấm mạng). `/usr/bin/git` của Apple chỉ chuyển tiếp tới Git thật, và có thể tự viết một dòng báo lỗi khi không được ghi cache của nó. Vì vậy tool chạy thẳng Git trong thư mục mà `xcode-select -p` chỉ ra. `--literal-pathspecs` giữ cho tên thư mục có `*` hay `[` không bị hiểu là mẫu. Tham số `core.fsmonitor=false` là bắt buộc: không có nó, [cấu hình của một repo lạ](https://git-scm.com/docs/git-config) có thể khiến Git chạy một chương trình bất kỳ.
 
 Dự án không dùng Git thì vẫn được dọn, vì các bằng chứng khác vẫn phải đủ. Dòng của nó ghi thêm `not in Git`.
 
