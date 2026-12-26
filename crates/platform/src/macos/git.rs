@@ -61,6 +61,7 @@ impl Git for MacGit {
         if folders.is_empty() {
             return Ok(false);
         }
+        check_spelling(repository, folders)?;
         let mut args: Vec<OsString> = vec!["-C".into(), repository.into()];
         args.extend(LS_FILES.iter().map(OsString::from));
         args.extend(folders.iter().map(OsString::from));
@@ -79,6 +80,29 @@ impl Git for MacGit {
         };
         self.tools.prints_anything(&question, LIMIT)
     }
+}
+
+/// Fails unless the repository and each folder are spelled as the disk has them, with no link
+/// on the way, and each folder lies below the repository. What Git prints is held against these
+/// paths, and another spelling of one would find nothing.
+fn check_spelling(repository: &Path, folders: &[PathBuf]) -> Result<(), PortError> {
+    let as_on_disk = |path: &Path| {
+        let real = fs::canonicalize(path).map_err(port_error)?;
+        if real.as_os_str() == path.as_os_str() {
+            return Ok(());
+        }
+        let text = "Git cannot be asked about a path that is spelled otherwise on the disk";
+        Err(PortError::Other(text.to_owned()))
+    };
+    as_on_disk(repository)?;
+    for folder in folders {
+        as_on_disk(folder)?;
+        if folder == repository || !folder.starts_with(repository) {
+            let text = "Git cannot be asked about a folder that is not in the repository";
+            return Err(PortError::Other(text.to_owned()));
+        }
+    }
+    Ok(())
 }
 
 /// Where Git is to stop, so that it answers for `repository` or not at all: it passes over a
@@ -103,7 +127,7 @@ fn inherited_from_git(names: impl Iterator<Item = OsString>) -> Vec<OsString> {
 #[cfg(test)]
 mod tests {
     use std::fs::{self, Permissions};
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{PermissionsExt, symlink};
     use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::time::{Duration, Instant};
@@ -288,6 +312,7 @@ mod tests {
 
         assert_eq!(git.sees_any(&fixture.root, &[]), Ok(false));
         let folders = [fixture.root.join("target")];
+        fs::create_dir(&folders[0]).unwrap();
         let missing = Err(PortError::ToolMissing("git".to_owned()));
         assert_eq!(git.sees_any(&fixture.root, &folders), missing);
     }
@@ -387,6 +412,40 @@ mod tests {
         assert_eq!(left_out, ["GIT_DIR", "GIT_INDEX_FILE", "GIT_"]);
     }
 
+    /// The comparison with what Git tracks takes each name as the disk has it.
+    #[test]
+    fn refuses_a_path_that_is_not_spelled_as_on_the_disk() {
+        let fixture = Fixture::new();
+        let (repository, target) = with_target(&fixture);
+        let other_case = fixture.root.join("Project");
+        assert!(
+            other_case.exists(),
+            "this test needs a volume that ignores case"
+        );
+        let link = fixture.root.join("link");
+        symlink(&repository, &link).unwrap();
+        let asked = [
+            (&repository, repository.join("TARGET")),
+            (&other_case, target.clone()),
+            (&other_case, other_case.join("target")),
+            (&repository, link.join("target")),
+            (&repository, repository.join("target/../target")),
+            // Not below the repository.
+            (&repository, repository.clone()),
+            (&repository, fixture.home.clone()),
+        ];
+
+        for (around, folder) in asked {
+            let answer = fixture
+                .git()
+                .sees_any(around, std::slice::from_ref(&folder));
+            assert!(
+                matches!(answer, Err(PortError::Other(_))),
+                "{around:?} {folder:?}: {answer:?}"
+            );
+        }
+    }
+
     /// Names the repository for the run of this test that asks with `GIT_DIR` set.
     const ASKED: &str = "DC_TEST_REPOSITORY";
 
@@ -443,6 +502,7 @@ mod tests {
     fn fails_when_git_cannot_be_kept_to_the_repository() {
         let fixture = Fixture::new();
         let repository = fixture.repository("a:b/project", "");
+        fs::create_dir(repository.join("target")).unwrap();
 
         let answer = fixture
             .git()
@@ -456,18 +516,28 @@ mod tests {
 
     #[test]
     fn needs_no_limit_for_a_repository_at_the_root() {
+        let fixture = Fixture::new();
+        let folders = [fixture.root.join("a")];
+        fs::create_dir(&folders[0]).unwrap();
         let body = r#"[ -z "${GIT_CEILING_DIRECTORIES+set}" ] && echo yes"#;
 
-        assert_eq!(answered_about(Path::new("/"), body), Ok(true));
+        let answer = answered(&fixture, (Path::new("/"), &folders), body);
+
+        assert_eq!(answer, Ok(true));
     }
 
     /// Runs a `git` of the test's own, which `body` makes up.
     fn answered_by(body: &str) -> Result<bool, PortError> {
-        answered_about(Path::new("/r"), body)
+        let fixture = Fixture::new();
+        let (repository, target) = with_target(&fixture);
+        answered(&fixture, (&repository, &[target]), body)
     }
 
-    fn answered_about(repository: &Path, body: &str) -> Result<bool, PortError> {
-        let fixture = Fixture::new();
+    fn answered(
+        fixture: &Fixture,
+        (repository, folders): (&Path, &[PathBuf]),
+        body: &str,
+    ) -> Result<bool, PortError> {
         let script = fixture.root.join("bin/git");
         write(&script, &format!("#!/bin/sh\n{body}\n"));
         fs::set_permissions(&script, Permissions::from_mode(0o755)).unwrap();
@@ -477,26 +547,30 @@ mod tests {
                 search_path: fixture.root.join("bin").into(),
             },
         };
-        git.sees_any(
-            repository,
-            &[PathBuf::from("/r/a"), PathBuf::from("/r/b c")],
-        )
+        git.sees_any(repository, folders)
     }
 
     /// The command of section 4.3 of the design, and nothing that could make Git write, fetch
     /// or take another repository for this one.
     #[test]
     fn asks_git_in_exactly_these_words() {
-        let words = "-C /r --literal-pathspecs -c core.fsmonitor=false ls-files -z --cached \
-                     --others --exclude-standard --directory --no-empty-directory -- /r/a /r/b c";
+        let fixture = Fixture::new();
+        let repository = fixture.repository("r", "");
+        let folders = [repository.join("a"), repository.join("b c")];
+        folders.iter().for_each(|one| fs::create_dir(one).unwrap());
+        let (r, root) = (repository.display(), fixture.root.display());
+        let words = format!(
+            "-C {r} --literal-pathspecs -c core.fsmonitor=false ls-files -z --cached --others \
+             --exclude-standard --directory --no-empty-directory -- {r}/a {r}/b c"
+        );
         let body = format!(
             r#"[ "$*" = "{words}" ] || exit 3
 [ "$#" = 15 ] || exit 3
 [ "$GIT_OPTIONAL_LOCKS$GIT_NO_LAZY_FETCH" = 01 ] || exit 3
-[ "$GIT_CEILING_DIRECTORIES" = / ] && echo yes"#
+[ "$GIT_CEILING_DIRECTORIES" = "{root}" ] && echo yes"#
         );
 
-        assert_eq!(answered_by(&body), Ok(true));
+        assert_eq!(answered(&fixture, (&repository, &folders), &body), Ok(true));
     }
 
     #[test]

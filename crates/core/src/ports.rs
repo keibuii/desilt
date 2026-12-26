@@ -97,8 +97,9 @@ pub trait ProjectFinder {
 pub trait Git {
     /// The nearest folder around `folder` that holds a `.git`, whatever kind that is.
     fn repository_of(&self, folder: &Path) -> Result<Option<PathBuf>, PortError>;
-    /// Whether Git sees a file in any of `folders`, which lie in `repository`: a committed one,
-    /// or one that it does not ignore.
+    /// Whether Git sees a file in any of `folders`, which lie in `repository`: one that it
+    /// tracks (in its index), or one that it does not ignore. All of them must be spelled as
+    /// the disk has them, with no link on the way, or this is an error.
     fn sees_any(&self, repository: &Path, folders: &[PathBuf]) -> Result<bool, PortError>;
 }
 
