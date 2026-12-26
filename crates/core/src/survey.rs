@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::checks::{content_hold, locate_hold, measure, rule_holds, use_hold};
 use crate::guard::{self, ApprovedPath, PathFacts, Policy, Refusal};
 use crate::ports::{PortError, ReadPorts};
-use crate::rule::{Action, Rule, RuleId, Tier};
+use crate::rule::{Action, Precheck, Rule, RuleId, Tier};
 use crate::usage::{Bytes, Usage};
 
 /// The smallest folder without a rule that is worth showing.
@@ -24,7 +24,8 @@ pub enum Hold {
     ToolMissing(String),
     /// The tool that owns the cache could not say where it is.
     ToolFailed(String, PortError),
-    PrecheckFailed,
+    /// The check that the rule names did not pass, or could not be made.
+    PrecheckFailed(Precheck),
     NotVerified,
     /// A running program works from inside the cache.
     InUse,
@@ -331,7 +332,7 @@ fn precedence(hold: &Hold) -> u8 {
         Hold::Overlaps(_) => 2,
         Hold::ToolMissing(_) => 3,
         Hold::ToolFailed(..) => 4,
-        Hold::PrecheckFailed => 5,
+        Hold::PrecheckFailed(_) => 5,
         Hold::NotVerified => 6,
         Hold::AppRunning => 7,
         Hold::InUse => 8,

@@ -13,7 +13,7 @@ use std::path::Path;
 
 use desilt_core::guard::Refusal;
 use desilt_core::ports::PortError;
-use desilt_core::rule::{Rule, RuleId, Tier};
+use desilt_core::rule::{Precheck, Rule, RuleId, Tier};
 use desilt_core::survey::{Hold, Item};
 use desilt_core::usage::Reclaimable;
 
@@ -77,10 +77,17 @@ fn hold_message(hold: &Hold, item: &Item, rules: &[Rule]) -> String {
             Some(count) => return format!("skipped: {count}"),
             None => "skipped: not everything in it could be read",
         },
-        Hold::PrecheckFailed => "skipped: uv may be set to link packages into its cache",
+        Hold::PrecheckFailed(check) => precheck_message(*check),
         Hold::NotVerified => "shown only: removing it has not been tested yet",
     };
     fixed.to_owned()
+}
+
+/// Each check has its own sentence, so that a new one cannot borrow another's.
+fn precheck_message(check: Precheck) -> &'static str {
+    match check {
+        Precheck::UvLinkModeNotSymlink => "skipped: uv may be set to link packages into its cache",
+    }
 }
 
 fn tool_message(tool: &str, error: &PortError) -> String {

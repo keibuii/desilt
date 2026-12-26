@@ -270,8 +270,9 @@ fn holds_a_failed_precheck() {
     for answer in [Ok(false), Err(PortError::Denied)] {
         let (item, fakes) = one(uv_rule(), |fakes| fakes.system.precheck = Some(answer));
 
-        assert_eq!(item.hold, Some(Hold::PrecheckFailed));
-        let asked = Call::Passes(Precheck::UvLinkModeNotSymlink);
+        let check = Precheck::UvLinkModeNotSymlink;
+        assert_eq!(item.hold, Some(Hold::PrecheckFailed(check)));
+        let asked = Call::Passes(check);
         assert!(fakes.calls().contains(&asked));
     }
 }
@@ -671,7 +672,7 @@ fn reports_the_first_reason_in_order() {
         refused(Refusal::Symlink),
         Some(Hold::Unreadable(PortError::Denied)),
         overlaps("npm-cache"),
-        Some(Hold::PrecheckFailed),
+        Some(Hold::PrecheckFailed(Precheck::UvLinkModeNotSymlink)),
         Some(Hold::NotVerified),
         Some(Hold::AppRunning),
     ];

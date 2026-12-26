@@ -139,7 +139,7 @@ fn reason(hold: &Hold) -> String {
         Hold::Refused(refusal) => format!("refused: {}", refused(*refusal)),
         Hold::Unreadable(error) => format!("unreadable: {error}"),
         Hold::Overlaps(rule) => format!("overlaps: {}", rule.0),
-        Hold::PrecheckFailed => "precheck_failed".to_owned(),
+        Hold::PrecheckFailed(_) => "precheck_failed".to_owned(),
         Hold::NotVerified => "not_verified".to_owned(),
         Hold::ToolMissing(tool) => format!("tool_missing: {tool}"),
         Hold::ToolFailed(tool, error) => format!("tool_failed: {tool}: {error}"),
@@ -177,6 +177,7 @@ mod tests {
     use desilt_core::guard::Refusal;
     use desilt_core::plan::{Plan, Removal, Step};
     use desilt_core::ports::{Journal, PortError};
+    use desilt_core::rule::Precheck;
     use desilt_core::rule::RuleId;
     use desilt_core::survey::Hold;
     use serde_json::{Value, json};
@@ -291,7 +292,7 @@ mod tests {
             Hold::Overlaps(id()),
             Hold::ToolMissing(tool()),
             Hold::ToolFailed(tool(), PortError::Denied),
-            Hold::PrecheckFailed,
+            Hold::PrecheckFailed(Precheck::UvLinkModeNotSymlink),
             Hold::NotVerified,
             Hold::InUse,
         ];

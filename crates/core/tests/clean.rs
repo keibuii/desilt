@@ -473,7 +473,11 @@ fn skips_a_precheck_that_no_longer_passes() {
     for answer in [Ok(false), Err(PortError::Denied)] {
         for rule in [uv_rule(), checked.clone()] {
             let change = |fakes: &mut Fakes| fakes.system.precheck = Some(answer.clone());
-            assert_skipped_early(rule, change, skipped(Hold::PrecheckFailed));
+            assert_skipped_early(
+                rule,
+                change,
+                skipped(Hold::PrecheckFailed(Precheck::UvLinkModeNotSymlink)),
+            );
         }
     }
 }

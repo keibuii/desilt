@@ -47,12 +47,12 @@ pub(crate) fn rule_holds(rule: &Rule, read: &ReadPorts<'_>) -> impl Iterator<Ite
     let failed = rule
         .safety
         .precheck
-        .is_some_and(|check| !read.prechecks.passes(check).unwrap_or(false));
+        .filter(|check| !read.prechecks.passes(*check).unwrap_or(false));
     let pending = rule.evidence.verified == Verified::Pending;
     // Not knowing counts as running.
     let running = read.apps.any_running(&rule.safety.running).unwrap_or(true);
     [
-        failed.then_some(Hold::PrecheckFailed),
+        failed.map(Hold::PrecheckFailed),
         pending.then_some(Hold::NotVerified),
         running.then_some(Hold::AppRunning),
     ]

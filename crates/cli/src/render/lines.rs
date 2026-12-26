@@ -202,7 +202,7 @@ mod tests {
     use std::path::Path;
 
     use desilt_core::guard::{self, FileIdentity, PathFacts, Policy, Refusal};
-    use desilt_core::rule::{self, RuleId};
+    use desilt_core::rule::{self, Precheck, RuleId};
     use desilt_core::survey::{Target, Unrecognized};
     use desilt_core::usage::{Bytes, CloneInfo, FileRecord, Usage};
 
@@ -403,7 +403,7 @@ verified = "pending"
                 "skipped: its folders lie inside one another",
             ),
             (
-                Hold::PrecheckFailed,
+                Hold::PrecheckFailed(Precheck::UvLinkModeNotSymlink),
                 "skipped: uv may be set to link packages into its cache",
             ),
             (

@@ -94,7 +94,7 @@ fn reason(hold: &Hold) -> &'static str {
         Hold::Refused(_) => "refused",
         Hold::Unreadable(_) => "unreadable",
         Hold::Overlaps(_) => "overlaps",
-        Hold::PrecheckFailed => "precheck_failed",
+        Hold::PrecheckFailed(_) => "precheck_failed",
         Hold::NotVerified => "not_verified",
         Hold::ToolMissing(_) => "tool_missing",
         Hold::ToolFailed(..) => "tool_failed",
@@ -113,7 +113,7 @@ mod tests {
     use std::path::Path;
 
     use desilt_core::guard::Refusal;
-    use desilt_core::rule::{self, Rule, RuleId};
+    use desilt_core::rule::{self, Precheck, Rule, RuleId};
 
     use super::*;
 
@@ -255,7 +255,7 @@ verified = "pending"
     fn rule_wide() -> Vec<(Hold, &'static str, &'static str)> {
         vec![
             (
-                Hold::PrecheckFailed,
+                Hold::PrecheckFailed(Precheck::UvLinkModeNotSymlink),
                 "skipped: uv may be set to link packages into its cache",
                 "precheck_failed",
             ),
