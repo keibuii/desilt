@@ -12,6 +12,8 @@ scripts/demo.sh check           # cache nào đã xoá, file riêng còn nguyên
 scripts/demo.sh reset           # đặt lại mọi file giả
 ```
 
+Chương trình nhắc tới lệnh `desilt` ở đâu thì ở đây gõ `scripts/demo.sh`. `explain` mô tả bản chính thức, nên nó nói tới Thùng rác.
+
 Trong danh sách của `clean`: phím mũi tên để di chuyển, Space để chọn hoặc bỏ chọn, `a` để chọn hoặc bỏ chọn tất cả, Enter để xem kế hoạch, Esc để huỷ. Chưa có gì bị xoá trước khi trả lời `y`.
 
 Vài thứ đáng thử:
@@ -28,15 +30,17 @@ Vài thứ đáng thử:
 
 ## Vì sao không đụng tới dữ liệu thật
 
-- Home giả là một thư mục cố định trong dự án. Bản dùng thử không lấy home từ biến `HOME`, và từ chối chạy nếu thư mục đó là liên kết dẫn ra ngoài.
+- Home giả là một thư mục cố định trong dự án. Bản dùng thử không lấy home từ biến `HOME`, và dừng lại khi gặp một liên kết trong đó thay vì ghi qua nó.
 - `uv`, `npm`, `pip3`, `pnpm` và `go` ở đây là script giả. Mỗi script chỉ xoá đúng vài file giả, ghi bằng đường dẫn đầy đủ.
 - `clean` luôn xoá thẳng, vì macOS sẽ đưa file vào Thùng rác **thật** của tài khoản, dù home là giả.
 - Đây là bản debug, và bản debug từ chối dọn trong home thật của tài khoản.
+
+**Đừng đặt file thật hay liên kết tới file thật vào `target/demo`.** Dọn là xoá cả nội dung thư mục cache, kể cả file do bạn chép vào.
 
 ## Bản dùng thử không cho biết
 
 - **Từng luật có an toàn với ứng dụng thật không.** Mọi luật được mở khoá chỉ để dùng thử. Bản chính thức vẫn khoá luật cho tới khi được thử xoá trên máy ảo.
 - **Thùng rác.** Bản chính thức mặc định đưa file vào Thùng rác, trừ các mục do lệnh của công cụ tự dọn.
-- **Tốc độ.** Home giả chỉ có hơn 20 file.
+- **Tốc độ.** Home giả chỉ có vài chục file.
 
 Bộ dữ liệu giả chiếm khoảng 180 MB. Xoá thư mục `target/demo` là gỡ hết.

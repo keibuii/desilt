@@ -1,9 +1,8 @@
 //! Every command on a made-up home, to try the ones that remove something as well.
 //! `scripts/demo.sh` runs it, and `docs/demo.md` says what to try.
 //!
-//! It can only remove what it made itself: the home is one fixed folder inside `target`, the
-//! tools are made up too, and `clean` always deletes, as macOS would move the files to the real
-//! Trash.
+//! It removes nothing outside of that home, which is one fixed folder inside `target`. The tools
+//! are made up too, and `clean` always deletes, as macOS would move the files to the real Trash.
 
 #[cfg(target_os = "macos")]
 fn main() -> std::process::ExitCode {
@@ -21,14 +20,14 @@ mod demo {
     use std::env;
     use std::fs::{self, File, Permissions};
     use std::io::{self, IsTerminal, Write};
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use std::path::{Path, PathBuf};
     use std::process::ExitCode;
 
     use clap::Parser;
     use desilt::args::{Args, Command};
     use desilt::prompt::Terminal;
-    use desilt::{App, Console, render};
+    use desilt::{App, AppError, Console, render};
     use desilt_core::ports::{PortError, RunningApps};
     use desilt_core::rule::{self, Rule, Verified};
     use desilt_platform::MacPlatform;
@@ -101,6 +100,8 @@ mod demo {
         "go/bin/my-tool",
         "go/src/my-project/main.go",
     ];
+    /// What the note says once everything is in place.
+    const FILLED: &str = "filled\n";
     /// Reads as an empty settings file too.
     const OWN_TEXT: &str = "# Made up for the demo. No cleaning may remove this.\n";
 
@@ -161,39 +162,34 @@ mod demo {
         }
     }
 
-    /// The made-up home, and the folder with the made-up tools.
+    /// The made-up home, the folder with the made-up tools, and the note that both are complete.
     struct Demo {
         home: PathBuf,
         bin: PathBuf,
+        note: PathBuf,
     }
 
     impl Demo {
-        /// In the folder `root`, which is made when it is missing. Fails when a link leads out
-        /// of `within`.
-        fn new(root: &Path, within: &Path) -> io::Result<Demo> {
-            for name in ["home", "bin"] {
-                fs::create_dir_all(root.join(name))?;
-            }
-            let within = fs::canonicalize(within)?;
-            let real = fs::canonicalize(root)?;
-            let demo = Demo {
-                home: fs::canonicalize(root.join("home"))?,
-                bin: fs::canonicalize(root.join("bin"))?,
-            };
-            let is_plain = demo.home == real.join("home") && demo.bin == real.join("bin");
-            if real.starts_with(&within) && real != within && is_plain {
-                return Ok(demo);
-            }
-            let text = format!("{} is a link to another place", root.display());
-            Err(io::Error::other(text))
+        /// In `target/demo` of the project, which is made when it is missing.
+        fn new(project: &Path) -> io::Result<Demo> {
+            let root = make_folders(&fs::canonicalize(project)?, Path::new("target/demo"))?;
+            Ok(Demo {
+                home: make_folders(&root, Path::new("home"))?,
+                bin: make_folders(&root, Path::new("bin"))?,
+                note: root.join("filled"),
+            })
         }
 
+        /// Whether [`Demo::fill`] once came to its end. A file that is lost later does not count,
+        /// or it would come back before anyone could see that.
         fn is_filled(&self) -> bool {
-            OWN_FILES.iter().all(|path| self.home.join(path).exists())
+            fs::read_to_string(&self.note).is_ok_and(|text| text == FILLED)
         }
 
         /// Writes every made-up file and tool, also over an old one. Removes nothing.
         fn fill(&self) -> io::Result<()> {
+            // Emptied first, so that it says nothing while this is unfinished.
+            make_file(&self.note)?;
             for (path, size) in CACHES {
                 // Real bytes, as an empty file of that length would take no room.
                 self.made(path)?.write_all(&vec![1; *size])?;
@@ -201,15 +197,15 @@ mod demo {
             for path in OWN_FILES {
                 self.made(path)?.write_all(OWN_TEXT.as_bytes())?;
             }
-            TOOLS.iter().try_for_each(|tool| self.make_tool(tool))
+            TOOLS.iter().try_for_each(|tool| self.make_tool(tool))?;
+            make_file(&self.note)?.write_all(FILLED.as_bytes())
         }
 
         fn made(&self, below_home: &str) -> io::Result<File> {
-            let path = self.home.join(below_home);
-            if let Some(folder) = path.parent() {
-                fs::create_dir_all(folder)?;
-            }
-            File::create(path)
+            let below_home = Path::new(below_home);
+            let folder = below_home.parent().unwrap_or(Path::new(""));
+            make_folders(&self.home, folder)?;
+            make_file(&self.home.join(below_home))
         }
 
         /// A script that names each file it removes by its whole path. It uses no variable, so
@@ -227,7 +223,7 @@ mod demo {
             }
             script += "*) exit 1 ;;\nesac\n";
             let path = self.bin.join(tool.name);
-            fs::write(&path, script)?;
+            make_file(&path)?.write_all(script.as_bytes())?;
             fs::set_permissions(&path, Permissions::from_mode(0o755))
         }
 
@@ -258,6 +254,37 @@ mod demo {
         }
     }
 
+    /// The folder `below` inside `base`, each part of it made when it is missing. Fails at a link
+    /// before anything is made behind it, as that could be anywhere.
+    fn make_folders(base: &Path, below: &Path) -> io::Result<PathBuf> {
+        let mut folder = base.to_owned();
+        for part in below {
+            folder.push(part);
+            match fs::symlink_metadata(&folder) {
+                Ok(found) if found.is_dir() => {}
+                Ok(_) => return Err(not_made_here(&folder)),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => fs::create_dir(&folder)?,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(folder)
+    }
+
+    /// An empty file, also in place of an old one. Fails at a link of either kind: what is
+    /// written there would change a file somewhere else.
+    fn make_file(path: &Path) -> io::Result<File> {
+        match fs::symlink_metadata(path) {
+            Ok(found) if !found.is_file() || found.nlink() > 1 => Err(not_made_here(path)),
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            Ok(_) | Err(_) => File::create(path),
+        }
+    }
+
+    fn not_made_here(path: &Path) -> io::Error {
+        let path = path.display();
+        io::Error::other(format!("{path} was not made by the demo, so it stops here"))
+    }
+
     fn cache_state(path: &Path) -> &'static str {
         if path.exists() { "there" } else { "removed" }
     }
@@ -283,13 +310,14 @@ mod demo {
         rules
     }
 
-    /// Makes `clean` delete: macOS moves files to the Trash of the account, whatever home this
-    /// program was given.
-    fn without_the_trash(mut args: Args) -> Args {
+    /// The arguments of the real program, except that `clean` always deletes: macOS moves files
+    /// to the Trash of the account, whatever home this program was given.
+    fn parsed(words: &[&str]) -> Result<Args, clap::Error> {
+        let mut args = Args::try_parse_from([&["desilt"], words].concat())?;
         if let Some(Command::Clean(clean)) = &mut args.command {
             clean.permanent = true;
         }
-        args
+        Ok(args)
     }
 
     pub(super) fn main() -> ExitCode {
@@ -304,41 +332,49 @@ mod demo {
         if !cfg!(debug_assertions) {
             return Err(io::Error::other("only a debug build may run the demo"));
         }
-        let demo = Demo::new(&Path::new(PROJECT).join("target/demo"), Path::new(PROJECT))?;
+        let demo = Demo::new(Path::new(PROJECT))?;
         let words: Vec<String> = env::args().skip(1).collect();
-        let is = |word: &str| words == [word];
-        if is("reset") || !demo.is_filled() {
-            demo.fill()?;
-            eprintln!(
-                "DEMO: every made-up file is in place, in {}",
-                demo.home.display()
-            );
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        match words.as_slice() {
+            ["reset"] => fill(&demo).map(|()| ExitCode::SUCCESS),
+            ["check"] => check(&demo, &mut io::stdout().lock()),
+            _ => run(&demo, &words),
         }
-        if is("reset") {
-            return Ok(ExitCode::SUCCESS);
-        }
-        if is("check") {
-            let all_kept = demo.check(&mut io::stdout().lock())?;
-            return Ok(ExitCode::from(u8::from(!all_kept)));
-        }
-        run(&demo, &words)
     }
 
-    fn run(demo: &Demo, words: &[String]) -> io::Result<ExitCode> {
-        let words = std::iter::once("desilt").chain(words.iter().map(String::as_str));
-        let args = match Args::try_parse_from(words) {
-            Ok(args) => without_the_trash(args),
+    fn fill(demo: &Demo) -> io::Result<()> {
+        demo.fill()?;
+        eprintln!(
+            "DEMO: every made-up file is in place, in {}",
+            demo.home.display()
+        );
+        Ok(())
+    }
+
+    /// Never fills the home: that would hide what is lost.
+    fn check(demo: &Demo, out: &mut dyn Write) -> io::Result<ExitCode> {
+        if !demo.is_filled() {
+            return Err(io::Error::other(
+                "the made-up home is not complete; run `reset` first",
+            ));
+        }
+        let all_kept = demo.check(out)?;
+        Ok(ExitCode::from(u8::from(!all_kept)))
+    }
+
+    fn run(demo: &Demo, words: &[&str]) -> io::Result<ExitCode> {
+        let args = match parsed(words) {
+            Ok(args) => args,
             Err(error) => {
                 error.print()?;
                 return Ok(ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(2)));
             }
         };
+        if !demo.is_filled() {
+            fill(demo)?;
+        }
         // Not on stdout, where `--json` prints.
-        eprintln!(
-            "DEMO: a made-up home, {}. Firefox counts as running. Files are deleted, not moved \
-             to your Trash.\n",
-            demo.home.display()
-        );
+        eprintln!("{}\n", banner(demo));
         let app = demo
             .app()
             .map_err(|error| io::Error::other(format!("{error:?}")))?;
@@ -349,8 +385,19 @@ mod demo {
         };
         desilt::run(args, &app, &mut console).or_else(|error| {
             render::error(&mut io::stderr(), &error)?;
-            Ok(ExitCode::FAILURE)
+            let is_usage = matches!(error, AppError::Usage(_));
+            Ok(ExitCode::from(if is_usage { 2 } else { 1 }))
         })
+    }
+
+    fn banner(demo: &Demo) -> String {
+        format!(
+            "DEMO: a made-up home, {}. Firefox counts as running.\n\
+             Files are deleted, not moved to your Trash, whatever `explain` says of the real \
+             program.\n\
+             Where the text says `desilt`, type `scripts/demo.sh`.",
+            demo.home.display()
+        )
     }
 
     #[cfg(test)]
@@ -363,14 +410,14 @@ mod demo {
 
         fn filled() -> (TempDir, Demo) {
             let temp = TempDir::new().unwrap();
-            let demo = Demo::new(&temp.path().join("demo"), temp.path()).unwrap();
+            let demo = Demo::new(temp.path()).unwrap();
             demo.fill().unwrap();
             (temp, demo)
         }
 
         /// What the program prints, and its exit code.
         fn output(demo: &Demo, words: &[&str]) -> (String, ExitCode) {
-            let args = Args::parse_from([&["desilt"], words].concat());
+            let args = parsed(words).unwrap();
             let mut out = Vec::new();
             let mut console = Console {
                 out: &mut out,
@@ -378,7 +425,7 @@ mod demo {
                 prompt: &mut Terminal,
             };
             let app = demo.app().unwrap();
-            let code = desilt::run(without_the_trash(args), &app, &mut console).unwrap();
+            let code = desilt::run(args, &app, &mut console).unwrap();
             (String::from_utf8(out).unwrap(), code)
         }
 
@@ -439,13 +486,13 @@ mod demo {
             assert!(left(&demo).contains(&UV_USED));
             assert!(!left(&demo).contains(&UV_UNUSED));
             assert_eq!(left(&demo).len(), CACHES.len() - 1);
+            assert!(demo.check(&mut Vec::new()).unwrap());
         }
 
         #[test]
         fn nothing_goes_to_the_trash() {
             for words in [&["clean"][..], &["clean", "--yes"], &["clean", "--dry-run"]] {
-                let args = Args::parse_from([&["desilt"], words].concat());
-                match without_the_trash(args).command {
+                match parsed(words).unwrap().command {
                     Some(Command::Clean(clean)) => assert!(clean.permanent, "{words:?}"),
                     other => panic!("{other:?}"),
                 }
@@ -453,28 +500,79 @@ mod demo {
         }
 
         #[test]
+        #[expect(clippy::disallowed_methods, reason = "loses a file of its own")]
         fn says_when_an_own_file_is_lost_or_changed() {
             let (_temp, demo) = filled();
             fs::write(demo.home.join(OWN_FILES[0]), "other").unwrap();
+            fs::remove_file(demo.home.join(OWN_FILES[1])).unwrap();
             let mut out = Vec::new();
 
-            assert!(!demo.check(&mut out).unwrap());
+            let code = check(&demo, &mut out).unwrap();
 
+            assert_eq!(code, ExitCode::FAILURE);
             let printed = String::from_utf8(out).unwrap();
-            assert_eq!(printed.matches("LOST").count(), 1, "{printed}");
+            assert_eq!(printed.matches("LOST").count(), 2, "{printed}");
+            assert!(!demo.home.join(OWN_FILES[1]).exists());
+            assert!(demo.is_filled());
         }
 
         #[test]
-        fn refuses_a_folder_that_leads_elsewhere() {
+        fn checks_nothing_before_the_home_is_complete() {
             let temp = TempDir::new().unwrap();
-            let (inside, outside) = (temp.path().join("in"), temp.path().join("out"));
-            fs::create_dir_all(&inside).unwrap();
-            fs::create_dir_all(outside.join("home")).unwrap();
-            symlink(&outside, inside.join("demo")).unwrap();
-            assert!(Demo::new(&inside.join("demo"), &inside).is_err());
-            fs::create_dir(inside.join("other")).unwrap();
-            symlink(outside.join("home"), inside.join("other/home")).unwrap();
-            assert!(Demo::new(&inside.join("other"), &inside).is_err());
+            let demo = Demo::new(temp.path()).unwrap();
+
+            assert!(check(&demo, &mut Vec::new()).is_err());
+
+            assert!(!demo.home.join(OWN_FILES[0]).exists());
+        }
+
+        #[test]
+        fn makes_nothing_behind_a_link() {
+            for link in [
+                "target",
+                "target/demo",
+                "target/demo/home",
+                "target/demo/bin",
+            ] {
+                let temp = TempDir::new().unwrap();
+                let (project, outside) = (temp.path().join("in"), temp.path().join("out"));
+                fs::create_dir(&outside).unwrap();
+                fs::create_dir_all(project.join(link).parent().unwrap()).unwrap();
+                symlink(&outside, project.join(link)).unwrap();
+
+                assert!(Demo::new(&project).is_err(), "{link}");
+
+                assert_eq!(fs::read_dir(&outside).unwrap().count(), 0, "{link}");
+            }
+        }
+
+        /// `link` gets a folder with a `config` of somebody else, and the made-up home.
+        #[track_caller]
+        fn stops_at(link: impl Fn(&Path, &Path) -> io::Result<()>) {
+            let temp = TempDir::new().unwrap();
+            let real = temp.path().join("real");
+            fs::create_dir(&real).unwrap();
+            fs::write(real.join("config"), "mine").unwrap();
+            let demo = Demo::new(temp.path()).unwrap();
+            link(&real, &demo.home).unwrap();
+
+            assert!(demo.fill().is_err());
+
+            assert_eq!(fs::read_to_string(real.join("config")).unwrap(), "mine");
+            assert!(!demo.is_filled());
+        }
+
+        #[test]
+        fn writes_over_no_file_that_a_link_leads_to() {
+            stops_at(|real, home| symlink(real, home.join(".ssh")));
+            stops_at(|real, home| {
+                fs::create_dir(home.join(".ssh"))?;
+                symlink(real.join("config"), home.join(".ssh/config"))
+            });
+            stops_at(|real, home| {
+                fs::create_dir(home.join(".ssh"))?;
+                fs::hard_link(real.join("config"), home.join(".ssh/config"))
+            });
         }
     }
 }
