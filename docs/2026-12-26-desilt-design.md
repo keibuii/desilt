@@ -187,7 +187,7 @@ Trường hợp đặc biệt:
 
 ## 6. Bộ luật đầu tiên
 
-**Đã đối chiếu tài liệu chính thức** (còn phải thử trên máy ảo để điền `verified` trước khi phát hành):
+**Đã đối chiếu tài liệu chính thức,** và từng luật đã được thử xoá thật ngày 2026-12-26 trên máy dùng một lần của GitHub (macOS 26.7.3, chip Apple, [lần chạy](https://github.com/keibuii/desilt/actions/runs/51954337619)). `verified` của mỗi luật ghi phiên bản đã thử:
 
 | Luật | Nhóm | Cách xoá | Căn cứ |
 |---|---|---|---|
@@ -255,7 +255,7 @@ Thư viện CLI và chọn mục, số luồng, cách nhận biết ứng dụng
 ## 11. Rủi ro
 
 - **Ứng dụng đổi vị trí hoặc ý nghĩa thư mục.** Mỗi luật có nguồn và bộ thử, và thứ không khớp thì không bị xoá.
-- **Thuộc tính clone mới chỉ được thử trên macOS 27.3.** Có đường lui "estimate".
+- **Thuộc tính clone mới chỉ được thử trên macOS 26.7.3 và 27.3.** Có đường lui "estimate".
 - **`sandbox-exec` bị Apple đánh dấu là lỗi thời**, dù vẫn còn trên macOS 27.3. Nếu nó mất đi, các mục của `uv`, `npm`, `pip3`, `pnpm`, `go` sẽ bị giữ lại kèm lý do, chứ tool không chạy chúng ngoài sandbox.
 - **Chỉ hỗ trợ pnpm 12.23 trở lên.** Trước bản đó, `pnpm store prune` còn xoá cả thứ mà dự án đang dùng. Changelog của pnpm ghi các lỗi này được sửa ở 12.16.0, 12.18.0, 12.19.0, và lỗi cuối cùng ở [12.23.0](https://github.com/pnpm/pnpm/releases/tag/v12.23.0). Vì vậy `precheck` hỏi `pnpm --version`, và mục này bị giữ lại khi bản đang cài cũ hơn hoặc không hỏi được. Từ pnpm 11 trở xuống còn một lý do nữa: chúng phải ghi một file tạm rồi mới cho biết vị trí store, mà sandbox không cho ghi.
 - **Không tool nào an toàn tuyệt đối.** README phải nói rõ điều này và khuyên có bản sao lưu.

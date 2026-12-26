@@ -6,7 +6,7 @@ A command line program for macOS that finds caches, says how much space would re
 
 This program deletes files, so a careless try costs somebody their data.
 
-- On a developer's machine, run only `scan` and `clean --dry-run` on the real home folder. Never run `desilt clean` there for real.
+- On a developer's machine, run only `scan` and `clean --dry-run` on the real home folder. Never run `desilt clean` there for real. The rules are unlocked, so `desilt clean` on a real home really removes.
 - Never run a tool's own cleaning command there either (`uv cache clean`, `uv cache prune`, `npm cache clean`, `pip3 cache purge`, `pnpm store prune`, `go clean`), not even with a variable that points it at a temporary cache. One wrong variable and the real cache is gone.
 - To try `clean`, use `scripts/demo.sh`. It works on a made-up home in `target/demo`.
 - Real removal is tried only on a throwaway GitHub Actions machine.

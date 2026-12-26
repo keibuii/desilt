@@ -4,7 +4,7 @@ Finds caches on your Mac, tells you how much space you would really get back, an
 
 [Tiếng Việt](README.vi.md)
 
-> **Not released yet.** `scan`, `explain` and `clean --dry-run` work. Every rule is still locked: `clean` removes nothing until the rule has been tried for real on a throwaway virtual machine. Works on macOS only; Windows is planned.
+> **Not released yet.** There is no package to install, only the source code. Each rule was tried for real on a throwaway Mac of GitHub (macOS 26.7.3, Apple silicon), and `desilt explain <id>` shows the version that was tried. Works on macOS only; Windows is planned.
 
 ```
 $ desilt scan
@@ -36,7 +36,7 @@ NOT RECOGNIZED: shown only, never deleted
 Selected: at least 33 MB        Next: desilt clean
 ```
 
-This is the output for a made-up home folder with the rules unlocked. You can [try the same](#try-it-without-risk).
+This is the output for a made-up home folder. You can [try the same](#try-it-without-risk).
 
 ## What it does differently
 
@@ -100,7 +100,7 @@ In the list, the arrow keys move, Space turns a line on or off, `a` turns all on
 
 - Only known cache folders can be cleaned. Documents, Desktop, Downloads, Pictures, iCloud Drive, Mail, Messages, keychains, `.ssh` and `Library/Application Support`, where browsers keep bookmarks and passwords, are refused whatever a rule says.
 - A folder is left alone when it is reached through a link, is on another disk, or belongs to another user. So is one that would go to the Trash but holds a Git repository that the rule does not expect.
-- A cache is skipped while its application runs.
+- A cache is skipped while its application runs. Microsoft Edge can go on running in the background for about a minute after it was quit, and its cache is skipped for that long.
 - Right before removal everything is checked again. A folder that was replaced since the scan is skipped.
 - `scan` and `--dry-run` are never given the code that removes files. The compiler checks that.
 - It removes nothing when run as root, has no network code, and collects nothing.
@@ -110,7 +110,8 @@ In the list, the arrow keys move, Space turns a line on or off, `a` turns all on
 
 ## Limits
 
-- Tried only on macOS 27.3 with Apple silicon so far.
+- Removal was tried only on macOS 26.7.3 with Apple silicon, and mostly with one version of each program. Reading was tried on macOS 27.3 too.
+- The browsers were tried without an account signed in to the browser itself, and without extensions that a user installed. What was checked is that the login to a website, the data of websites and bookmarks were still there afterwards.
 - A cache that you moved to another place is shown, not cleaned.
 - It does not look for `node_modules`, build folders in your projects, Docker images or duplicate files, and does not uninstall applications.
 

@@ -39,7 +39,7 @@ Vài thứ đáng thử:
 
 ## Bản dùng thử không cho biết
 
-- **Từng luật có an toàn với ứng dụng thật không.** Mọi luật được mở khoá chỉ để dùng thử. Bản chính thức vẫn khoá luật cho tới khi được thử xoá trên máy ảo.
+- **Từng luật có an toàn với ứng dụng thật không.** Cache và công cụ ở đây đều là giả. Điều đó được thử riêng trên máy dùng một lần của GitHub, và `explain` cho biết phiên bản đã thử. Luật nào chưa thử thì bản chính thức khoá lại, còn ở đây được mở khoá chỉ để dùng thử.
 - **Thùng rác.** Bản chính thức mặc định đưa file vào Thùng rác, trừ các mục do lệnh của công cụ tự dọn.
 - **Tốc độ.** Home giả chỉ có vài chục file.
 

@@ -663,23 +663,25 @@ Chọn cả hai luật uv: kế hoạch chỉ giữ bước dọn hết, vì nó
 
 ### Task 15: Thử xoá thật trên máy dùng một lần
 
-**Files:** Create: `.github/workflows/verify-rules.yml`, `scripts/verify/<rule-id>.sh`. Modify: `rules/macos/*/rule.toml`
+**Files:** Create: `.github/workflows/verify-rules.yml`, `scripts/check-verify.sh`, `scripts/verify/<rule-id>.sh`, và các file dùng chung `scripts/verify/{lib,projects,browsers,chromium}.sh`. Modify: `rules/macos/*/rule.toml`
 
 **Cần người dùng:** tài khoản GitHub, và đồng ý tạo một repo để chạy workflow. (Đã đồng ý 2026-12-26: repo công khai, chưa có giấy phép trong lúc thử.) Chưa có thì dừng ở đây: mọi luật giữ `pending`, `scan` vẫn dùng được đầy đủ.
 
-Workflow chạy trên máy ảo macOS của GitHub, máy đó bị huỷ sau mỗi lần chạy. Script trong `scripts/verify/` thoát ngay với mã 1 nếu biến `GITHUB_ACTIONS` không phải `true`, để không ai chạy nhầm trên máy thật.
+Workflow chạy trên máy ảo macOS của GitHub, máy đó bị huỷ sau mỗi lần chạy. Script trong `scripts/verify/` thoát ngay với mã 1 nếu không chạy trên máy do GitHub cung cấp (`GITHUB_ACTIONS` là `true` **và** `RUNNER_ENVIRONMENT` là `github-hosted`), để không ai chạy nhầm trên máy thật. `scripts/check-verify.sh` trong CI kiểm tra điều này.
 
-- [ ] **Bước 1:** `gh repo create desilt --public`, rồi đẩy `main`. CI của Task 1 phải xanh.
-- [ ] **Bước 2:** Trên một nhánh, điền `verified = "<ứng dụng> <phiên bản>, macOS <phiên bản>, <ngày>"` cho từng luật định thử. Chỉ gộp khi workflow xanh.
-- [ ] **Bước 3: Luật công cụ** (uv, npm, pip, pnpm, Cargo, Playwright). Mỗi script: tạo một dự án nhỏ có một gói, chạy bản release `desilt clean --only <id> --yes --permanent`, rồi xác nhận dự án **vẫn chạy**, cài lại từ đầu **được**, và dung lượng trống tăng không ít hơn "at least" quá 4 MB.
-- [ ] **Bước 4: Luật trình duyệt.** Trình duyệt nào có sẵn trên máy ảo thì: mở ở chế độ headless với profile mặc định để sinh cache, thêm một bookmark, đóng lại, băm toàn bộ profile trong `Application Support`, dọn, so lại mã băm, rồi mở lại thành công. Trình duyệt không có thì giữ `pending`.
-- [ ] **Bước 5:** Với mỗi luật, mở ứng dụng hoặc chạy công cụ rồi chạy `scan`: mục đó phải bị giữ với lý do `AppRunning`. Gõ sai tên trong `running` thì chỉ bước này phát hiện được.
-- [ ] **Bước 6:** Thử cả đường Trash: `clean --only cargo-registry --yes` không có `--permanent`, các mục phải nằm trong `~/.Trash` của máy ảo.
-- [ ] **Bước 7:** Mỗi luật một commit `rule(<id>): record verification`. Gộp `feat/clean` vào `main`.
+**Kết quả:** cả 17 luật qua trong lần chạy [51954337619](https://github.com/keibuii/desilt/actions/runs/51954337619).
+
+- [x] **Bước 1:** `gh repo create desilt --public`, rồi đẩy `main`. CI của Task 1 phải xanh.
+- [x] **Bước 2:** Luật còn `pending` thì không dọn được, nên workflow tự điền `verified = "<ứng dụng> <phiên bản>, macOS <phiên bản>, <ngày>"` cho luật đang thử, chỉ trong bản sao mã nguồn trên máy ảo. Thử xong và mọi thứ đều đúng thì log in ra dòng đó để chép vào luật.
+- [x] **Bước 3: Luật công cụ** (uv, npm, pip, pnpm, Cargo, Go, Gradle, Homebrew, Playwright, Xcode). Mỗi script: tạo một dự án nhỏ có một gói, chạy bản release `desilt clean --only <id> --yes --permanent`, rồi xác nhận thứ đã cài hoặc đã build **vẫn chạy**, cài hay build lại từ đầu **được**, mọi thứ nằm cạnh cache không đổi, và dung lượng trống tăng không ít hơn "at least" quá 4 MB. Riêng Playwright và Xcode chỉ chạy lại sau khi cài hoặc build lại, đúng như luật nói.
+- [x] **Bước 4: Luật trình duyệt.** Chạy trong cửa sổ thật với profile mặc định, không phải chế độ headless, vì chế độ đó có thể dùng một thư mục cache khác (đã thấy `Microsoft Edge-headless`). Brave cùng hai bản Firefox Developer Edition và Nightly được cài thêm. Mỗi script: mở một trang web của chính nó để trang đó để lại cookie và dữ liệu, thêm một bookmark, đóng lại, băm toàn bộ profile trong `Application Support`, dọn, so lại mã băm, rồi mở lại và xem trang web còn thấy đủ những gì đã để lại không.
+- [x] **Bước 5:** Với mỗi luật, mở ứng dụng hoặc chạy công cụ rồi chạy `scan`: mục đó phải bị giữ với lý do `AppRunning`. Gõ sai tên trong `running` thì chỉ bước này phát hiện được.
+- [x] **Bước 6:** Thử cả đường Trash: `clean --only cargo-registry --yes` không có `--permanent`, các mục phải nằm trong `~/.Trash` của máy ảo, đặt lại được và vẫn dùng được. Chỉ luật này được thử qua đường Trash, vì mọi luật dùng chung một đoạn code. Các luật khác được thử với `--permanent`.
+- [x] **Bước 7:** Mỗi luật một commit `rule(<id>): record verification`, trên nhánh `verify/tools`. Nhánh này được gộp vào `main` với từng commit giữ nguyên, không squash, để khoá lại một luật chỉ cần một lần `git revert`.
 
 **Thêm khi thử `pnpm-store`:** `Precheck::Pnpm12_23OrLater`, trong file luật là `pnpm-12.23-or-later`, bắt buộc với `pnpm` trong `OWNER_TOOLS`. Theo changelog của pnpm, trước 12.23.0 `pnpm store prune` còn xoá cả thứ mà dự án đang dùng, nên không được chạy các bản đó. Phép kiểm tra hỏi `pnpm --version` trong sandbox như mọi câu hỏi khác. Không trả lời, trả lời không phải phiên bản, hay bản có hậu tố như `12.23.0-rc.1` đều không đạt. Câu in ra: `skipped: it needs pnpm 12.23 or later, which could not be confirmed`. Script thử cả hai phía: 12.22.0 bị giữ, 12.23.0 dọn xong mọi thứ vẫn chạy. Dự án dùng global virtual store mà đã bị chuyển chỗ sau lần `pnpm install` gần nhất, hoặc nằm trên ổ đĩa không được nối trong lúc dọn, thì không chạy nữa cho tới khi `pnpm install` lại. Vì vậy luật chuyển từ `safe` sang `rebuild`, và `cost` nói điều này trước tiên.
 
-Giới hạn: máy ảo không có tài khoản đăng nhập thật, nên cách này chứng minh profile không bị thay đổi, chứ không thử được từng trang web.
+Giới hạn: không có tài khoản nào đăng nhập vào chính trình duyệt, và không có extension do người dùng cài. Đăng nhập được thử bằng cookie của trang web tự làm, không phải bằng tài khoản ở một trang thật.
 
 ---
 

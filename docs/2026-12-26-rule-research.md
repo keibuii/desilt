@@ -1,6 +1,6 @@
 # Nghiên cứu luật dọn rác mới (macOS)
 
-Ngày 2026-12-26. Bổ sung cho mục 6 của [thiết kế](2026-12-26-desilt-design.md). **Trạng thái:** đợt một (mục 2) và `uv cache prune` đã viết thành code cùng ngày. Các phần còn lại vẫn là đề xuất.
+Ngày 2026-12-26. Bổ sung cho mục 6 của [thiết kế](2026-12-26-desilt-design.md). **Trạng thái:** đợt một (mục 2) và `uv cache prune` đã viết thành code và thử xoá thật trên máy ảo cùng ngày. Các phần còn lại vẫn là đề xuất.
 
 ## 1. Kết luận
 

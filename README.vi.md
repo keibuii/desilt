@@ -4,7 +4,7 @@ Tìm cache trên máy Mac, cho biết thật sự lấy lại được bao nhiê
 
 [English](README.md)
 
-> **Chưa phát hành.** `scan`, `explain` và `clean --dry-run` đã chạy được. Mọi luật vẫn đang khoá: `clean` chưa xoá gì cho tới khi luật đó được thử xoá thật trên máy ảo dùng một lần. Hiện chỉ có bản cho macOS, Windows sẽ làm sau.
+> **Chưa phát hành.** Chưa có gói cài sẵn, chỉ có mã nguồn. Từng luật đã được thử xoá thật trên máy Mac dùng một lần của GitHub (macOS 26.7.3, chip Apple), và `desilt explain <id>` cho biết phiên bản đã thử. Hiện chỉ có bản cho macOS, Windows sẽ làm sau.
 
 ```
 $ desilt scan
@@ -36,7 +36,7 @@ NOT RECOGNIZED: shown only, never deleted
 Selected: at least 33 MB        Next: desilt clean
 ```
 
-Đây là kết quả trên một thư mục home giả, với các luật đã mở khoá. Bạn có thể [tự thử](#thử-mà-không-sợ-mất-gì).
+Đây là kết quả trên một thư mục home giả. Bạn có thể [tự thử](#thử-mà-không-sợ-mất-gì).
 
 ## Khác ở chỗ nào
 
@@ -100,7 +100,7 @@ Nhóm **SAFE** tự quay lại và được chọn sẵn. Nhóm **REBUILD** có 
 
 - Chỉ dọn trong các thư mục cache đã biết. Documents, Desktop, Downloads, Pictures, iCloud Drive, Mail, Messages, keychain, `.ssh` và `Library/Application Support` (nơi trình duyệt lưu bookmark và mật khẩu) luôn bị từ chối, dù luật có ghi gì.
 - Để yên một thư mục nếu nó được trỏ tới qua liên kết, nằm ở ổ đĩa khác, hoặc thuộc về người dùng khác. Thư mục sắp đưa vào Thùng rác mà chứa một repo Git ngoài dự tính của luật cũng được để yên.
-- Bỏ qua cache của ứng dụng đang chạy.
+- Bỏ qua cache của ứng dụng đang chạy. Microsoft Edge có thể còn chạy ngầm khoảng một phút sau khi bạn thoát, và trong lúc đó cache của nó vẫn bị bỏ qua.
 - Ngay trước khi xoá, mọi thứ được kiểm tra lại. Thư mục đã bị thay bằng thư mục khác kể từ lúc quét thì bị bỏ qua.
 - `scan` và `--dry-run` không hề nhận được phần code xoá file. Trình biên dịch kiểm tra điều này.
 - Không xoá gì khi chạy bằng quyền root, không có code dùng mạng, không thu thập gì.
@@ -110,7 +110,8 @@ Nhóm **SAFE** tự quay lại và được chọn sẵn. Nhóm **REBUILD** có 
 
 ## Giới hạn
 
-- Mới chỉ thử trên macOS 27.3, máy dùng chip Apple.
+- Việc xoá mới chỉ được thử trên macOS 26.7.3, máy dùng chip Apple, và phần lớn chỉ với một phiên bản của mỗi chương trình. Việc đọc thì đã thử cả trên macOS 27.3.
+- Các trình duyệt được thử khi chưa có tài khoản nào đăng nhập vào chính trình duyệt, và không có extension do người dùng cài. Điều đã kiểm tra là sau khi dọn, đăng nhập ở trang web, dữ liệu của trang web và bookmark vẫn còn.
 - Cache mà bạn đã chuyển sang chỗ khác thì chỉ hiện lên, không dọn.
 - Không tìm `node_modules`, thư mục build trong dự án, Docker image hay file trùng, và không gỡ ứng dụng.
 
