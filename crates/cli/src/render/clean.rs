@@ -25,7 +25,12 @@ pub struct PlanView<'a> {
 /// What the report of a cleaning is written from.
 pub struct Report<'a> {
     pub survey: &'a Survey,
-    pub outcomes: &'a [Outcome],
+    pub cleaned: &'a Cleaned,
+}
+
+/// What a cleaning did, and what was read around it.
+pub struct Cleaned {
+    pub outcomes: Vec<Outcome>,
     /// Of each step, in the order of the outcomes, whether it moves to the Trash.
     pub in_trash: Vec<bool>,
     /// The free space before and after, when both could be read.
@@ -199,12 +204,20 @@ fn consequences(out: &mut dyn Write, item: &Item) -> io::Result<()> {
 /// The steps that were not done, what the others were expected to free, and how to tell.
 pub fn outcomes(out: &mut dyn Write, report: &Report<'_>, layout: &Layout<'_>) -> io::Result<()> {
     writeln!(out)?;
-    for outcome in report.outcomes {
+    for outcome in &report.cleaned.outcomes {
         not_done(out, outcome, report.survey, layout)?;
     }
-    let done = report.outcomes.iter().filter(|o| o.status == Status::Done);
+    let done = report
+        .cleaned
+        .outcomes
+        .iter()
+        .filter(|o| o.status == Status::Done);
     let done = done.count();
-    writeln!(out, "Done: {done} of {} folders.", report.outcomes.len())?;
+    writeln!(
+        out,
+        "Done: {done} of {} folders.",
+        report.cleaned.outcomes.len()
+    )?;
     if done > 0 {
         expected(out, report)?;
     }
@@ -271,7 +284,7 @@ fn done_targets<'a>(report: &'a Report<'_>) -> impl Iterator<Item = (&'a Item, &
     let items = report.survey.items.iter();
     let targets = items.flat_map(|item| item.targets.iter().map(move |target| (item, target)));
     targets.filter(|(item, target)| {
-        report.outcomes.iter().any(|outcome| {
+        report.cleaned.outcomes.iter().any(|outcome| {
             outcome.status == Status::Done
                 && outcome.rule == item.rule.id
                 && outcome.target.as_path() == target.path.as_path()
@@ -282,14 +295,14 @@ fn done_targets<'a>(report: &'a Report<'_>) -> impl Iterator<Item = (&'a Item, &
 /// What was moved to the Trash still takes its room, so then nothing is measured.
 fn space(out: &mut dyn Write, report: &Report<'_>, snapshots: bool) -> io::Result<()> {
     let is_touched = |outcome: &Outcome| !matches!(outcome.status, Status::Skipped(_));
-    let steps = report.outcomes.iter().zip(&report.in_trash);
+    let steps = report.cleaned.outcomes.iter().zip(&report.cleaned.in_trash);
     if steps.clone().any(|(o, &trash)| trash && is_touched(o)) {
         return writeln!(out, "Empty the Trash to get this space back.");
     }
-    if !report.outcomes.iter().any(is_touched) {
+    if !report.cleaned.outcomes.iter().any(is_touched) {
         return Ok(());
     }
-    let Some((before, after)) = report.free else {
+    let Some((before, after)) = report.cleaned.free else {
         return writeln!(out, "Free space could not be read.");
     };
     let grew = Bytes(after.0.saturating_sub(before.0));
@@ -352,16 +365,18 @@ mod tests {
             items: Vec::new(),
             unrecognized: Vec::new(),
         };
-        let ended = [Outcome {
-            rule: RuleId("a".to_owned()),
-            target: folder(),
-            status,
-        }];
-        let report = Report {
-            survey: &survey,
-            outcomes: &ended,
+        let cleaned = Cleaned {
+            outcomes: vec![Outcome {
+                rule: RuleId("a".to_owned()),
+                target: folder(),
+                status,
+            }],
             in_trash: vec![in_trash],
             free: space.1,
+        };
+        let report = Report {
+            survey: &survey,
+            cleaned: &cleaned,
         };
         let layout = Layout {
             home: Path::new("/Users/u"),

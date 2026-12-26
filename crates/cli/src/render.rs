@@ -20,8 +20,8 @@ use desilt_core::usage::Reclaimable;
 use crate::AppError;
 
 pub use clean::{
-    PlanView, Report, cancelled, choice, left_alone, looking, needs_a_terminal, nothing_to_clean,
-    outcomes, plan, unchanged,
+    Cleaned, PlanView, Report, cancelled, choice, left_alone, looking, needs_a_terminal,
+    nothing_to_clean, outcomes, plan, unchanged,
 };
 pub use document::json;
 pub use explain::rule;

@@ -8,20 +8,29 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use desilt_core::clean::{self, Status};
+use desilt_core::clean::{self, Outcome, Status};
 use desilt_core::plan::{self, Operation, Plan, Removal};
+use desilt_core::ports::DiskSpace;
 use desilt_core::rule::{self, RuleId};
 use desilt_core::survey::{Item, Survey};
 
 use crate::args::CleanArgs;
 use crate::commands::scan;
 use crate::prompt::Entry;
-use crate::render::{self, Layout, PlanView, Report};
+use crate::render::{self, Cleaned, Layout, PlanView, Report};
 use crate::{App, AppError, Console};
 
 const QUESTION: &str = "Clean these now?";
 /// The exit code when something that was asked for was not done.
 const SOMETHING_LEFT: u8 = 3;
+
+/// Everything that was settled before the question.
+struct Settled {
+    plan: Plan,
+    survey: Survey,
+    /// A rule that was named is held.
+    held: bool,
+}
 
 pub fn run(args: &CleanArgs, app: &App, console: &mut Console<'_>) -> Result<ExitCode, AppError> {
     check(args, app, console.interactive)?;
@@ -33,23 +42,23 @@ pub fn run(args: &CleanArgs, app: &App, console: &mut Console<'_>) -> Result<Exi
         return cancelled(console);
     };
     let plan = plan::build(&survey, &chosen, removal(args));
-    if plan.steps().is_empty() {
+    let settled = Settled { plan, survey, held };
+    if settled.plan.steps().is_empty() {
         render::nothing_to_clean(console.out)?;
     } else {
-        show(args, app, console, (&plan, &survey))?;
+        show(args, app, console, &settled)?;
     }
     if args.dry_run {
         render::unchanged(console.out)?;
         return Ok(code(held));
     }
-    if plan.steps().is_empty() {
+    if settled.plan.steps().is_empty() {
         return Ok(code(held));
     }
     if !args.yes && !is_confirmed(console)? {
         return cancelled(console);
     }
-    let left = remove(plan, app, console, (&survey, &layout))?;
-    Ok(code(held || left))
+    remove(settled, app, console, &layout)
 }
 
 /// Refuses, before the scan, arguments that cannot work.
@@ -127,12 +136,12 @@ fn show(
     args: &CleanArgs,
     app: &App,
     console: &mut Console<'_>,
-    (plan, survey): (&Plan, &Survey),
+    settled: &Settled,
 ) -> Result<(), AppError> {
-    let tools = tool_paths(app, plan)?;
+    let tools = tool_paths(app, &settled.plan)?;
     let view = PlanView {
-        plan,
-        survey,
+        plan: &settled.plan,
+        survey: &settled.survey,
         tools: &tools,
         dry_run: args.dry_run,
     };
@@ -163,33 +172,47 @@ fn cancelled(console: &mut Console<'_>) -> Result<ExitCode, AppError> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// Removes what the plan names and reports it. Says whether a step was not done.
+/// Removes what the plan names and reports it.
 fn remove(
-    plan: Plan,
+    settled: Settled,
     app: &App,
     console: &mut Console<'_>,
-    (survey, layout): (&Survey, &Layout<'_>),
-) -> Result<bool, AppError> {
+    layout: &Layout<'_>,
+) -> Result<ExitCode, AppError> {
     // Only now, after the yes: this opens the log and reads what is protected.
     let writers = app.platform.open_writers().map_err(AppError::Writers)?;
     let read = app.platform.read_ports();
+    let cleaned = carry_out(settled.plan, read.space, |plan| {
+        clean::execute(plan, writers.policy(), &read, &writers.ports())
+    });
+    let report = Report {
+        survey: &settled.survey,
+        cleaned: &cleaned,
+    };
+    render::outcomes(console.out, &report, layout)?;
+    let left = cleaned.outcomes.iter().any(|o| o.status != Status::Done);
+    Ok(code(settled.held || left))
+}
+
+/// Executes the plan with `execute`, and notes what the report needs: which steps go to the
+/// Trash, and the free space before and after.
+fn carry_out(
+    plan: Plan,
+    space: &dyn DiskSpace,
+    execute: impl FnOnce(Plan) -> Vec<Outcome>,
+) -> Cleaned {
     let steps = plan.steps().iter();
     let in_trash = steps
         .map(|step| step.operation == Operation::Trash)
         .collect();
-    let before = read.space.available().ok();
-    let outcomes = clean::execute(plan, writers.policy(), &read, &writers.ports());
-    let after = read.space.available().ok();
-    let report = Report {
-        survey,
-        outcomes: &outcomes,
+    let before = space.available().ok();
+    let outcomes = execute(plan);
+    let after = space.available().ok();
+    Cleaned {
+        outcomes,
         in_trash,
         free: before.zip(after),
-    };
-    render::outcomes(console.out, &report, layout)?;
-    Ok(outcomes
-        .iter()
-        .any(|outcome| outcome.status != Status::Done))
+    }
 }
 
 fn code(something_left: bool) -> ExitCode {
@@ -197,5 +220,104 @@ fn code(something_left: bool) -> ExitCode {
         ExitCode::from(SOMETHING_LEFT)
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::path::PathBuf;
+
+    use desilt_core::guard::{self, FileIdentity, PathFacts, Policy};
+    use desilt_core::ports::PortError;
+    use desilt_core::rule;
+    use desilt_core::survey::Target;
+    use desilt_core::usage::{Bytes, Usage};
+
+    use super::*;
+
+    /// A disk that has 1000 bytes more free each time it is asked.
+    struct Freeing(Cell<u64>);
+
+    impl DiskSpace for Freeing {
+        fn available(&self) -> Result<Bytes, PortError> {
+            self.0.set(self.0.get() + 1000);
+            Ok(Bytes(self.0.get()))
+        }
+
+        fn has_snapshots(&self) -> Result<bool, PortError> {
+            Ok(false)
+        }
+    }
+
+    /// A folder that was never on any disk, approved.
+    fn folder() -> Target {
+        let policy = Policy {
+            home: PathBuf::from("/Users/u"),
+            home_device: 1,
+            protected: Vec::new(),
+            cache_roots: vec![PathBuf::from("/Users/u/Library/Caches")],
+            cache_folders: Vec::new(),
+        };
+        let facts = PathFacts {
+            path: PathBuf::from("/Users/u/Library/Caches/a"),
+            identity: FileIdentity {
+                device: 1,
+                inode: 1,
+            },
+            crosses_symlink: false,
+            owned_by_user: true,
+        };
+        Target {
+            path: guard::approve(facts, &policy).unwrap(),
+            usage: Usage::default(),
+            unreadable: 0,
+        }
+    }
+
+    /// A survey of one trash rule with that folder.
+    fn made_up() -> Survey {
+        let text = r#"
+id = "a"
+os = "macos"
+tier = "safe"
+action = "trash"
+location.paths = ["{user_caches}/a"]
+
+[safety]
+running = ["a"]
+
+[text]
+name = "A"
+recreated_by = "It is filled again"
+cost = "Slower"
+
+[evidence]
+source = "https://example.com"
+verified = "pending"
+"#;
+        let item = Item {
+            rule: rule::parse("a", text).unwrap(),
+            targets: vec![folder()],
+            hold: None,
+            every_path_measured: true,
+        };
+        Survey {
+            items: vec![item],
+            unrecognized: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn notes_the_steps_for_the_trash_and_the_space_on_both_sides() {
+        for (removal, in_trash) in [(Removal::Trash, true), (Removal::Permanent, false)] {
+            let plan = plan::build(&made_up(), &[RuleId("a".to_owned())], removal);
+            let disk = Freeing(Cell::new(0));
+
+            let cleaned = carry_out(plan, &disk, |_| Vec::new());
+
+            assert_eq!(cleaned.in_trash, [in_trash]);
+            assert_eq!(cleaned.free, Some((Bytes(1000), Bytes(2000))));
+        }
     }
 }

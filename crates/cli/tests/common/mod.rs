@@ -1,8 +1,5 @@
 //! A made-up home with fake tools, shared by the tests that run whole commands.
 
-// Each test program uses its own part of this.
-#![allow(dead_code)]
-
 use std::ffi::OsString;
 use std::fs::{self, File, Permissions};
 use std::io::Write;
@@ -53,6 +50,7 @@ impl Fake {
         }
     }
 
+    #[allow(dead_code, reason = "not every test program uses it")]
     pub fn folder(&self, below_home: &str) -> PathBuf {
         let folder = self.home.join(below_home);
         fs::create_dir_all(&folder).unwrap();
@@ -75,6 +73,7 @@ impl Fake {
         fs::set_permissions(&path, Permissions::from_mode(0o755)).unwrap();
     }
 
+    #[allow(dead_code, reason = "not every test program uses it")]
     /// What the program prints for these arguments and rules.
     pub fn run(&self, rules: Vec<Rule>, arguments: &[&str]) -> String {
         let platform = MacPlatform::new(&self.home, self.bin.clone().into_os_string());
@@ -145,6 +144,7 @@ pub fn trash_rule(id: &str, tier: &str) -> Rule {
     parsed(id, tier, &body)
 }
 
+#[allow(dead_code, reason = "not every test program uses it")]
 pub fn pnpm_rule() -> Rule {
     let body = r#"action.command = { program = "pnpm", args = ["store", "prune"], partial = true }
 location.ask = { program = "pnpm", args = ["store", "path"] }"#;
