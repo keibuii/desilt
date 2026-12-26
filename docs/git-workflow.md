@@ -80,7 +80,7 @@ Verified by hand: bookmarks and sessions intact after removal.
 - Tiêu đề PR viết đúng dạng commit, vì nó sẽ thành commit trên `main`.
 - Nội dung gồm: vấn đề, cách giải quyết, đã kiểm tra bằng cách nào.
 
-**Vùng nhạy cảm:** `core/guard.rs`, `core/clean.rs`, `platform/remover.rs`, `platform/tools.rs` và `rules/`. PR chạm vào đây phải có thêm:
+**Vùng nhạy cảm:** `core/guard.rs`, `core/checks.rs`, `core/plan.rs`, `core/clean.rs`, `platform/remover.rs`, `platform/tools.rs` và `rules/`. PR chạm vào đây phải có thêm:
 
 - [ ] Test cho trường hợp **bị từ chối**, không chỉ trường hợp thành công
 - [ ] Kết quả `clean --dry-run` trên máy thật, đã bỏ tên người dùng

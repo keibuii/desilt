@@ -528,22 +528,27 @@ pub struct WritePorts<'a> { remover, tools, journal }                           
   - `delete_reports_a_file_it_cannot_remove`: thư mục con `chmod 500`, trả `Err`, các mục cùng cấp khác vẫn bị xoá.
   - Trên `ApfsImage`: `trash_moves_content_to_the_volume_trash`. File biến mất khỏi cache và có mặt trong `.Trashes/<uid>/` của ổ ảo.
 - [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. Trash dùng `TrashContext` với `DeleteMethod::NsFileManager`, vì cách mặc định đi qua Finder và bị macOS hỏi quyền. Xoá thẳng: với từng mục con, file và symlink dùng `remove_file`, thư mục dùng `remove_dir_all` (thư viện chuẩn không đi theo symlink). Cả hai đối chiếu lại `identity()` ngay trước khi bắt đầu.
+  Thùng rác của một file là của **ổ đĩa** chứa nó, nên một thư mục tạm trên ổ chính sẽ vào Trash thật của người dùng. Vì vậy bản debug từ chối `trash_contents` khi thư mục nằm cùng ổ với home của tài khoản. Phép so sánh là một hàm thuần, nhận hai mã ổ đĩa và được test riêng: không test nào được gọi `trash_contents` trên ổ chính để xem nó có từ chối không, vì khoá hỏng thì file sẽ vào Trash thật.
+  Một mục không xoá được không làm dừng các mục còn lại. Lỗi trả về nêu số mục còn lại và lý do đầu tiên.
 - [ ] **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(platform): remove cache contents or move them to Trash`.
 
 ### Task 13: Chạy lệnh chính chủ và ghi log
 
 **Files:** Create: `crates/platform/src/journal.rs`. Modify: `crates/platform/src/{tools,lib}.rs`
 
-**Interfaces:** Produces: `impl ToolRunner for Tools`. `FileJournal::open(folder: &Path) -> Result<FileJournal, PortError>`. `MacPlatform::tool_path(&self, program: &str) -> Result<PathBuf, PortError>` để màn hình xác nhận hiện đường dẫn đầy đủ. `MacPlatform::open_writers(&self) -> Result<Writers, PortError>` và `Writers::ports(&self) -> WritePorts<'_>`.
+**Interfaces:** Produces: `impl ToolRunner for Tools`. `FileJournal::open(folder: &Path) -> Result<FileJournal, PortError>`. `MacPlatform::tool_path(&self, program: &str) -> Result<PathBuf, PortError>` để màn hình xác nhận hiện đường dẫn đầy đủ. `MacPlatform::open_writers(&self) -> Result<Writers, PortError>` `Writers::ports(&self) -> WritePorts<'_>` và `Writers::policy(&self) -> &Policy`, đọc lại lúc `open_writers`.
 
 - [ ] **Bước 1: Viết test:**
   - `passes_exact_arguments_without_a_shell`: tham số `a b; $(x)` tới nơi nguyên vẹn.
+  - `runs_only_a_command_that_cleans`: lệnh không có trong danh sách của `core` thì trả lỗi, chương trình không được khởi động.
+  - `does_not_run_when_the_folder_was_replaced`: `identity()` khác với ổ đĩa thì trả lỗi, chương trình không được khởi động.
+  - `writers_come_with_a_policy_read_after_the_scan`: tạo một symlink trong danh sách bảo vệ sau khi `MacPlatform` đã có, `Writers::policy()` biết nơi nó trỏ tới.
   - `a_non_zero_exit_is_a_failure_with_the_last_error_line`
   - `writes_one_json_line_per_event`: các trường `at` (giây Unix), `event`, `rule`, `path`, `operation`, `at_least`, `status`. Mỗi dòng đọc lại được bằng `serde_json`.
   - `appends_to_an_existing_log`
   - `opening_fails_when_the_folder_is_read_only`
   - `debug_builds_refuse_to_open_writers_for_the_real_home`: `MacPlatform` giữ thêm `account_home`, `new` lấy từ `getpwuid` chứ không từ biến `HOME`. Test đặt `account_home` trùng với home **tạm** của nó, nên dù khoá này hỏng thì cũng không ghi gì vào home thật. Trả `Err` và không tạo file log. Nhờ vậy một lần chạy nhầm khi đang phát triển cũng không xoá được gì.
-- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. `open_writers` từ chối home thật khi `cfg!(debug_assertions)`. Lệnh dọn cũng chạy từ home như lúc hỏi vị trí, để hai lần nói về cùng một cache. Log tại `~/Library/Logs/desilt/operations.jsonl`, quyền `0600`. Giới hạn cho lệnh dọn là 10 phút. Hết giờ thì dừng tiến trình con và trả `TimedOut`. **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(platform): run owner tools and keep a removal log`.
+- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. `open_writers` từ chối home thật khi `cfg!(debug_assertions)`. Lệnh dọn cũng chạy từ home như lúc hỏi vị trí, để hai lần nói về cùng một cache. Log tại `~/Library/Logs/desilt/operations.jsonl`, quyền `0600`. Giới hạn cho lệnh dọn là 10 phút. Hết giờ thì dừng tiến trình con và trả `TimedOut`. Lệnh dọn không chạy trong sandbox, vì nó phải ghi được, và ở **cùng** nhóm tiến trình với `desilt`, để Ctrl-C dừng cả hai thay vì để nó chạy ngầm. Bỏ `stdout`, giữ dòng cuối của `stderr` cho thông báo lỗi. **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(platform): run owner tools and keep a removal log`.
 
 ### Task 14: Lệnh `clean`
 
@@ -560,7 +565,7 @@ pub struct WritePorts<'a> { remover, tools, journal }                           
   - `without_a_terminal_it_refuses_and_says_what_to_pass`: chạy binary thật, `stdin` không phải terminal, không có `--yes` và `--dry-run`. Mã 2, thông báo có `--yes`, xong trong dưới 5 giây.
   - `reports_predicted_and_measured_space`
   - `exit_code_is_3_when_something_was_skipped`
-- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. `prompt::choose` dùng `dialoguer::MultiSelect` với `preselected` được chọn sẵn, mục bị giữ không nằm trong danh sách. `open_writers` chỉ được gọi sau khi đã xác nhận. Sau khi đưa vào Trash, in `Empty the Trash to get this space back.` và không in số đo trước và sau cho phần đó.
+- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. `prompt::choose` dùng `dialoguer::MultiSelect` với `preselected` được chọn sẵn, mục bị giữ không nằm trong danh sách. `open_writers` chỉ được gọi sau khi đã xác nhận, và `execute` nhận `Writers::policy()`, không nhận policy lúc quét. Sau khi đưa vào Trash, in `Empty the Trash to get this space back.` và không in số đo trước và sau cho phần đó.
 - [ ] **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(cli): add clean`.
 
 ### Task 15: Thử xoá thật trên máy dùng một lần
