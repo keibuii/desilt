@@ -1235,7 +1235,7 @@ exit 1";
     #[test]
     fn the_limit_stops_a_tool_that_cleans() {
         let fake = Fakes::new();
-        let sleep = marked_sleep(5);
+        let sleep = marked_sleep(7);
         // Not as a script of its own, which macOS would check before it first runs.
         let asked = with_args("/bin/sh", &["-c", &format!("exec sleep {sleep}")]);
         thread::scope(|scope| {
