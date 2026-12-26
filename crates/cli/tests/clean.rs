@@ -23,7 +23,7 @@ mod tests {
     use desilt_core::rule::{self, Rule, Verified};
     use desilt_platform::MacPlatform;
 
-    use crate::common::{Fake, Idle, npm_rule, parsed, snapshot, text, trash_rule};
+    use crate::common::{Fake, Idle, npm_rule, parsed, pnpm_rule, snapshot, text, trash_rule};
 
     type Answer<T> = io::Result<Option<T>>;
     type Choose<'a> = Box<dyn FnMut(&[Entry]) -> Answer<Vec<usize>> + 'a>;
@@ -36,6 +36,8 @@ mod tests {
         confirm: Option<Confirm<'a>>,
         /// How often it was asked to confirm.
         confirmed: usize,
+        /// The last question.
+        question: String,
     }
 
     impl<'a> Script<'a> {
@@ -58,8 +60,9 @@ mod tests {
             choose(entries)
         }
 
-        fn confirm(&mut self, _: &str) -> Answer<bool> {
+        fn confirm(&mut self, question: &str) -> Answer<bool> {
             self.confirmed += 1;
+            self.question = question.to_owned();
             let confirm = self.confirm.as_mut().expect("not to be asked to confirm");
             confirm()
         }
@@ -226,7 +229,7 @@ mod tests {
             let path = fake.home.join(".cargo/registry").join(folder);
             ran.says(path.to_str().unwrap());
         }
-        ran.says("Cargo registry cache: at least 3 MB");
+        ran.says("Cargo registry cache: would free at least 3 MB");
         assert!(
             ran.printed.ends_with("\nNothing was changed.\n"),
             "{}",
@@ -736,6 +739,82 @@ mod tests {
         let said = "Not found on this Mac: Cargo registry cache.\n";
         assert_eq!(ran.printed.matches(said).count(), 1, "{}", ran.printed);
         assert!(!is_there(&fake, "Library/Caches/alpha/data"));
+    }
+
+    #[test]
+    fn the_plan_says_what_each_item_frees_costs_and_when() {
+        let (fake, rules) = two_tiers();
+        let arguments = ["--only", "alpha,beta", "--permanent"];
+        let mut script = Script::saying(Some(false));
+
+        let ran = clean(&fake, rules.clone(), &arguments, &mut script);
+
+        ran.says("The alpha cache: frees at least 1 MB\n");
+        ran.says("In all: frees at least 2 MB\n");
+        assert_eq!(
+            ran.printed.matches("Cost: Slower the first time").count(),
+            2
+        );
+        let dry = unasked(&fake, rules, &["--dry-run"]);
+        dry.says("Would move to the Trash (space is freed only once the Trash is emptied)\n");
+        dry.says("The alpha cache: would free at least 1 MB\n");
+        dry.says("In all: would free at least 1 MB\n");
+    }
+
+    #[test]
+    fn names_what_is_counted_only_after_cleaning() {
+        let fake = with_registry();
+        fake.file("Library/pnpm/store/v10/data", 1_000);
+        fake.tool("pnpm", "echo \"$HOME/Library/pnpm/store/v10\"");
+
+        let ran = unasked(&fake, vec![cargo_rule(), pnpm_rule()], &["--dry-run"]);
+
+        ran.says("The pnpm-store cache: what it would free is known only after cleaning\n");
+        ran.says("In all: would free at least 3 MB, not counting The pnpm-store cache\n");
+    }
+
+    #[test]
+    fn the_question_says_for_good_when_anything_is() {
+        let fake = with_registry();
+        fake_npm(&fake, "exit 1");
+        // Only `--permanent` runs are allowed here, so the Trash side is the unit test's.
+        let mut script = Script::saying(Some(false));
+        let arguments = ["--only", "npm-cache", "--permanent"];
+
+        clean(&fake, vec![npm_rule()], &arguments, &mut script).exits_with(0);
+
+        assert!(script.question.contains("for good"), "{}", script.question);
+    }
+
+    #[test]
+    fn says_of_a_tool_that_is_gone_at_its_step_that_it_is_not_installed() {
+        let fake = Fake::new();
+        fake_npm(&fake, "exit 1");
+        let npm = fake.bin.join("npm");
+        let mut script = Script {
+            confirm: Some(Box::new(|| {
+                fs::set_permissions(&npm, Permissions::from_mode(0o644))?;
+                Ok(Some(true))
+            })),
+            ..Script::default()
+        };
+        let arguments = ["--only", "npm-cache", "--permanent"];
+
+        let ran = clean(&fake, vec![npm_rule()], &arguments, &mut script);
+        drop(script);
+
+        ran.exits_with(3);
+        ran.says(": skipped: npm is not installed\n");
+        ran.never_says("not checked");
+        ran.says("Cleaned 0 of 1 folders.\n");
+    }
+
+    #[test]
+    fn help_of_only_says_where_the_ids_are() {
+        let output = Fake::new().output(&["clean", "--help"]);
+
+        let printed = text(&output.stdout);
+        assert!(printed.contains("`scan --json`"), "{printed}");
     }
 
     #[test]

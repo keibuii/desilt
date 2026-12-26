@@ -236,6 +236,7 @@ mod tests {
         let mut session = Session::start(Fake::new());
         session.go();
         session.shows(LIST);
+        session.shows("Space turns a line on or off, Enter shows the plan, Esc cancels");
         // In one write: the first Enter is for the list, the rest comes too early.
         session.types("\ry\r");
         session.shows(QUESTION);

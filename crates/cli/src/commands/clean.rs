@@ -20,7 +20,6 @@ use crate::prompt::Entry;
 use crate::render::{self, Cleaned, Layout, PlanView, Report};
 use crate::{App, AppError, Console};
 
-const QUESTION: &str = "Clean these now?";
 /// The exit code when something that was asked for was not done.
 const SOMETHING_LEFT: u8 = 3;
 
@@ -82,7 +81,7 @@ fn until_yes(
     }
     if args.dry_run {
         render::unchanged(console.out)?;
-    } else if !is_empty && !args.yes && !is_confirmed(console)? {
+    } else if !is_empty && !args.yes && !is_confirmed(console, &settled.plan)? {
         return cancelled(console);
     }
     if args.dry_run || is_empty {
@@ -194,9 +193,11 @@ fn tool_paths(app: &App, plan: &Plan) -> Result<BTreeMap<String, PathBuf>, AppEr
     Ok(paths)
 }
 
-fn is_confirmed(console: &mut Console<'_>) -> Result<bool, AppError> {
+fn is_confirmed(console: &mut Console<'_>, plan: &Plan) -> Result<bool, AppError> {
+    let mut steps = plan.steps().iter();
+    let for_good = steps.any(|step| step.operation != Operation::Trash);
     console.out.flush()?;
-    let answer = console.prompt.confirm(QUESTION);
+    let answer = console.prompt.confirm(render::question(for_good));
     Ok(answer.map_err(AppError::Prompt)? == Some(true))
 }
 

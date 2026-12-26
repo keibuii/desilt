@@ -34,7 +34,7 @@ pub struct CleanArgs {
     /// Show what would be done, and change nothing
     #[arg(long)]
     pub dry_run: bool,
-    /// Take only these rules, by id, separated by commas
+    /// Take only these rules, by id, separated by commas. `scan --json` lists the ids
     #[arg(long, value_name = "ID", value_delimiter = ',')]
     pub only: Vec<String>,
     /// Do not ask. Without --only, take what `scan` marks with [x]

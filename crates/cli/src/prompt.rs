@@ -6,6 +6,8 @@ use desilt_platform::macos::terminal::{InterruptIgnored, discard_typed_input};
 use dialoguer::console::Term;
 use dialoguer::{Confirm, MultiSelect};
 
+use crate::render::CHOOSE;
+
 /// One line of the list to choose from.
 pub struct Entry {
     pub label: String,
@@ -30,7 +32,7 @@ impl Prompt for Terminal {
         let items = entries.iter().map(|entry| (&entry.label, entry.checked));
         ask(|term| {
             MultiSelect::new()
-                .with_prompt("What to clean (space selects, enter accepts, esc cancels)")
+                .with_prompt(CHOOSE)
                 .items_checked(items)
                 .report(false)
                 .interact_on_opt(term)

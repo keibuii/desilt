@@ -58,11 +58,25 @@ impl Fate {
     fn heading(self, dry_run: bool) -> String {
         let will = if dry_run { "Would" } else { "Will" };
         let what = match self {
-            Fate::Trashed => "move to the Trash",
+            Fate::Trashed => "move to the Trash (space is freed only once the Trash is emptied)",
             Fate::Deleted => "delete for good",
             Fate::Cleaned => "clean with its own tool (for good, not through the Trash)",
         };
         format!("{will} {what}")
+    }
+}
+
+/// What is written above the list to choose from.
+pub const CHOOSE: &str = "What to clean. Space turns a line on or off, Enter shows the plan, \
+                          Esc cancels";
+
+/// What is asked before anything is removed. `for_good` when something in the plan cannot
+/// be got back.
+pub fn question(for_good: bool) -> &'static str {
+    if for_good {
+        "Clean these now, for good where the plan says so?"
+    } else {
+        "Clean these now?"
     }
 }
 
@@ -153,17 +167,32 @@ pub fn plan(out: &mut dyn Write, view: &PlanView<'_>) -> io::Result<()> {
             planned(out, item, &own.copied().collect::<Vec<_>>(), view)?;
         }
     }
-    let unknown = view.plan.steps().iter().any(|s| s.expected.is_none());
+    let frees = frees(view.dry_run);
     let total = view.plan.expected.at_least;
-    writeln!(out, "\nIn all: at least {total}{}", not_counted(unknown))
+    let rest = not_counted(&planned_unknown(view));
+    writeln!(out, "\nIn all: {frees} at least {total}{rest}")
 }
 
-fn not_counted(unknown: bool) -> &'static str {
-    if unknown {
-        ", not counting what only a tool knows"
-    } else {
-        ""
+fn frees(dry_run: bool) -> &'static str {
+    if dry_run { "would free" } else { "frees" }
+}
+
+/// The planned items whose size is known only after cleaning.
+fn planned_unknown<'a>(view: &PlanView<'a>) -> Vec<&'a str> {
+    let is_planned = |item: &&Item| view.plan.steps().iter().any(|s| s.rule.id == item.rule.id);
+    let unknown = view.survey.items.iter().filter(|item| item.keeps_a_part());
+    unknown
+        .filter(is_planned)
+        .map(|item| item.rule.text.name.as_str())
+        .collect()
+}
+
+/// What a total leaves out, by name.
+fn not_counted(unknown: &[&str]) -> String {
+    if unknown.is_empty() {
+        return String::new();
     }
+    format!(", not counting {}", printable(&unknown.join(" and ")))
 }
 
 /// One item of the plan. Nothing when it has no step here.
@@ -176,9 +205,10 @@ fn planned(
     let Some(first) = steps.first() else {
         return Ok(());
     };
+    let frees = frees(view.dry_run);
     let size = match size_of(item) {
-        Some(size) => format!("at least {}", size.at_least),
-        None => "what it frees is known only after cleaning".to_owned(),
+        Some(size) => format!("{frees} at least {}", size.at_least),
+        None => format!("what it {frees} is known only after cleaning"),
     };
     writeln!(out, "  {}: {size}", printable(&item.rule.text.name))?;
     for step in steps {
@@ -205,11 +235,9 @@ fn runs(
     writeln!(out, "    runs: {}", printable(&line))
 }
 
-/// What a REBUILD item costs, and what is left to do, to be read before the question.
+/// What cleaning an item costs, and what is left to do, to be read before the question.
 fn consequences(out: &mut dyn Write, item: &Item) -> io::Result<()> {
-    if item.rule.tier == Tier::Rebuild {
-        writeln!(out, "    Cost: {}", printable(&item.rule.text.cost))?;
-    }
+    writeln!(out, "    Cost: {}", printable(&item.rule.text.cost))?;
     if let Some(after) = &item.rule.text.after {
         writeln!(out, "    Afterwards: run `{}`", printable(after))?;
     }
@@ -225,7 +253,7 @@ pub fn outcomes(out: &mut dyn Write, report: &Report<'_>, layout: &Layout<'_>) -
     let done = report.cleaned.outcomes.iter();
     let done = done.filter(|o| o.status == Status::Done).count();
     let all = report.cleaned.outcomes.len();
-    writeln!(out, "Done: {done} of {all} folders.")?;
+    writeln!(out, "Cleaned {done} of {all} folders.")?;
     in_the_trash(out, report)?;
     freed(out, report)?;
     space(out, report, layout.snapshots)
@@ -261,7 +289,7 @@ fn freed(out: &mut dyn Write, report: &Report<'_>) -> io::Result<()> {
         return Ok(());
     }
     let (total, unknown) = done_total(report, false);
-    let rest = not_counted(unknown);
+    let rest = not_counted(&unknown);
     writeln!(
         out,
         "Expected to be freed by deleting and cleaning: at least {total}{rest}"
@@ -280,6 +308,10 @@ fn not_done(
         // The words of `scan` would give the count of the scan, not of now.
         Status::Skipped(Hold::Unreadable(_)) => {
             "skipped: not everything in it could be read".to_owned()
+        }
+        // It was there at the scan, so "not checked" would not be true.
+        Status::Skipped(Hold::ToolMissing(tool)) => {
+            format!("skipped: {} is not installed", printable(tool))
         }
         Status::Skipped(hold) => match item {
             Some(item) => hold_message(hold, item, layout.rules),
@@ -306,17 +338,17 @@ fn failure(error: &PortError) -> String {
     }
 }
 
-/// What the done steps of one kind were expected to free, as measured at the scan, and whether
-/// some of them are known only to a tool. Merged, as folders can share data that only removing
-/// both frees.
-fn done_total(report: &Report<'_>, in_trash: bool) -> (Bytes, bool) {
+/// What the done steps of one kind were expected to free, as measured at the scan, and the
+/// items among them that only a tool can size. Merged, as folders can share data that only
+/// removing both frees.
+fn done_total<'a>(report: &'a Report<'_>, in_trash: bool) -> (Bytes, Vec<&'a str>) {
     let mut usage = Usage::default();
-    let mut unknown = false;
+    let mut unknown = Vec::new();
     for (item, target) in done_targets(report, in_trash) {
-        if item.keeps_a_part() {
-            unknown = true;
-        } else {
+        if !item.keeps_a_part() {
             usage.merge(&target.usage);
+        } else if !unknown.contains(&item.rule.text.name.as_str()) {
+            unknown.push(item.rule.text.name.as_str());
         }
     }
     (usage.reclaimable().at_least, unknown)
@@ -455,6 +487,12 @@ mod tests {
     }
 
     #[test]
+    fn asks_for_good_unless_all_goes_to_the_trash() {
+        assert_eq!(question(false), "Clean these now?");
+        assert!(question(true).contains("for good"));
+    }
+
+    #[test]
     fn counts_what_was_deleted_apart_from_what_is_in_the_trash() {
         let done = told(Status::Done, false, false);
 
@@ -507,7 +545,7 @@ mod tests {
 
             assert!(!told.contains(part), "{told}");
             assert!(!told.contains('\u{1b}'), "{told}");
-            assert!(told.contains("Done: 0 of 1 folders."), "{told}");
+            assert!(told.contains("Cleaned 0 of 1 folders."), "{told}");
             assert!(!told.contains("Expected"), "{told}");
         }
     }
