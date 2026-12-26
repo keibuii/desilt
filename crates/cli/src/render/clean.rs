@@ -249,14 +249,16 @@ fn not_done(
     writeln!(out, "Not done: {name}, {path}: {why}")
 }
 
+/// Each error says by itself what was removed before it, except a tool that was stopped:
+/// the same error is given for a tool that was only asked something.
 fn failure(error: &PortError) -> String {
     let said = printable(&error.to_string());
     match error {
-        // Nothing was started.
-        PortError::ToolMissing(_) => format!("failed: {said}"),
-        PortError::NotFound | PortError::Denied | PortError::TimedOut(_) | PortError::Other(_) => {
-            format!("failed: {said}; part of it may already be removed")
-        }
+        PortError::TimedOut(_) => format!("failed: {said}; part of it may already be removed"),
+        PortError::NotFound
+        | PortError::Denied
+        | PortError::ToolMissing(_)
+        | PortError::Other(_) => format!("failed: {said}"),
     }
 }
 
@@ -421,22 +423,31 @@ mod tests {
         assert!(unread.contains("Free space could not be read"), "{unread}");
     }
 
+    // The other errors say by themselves what they have removed.
     #[test]
-    fn says_that_a_failed_removal_may_have_removed_a_part() {
+    fn adds_to_an_error_only_that_a_stopped_tool_may_have_removed_a_part() {
         let part = "part of it may already be removed";
+        let stopped = told(
+            Status::Failed(PortError::TimedOut("uv".to_owned())),
+            false,
+            false,
+        );
+        assert!(
+            stopped.contains(&format!("failed: `uv` did not finish in time; {part}\n")),
+            "{stopped}"
+        );
         for error in [
-            PortError::TimedOut("uv".to_owned()),
             PortError::Other("broken \u{1b}[2J".to_owned()),
+            PortError::ToolMissing("uv".to_owned()),
+            PortError::Denied,
+            PortError::NotFound,
         ] {
             let told = told(Status::Failed(error), false, false);
 
-            assert!(told.contains(part), "{told}");
+            assert!(!told.contains(part), "{told}");
             assert!(!told.contains('\u{1b}'), "{told}");
             assert!(told.contains("Done: 0 of 1 folders."), "{told}");
             assert!(!told.contains("Expected"), "{told}");
         }
-        let missing = Status::Failed(PortError::ToolMissing("uv".to_owned()));
-        let told = told(missing, false, false);
-        assert!(!told.contains(part), "{told}");
     }
 }

@@ -208,7 +208,7 @@ impl Tools {
             return Ok(());
         }
         let reason = error_line(&errors).unwrap_or_else(|| status.to_string());
-        Err(failure(program, reason))
+        Err(failed_after_running(program, reason))
     }
 
     #[expect(clippy::disallowed_methods, reason = "this is platform::tools")]
@@ -249,7 +249,7 @@ fn wait_for_cleaning(
         }
         Err(error) => {
             stop(child);
-            Err(failure(program, error))
+            Err(failed_after_running(program, error))
         }
     }
 }
@@ -495,6 +495,12 @@ fn read_in_background(stdout: Option<ChildStdout>) -> io::Result<Receiver<io::Re
 
 fn failure(program: &str, reason: impl std::fmt::Display) -> PortError {
     PortError::Other(format!("`{program}` failed: {reason}"))
+}
+
+/// The failure of a tool that ran to clean: only then may something be gone.
+fn failed_after_running(program: &str, reason: impl std::fmt::Display) -> PortError {
+    let part = "(part of it may already be removed)";
+    failure(program, format!("{reason} {part}"))
 }
 
 /// Fake tools for the tests of this crate.
@@ -1020,8 +1026,10 @@ mod tests {
         cleaned_within(fake, &command("tool"), LIMIT)
     }
 
+    /// The failure of a tool that ran, which may have removed something before it failed.
     fn failed(message: &str) -> Result<(), PortError> {
-        Err(PortError::Other(format!("`tool` failed: {message}")))
+        let part = "(part of it may already be removed)";
+        Err(PortError::Other(format!("`tool` failed: {message} {part}")))
     }
 
     fn with_args(program: &str, args: &[&str]) -> OwnerCommand {
@@ -1098,6 +1106,7 @@ mod tests {
 
         let message = result.unwrap_err().to_string();
         assert!(message.contains("replaced"), "{message}");
+        assert!(!message.contains("may already be removed"), "{message}");
         assert!(!fake.home.join("ran").exists());
     }
 
@@ -1228,6 +1237,8 @@ exit 1";
         fs::write(tool, "#!/nowhere\n").unwrap();
         let result = cleaned_within(&fake, &command("tool"), LIMIT);
         assert!(matches!(&result, Err(PortError::Other(text)) if text.contains("`tool`")));
+        let message = result.unwrap_err().to_string();
+        assert!(!message.contains("removed"), "{message}");
         let missing = Err(PortError::ToolMissing("gone".to_owned()));
         assert_eq!(cleaned_within(&fake, &command("gone"), LIMIT), missing);
     }

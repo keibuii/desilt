@@ -88,7 +88,10 @@ impl Journal for FileJournal {
             "at_least": step.expected.map(|expected| expected.at_least.0),
         });
         let written = self.append(&event);
-        written.map_err(|error| PortError::Other(format!("cannot write the log: {error}")))
+        written.map_err(|error| {
+            let text = "cannot write the log, so nothing was removed";
+            PortError::Other(format!("{text}: {error}"))
+        })
     }
 
     fn finished(&self, outcome: &Outcome) {
@@ -409,7 +412,8 @@ mod tests {
         journal.finished(&outcome(&plan.steps()[0], Status::Done));
 
         let message = started.unwrap_err().to_string();
-        assert!(message.contains("cannot write the log"), "{message}");
+        let said = "cannot write the log, so nothing was removed: ";
+        assert!(message.starts_with(said), "{message}");
         assert_eq!(fs::read_to_string(file).unwrap(), "");
     }
 
