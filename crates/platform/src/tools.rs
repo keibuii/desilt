@@ -63,13 +63,18 @@ const QUIET: &[(&str, &str)] = &[
     // `pnpm` would download the version that a `package.json` asks for.
     ("COREPACK_ENABLE_NETWORK", "0"),
     ("pnpm_config_pm_on_fail", "ignore"),
-    // `go` takes flags such as `-modcache` from `GOFLAGS`, and from its own settings file
-    // while `GOFLAGS` is empty.
+    // `go` takes flags such as `-modcache` from `GOFLAGS`, from its settings file, which
+    // `GOENV` turns off, and from `$GOROOT/go.env`, which it reads while `GOFLAGS` is empty.
+    // `-n=false` is the default of a flag that every command asked or run here accepts.
     ("GOENV", "off"),
-    ("GOFLAGS", ""),
+    ("GOFLAGS", "-n=false"),
     // `go` would download the version that a `go.mod` or `go.work` asks for.
     ("GOTOOLCHAIN", "local"),
     ("GOWORK", "off"),
+    // Once a day `go` may start a copy of itself that outlives the command and uses the
+    // network. The variable is internal: `2` means "do nothing" in
+    // `golang.org/x/telemetry/start.go`.
+    ("GO_TELEMETRY_CHILD", "2"),
 ];
 
 const OUTPUT_LIMIT: usize = 64 * 1024;
@@ -670,9 +675,10 @@ mod tests {
             ("COREPACK_ENABLE_NETWORK", "0"),
             ("pnpm_config_pm_on_fail", "ignore"),
             ("GOENV", "off"),
-            ("GOFLAGS", ""),
+            ("GOFLAGS", "-n=false"),
             ("GOTOOLCHAIN", "local"),
             ("GOWORK", "off"),
+            ("GO_TELEMETRY_CHILD", "2"),
         ];
         let body: Vec<String> = names
             .iter()
@@ -1143,7 +1149,7 @@ mod tests {
         let seen = written(&fake, "seen");
         let names = "npm_config_logs_dir npm_config_update_notifier PYTHONDONTWRITEBYTECODE \
                      COREPACK_ENABLE_NETWORK pnpm_config_pm_on_fail GOENV GOFLAGS GOTOOLCHAIN \
-                     GOWORK";
+                     GOWORK GO_TELEMETRY_CHILD";
         let body = format!(
             "{{ echo \"$HOME\"; echo \"$PATH\"; pwd -P; read line; echo $?\n\
              for name in {names}; do eval echo \\$$name; done; }} > '{seen}'"
@@ -1152,7 +1158,7 @@ mod tests {
         assert_eq!(cleaned(&fake, &body), Ok(()));
 
         let (home, bin) = (fake.home.display(), fake.bin.display());
-        let quiet = "/dev/null\nfalse\n1\n0\nignore\noff\n\nlocal\noff\n";
+        let quiet = "/dev/null\nfalse\n1\n0\nignore\noff\n-n=false\nlocal\noff\n2\n";
         let expected = format!("{home}\n{bin}:/bin\n{home}\n1\n{quiet}");
         assert_eq!(read(&fake, "seen"), expected);
     }
@@ -1173,6 +1179,7 @@ mod tests {
             .env("GOFLAGS", "-modcache")
             .env("GOTOOLCHAIN", "auto")
             .env("GOWORK", "/tmp/nothing")
+            .env("GO_TELEMETRY_CHILD", "1")
             .output()
             .unwrap();
         let said = String::from_utf8_lossy(&output.stdout);

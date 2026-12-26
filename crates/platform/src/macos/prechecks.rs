@@ -71,7 +71,8 @@ fn holds_no_fuzz_inputs(go_cache: &Path) -> Result<bool, PortError> {
 
 /// The Go build cache, given `home` and the value of `GOCACHE`. An empty value counts as not
 /// set. A cache named in Go's own settings file is not looked for, because tools are run with
-/// `GOENV=off`.
+/// `GOENV=off`. Nor is one named in `$GOROOT/go.env`: the "at least" figure may then be higher
+/// than what is freed, as `-cache` never removes `fuzz`.
 pub(crate) fn go_cache(home: &Path, gocache: Option<&OsStr>) -> PathBuf {
     match non_empty(gocache) {
         Some(folder) => home.join(folder),

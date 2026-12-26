@@ -161,7 +161,7 @@ fn check_precheck(required: Option<Precheck>, declared: Option<Precheck>) -> Res
     }
     let reason = match required {
         Some(check) => format!(
-            "is required for this tool: add `precheck = \"{}\"`",
+            "is required for this command: add `precheck = \"{}\"`",
             spell_precheck(check)
         ),
         None => "must be removed: this rule's way of cleaning has no precheck".to_owned(),
@@ -174,7 +174,7 @@ fn check_subdir(required: Option<&str>, declared: Option<&str>) -> Result<(), Ru
         return Ok(());
     }
     let reason = match required {
-        Some(name) => format!("is required for this tool: add `subdir = {name:?}`"),
+        Some(name) => format!("is required for this command: add `subdir = {name:?}`"),
         None => "must be removed: this tool's whole cache folder is cleaned".to_owned(),
     };
     Err(refuse("location.ask.subdir", reason))
@@ -508,7 +508,7 @@ mod tests {
         assert_eq!(rule.safety.precheck, Some(Precheck::NoGoFuzzInputs));
         let without = changed(&build, GO_PRECHECK, "");
         let message = parse("npm-cache", &without).unwrap_err().to_string();
-        let line = "add `precheck = \"no-go-fuzz-inputs\"`";
+        let line = "is required for this command: add `precheck = \"no-go-fuzz-inputs\"`";
         assert!(message.contains(line), "{message}");
 
         let modules = command_rule("go", "env GOMODCACHE", "clean -modcache");
