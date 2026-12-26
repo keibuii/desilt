@@ -269,7 +269,7 @@ fn any_trash_step(report: &Report<'_>, wanted: impl Fn(&Status) -> bool) -> bool
 fn in_the_trash(out: &mut dyn Write, report: &Report<'_>) -> io::Result<()> {
     if any_trash_step(report, |status| *status == Status::Done) {
         let (total, _) = done_total(report, true);
-        writeln!(out, "Moved to the Trash: at least {total}")?;
+        writeln!(out, "Expected in the Trash: at least {total}")?;
         writeln!(out, "Empty the Trash to get this space back.")?;
     }
     if any_trash_step(report, |status| matches!(status, Status::Failed(_))) {
@@ -429,10 +429,21 @@ mod tests {
 
     /// The report of one step that ended so.
     fn told(status: Status, in_trash: bool, snapshots: bool) -> String {
-        told_with(status, in_trash, (snapshots, Some((Bytes(10), Bytes(10)))))
+        let space = Space {
+            snapshots,
+            free: Some((Bytes(10), Bytes(10))),
+        };
+        told_with(status, in_trash, space)
     }
 
-    fn told_with(status: Status, in_trash: bool, space: (bool, Option<(Bytes, Bytes)>)) -> String {
+    /// What is known about the free space of the disk.
+    struct Space {
+        snapshots: bool,
+        /// Before and after cleaning, when it could be read.
+        free: Option<(Bytes, Bytes)>,
+    }
+
+    fn told_with(status: Status, in_trash: bool, space: Space) -> String {
         let survey = Survey {
             items: Vec::new(),
             unrecognized: Vec::new(),
@@ -444,7 +455,7 @@ mod tests {
                 status,
             }],
             in_trash: vec![in_trash],
-            free: space.1,
+            free: space.free,
         };
         let report = Report {
             survey: &survey,
@@ -453,11 +464,18 @@ mod tests {
         let layout = Layout {
             home: Path::new("/Users/u"),
             rules: &[] as &[rule::Rule],
-            snapshots: space.0,
+            snapshots: space.snapshots,
         };
         let mut out = Vec::new();
         outcomes(&mut out, &report, &layout).unwrap();
         String::from_utf8(out).unwrap()
+    }
+
+    fn unsnapshotted(free: Option<(Bytes, Bytes)>) -> Space {
+        Space {
+            snapshots: false,
+            free,
+        }
     }
 
     const WHAT_WAS_MOVED: &str = "What was moved, if anything, is in the Trash.\n";
@@ -465,7 +483,7 @@ mod tests {
     #[test]
     fn says_to_empty_the_trash_only_when_something_surely_went_there() {
         let done = told(Status::Done, true, false);
-        let in_order = format!("Moved to the Trash: at least 0 B\n{EMPTY_THE_TRASH}");
+        let in_order = format!("Expected in the Trash: at least 0 B\n{EMPTY_THE_TRASH}");
         assert!(done.ends_with(&in_order), "{done}");
         assert!(!done.contains("Expected"), "{done}");
 
@@ -504,17 +522,24 @@ mod tests {
         for (before, after) in [(2_000, 1_000), (1_000, 1_000)] {
             let free = Some((Bytes(before), Bytes(after)));
 
-            let told = told_with(Status::Done, false, (false, free));
+            let told = told_with(Status::Done, false, unsnapshotted(free));
 
             assert!(told.contains("Free space did not grow"), "{told}");
             assert!(!told.contains('-'), "{told}");
             assert!(!told.contains("snapshots"), "{told}");
         }
         let free = Some((Bytes(1_000), Bytes(5_001_000)));
-        let told = told_with(Status::Done, false, (true, free));
+        let told = told_with(
+            Status::Done,
+            false,
+            Space {
+                snapshots: true,
+                free,
+            },
+        );
         assert!(told.contains("Free space grew by 5 MB"), "{told}");
         assert!(told.contains("Local snapshots"), "{told}");
-        let unread = told_with(Status::Done, false, (false, None));
+        let unread = told_with(Status::Done, false, unsnapshotted(None));
         assert!(unread.contains("Free space could not be read"), "{unread}");
     }
 
