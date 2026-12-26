@@ -522,16 +522,16 @@ pub struct WritePorts<'a> { remover, tools, journal }                           
 
 **Interfaces:** Produces: `pub struct FsRemover;` hiện thực `Remover`.
 
-- [ ] **Bước 1: Viết test:**
+- [x] **Bước 1: Viết test:**
   - `delete_keeps_the_cache_folder_itself`
   - `delete_removes_a_symlink_but_not_what_it_points_to`: symlink bên trong cache trỏ ra một thư mục ngoài, thư mục đó còn nguyên.
   - `delete_reports_a_file_it_cannot_remove`: thư mục con `chmod 500`, trả `Err`, các mục cùng cấp khác vẫn bị xoá.
   - Trên `ApfsImage`: `trash_moves_content_to_the_volume_trash`. File biến mất khỏi cache và có mặt trong `.Trashes/<uid>/` của ổ ảo. Symlink bên trong thì chính nó vào Trash, thứ nó trỏ tới còn nguyên.
-- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. Trash gọi thẳng `NSFileManager.trashItemAtURL` qua `objc2-foundation` (MIT), trong `crates/platform/src/macos/trash.rs`. Không đi qua Finder, vì macOS sẽ hỏi quyền. Không dùng thư viện `trash` như dự định ban đầu: tác giả đã ngừng bảo trì và khoá kho mã ngày 2026-12-13. Xoá thẳng: với từng mục con, file và symlink dùng `remove_file`, thư mục dùng `remove_dir_all` (thư viện chuẩn không đi theo symlink). Cả hai đối chiếu lại `identity()` trước **mỗi** mục con và dừng khi thấy khác, vì cả lượt xoá có thể mất vài phút. Mục con có ổ đĩa khác gắn bên trong thì không xoá: `remove_dir_all` sẽ đi vào và xoá dữ liệu trên ổ đó.
+- [x] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. Trash gọi thẳng `NSFileManager.trashItemAtURL` qua `objc2-foundation` (MIT), trong `crates/platform/src/macos/trash.rs`. Không đi qua Finder, vì macOS sẽ hỏi quyền. Không dùng thư viện `trash` như dự định ban đầu: tác giả đã ngừng bảo trì và khoá kho mã ngày 2026-12-13. Xoá thẳng: với từng mục con, file và symlink dùng `remove_file`, thư mục dùng `remove_dir_all` (thư viện chuẩn không đi theo symlink). Cả hai đối chiếu lại `identity()` trước **mỗi** mục con và dừng khi thấy khác, vì cả lượt xoá có thể mất vài phút. Mục con có ổ đĩa khác gắn bên trong thì không xoá: `remove_dir_all` sẽ đi vào và xoá dữ liệu trên ổ đó.
   Thùng rác của một file là của **ổ đĩa** chứa nó, nên một thư mục tạm trên ổ chính sẽ vào Trash thật của người dùng. Vì vậy bản debug từ chối `trash_contents` khi thư mục nằm cùng ổ với home của tài khoản. Phép so sánh là một hàm thuần, nhận hai mã ổ đĩa và được test riêng: không test nào được gọi `trash_contents` trên ổ chính để xem nó có từ chối không, vì khoá hỏng thì file sẽ vào Trash thật. Home của tài khoản lấy từ `getpwuid`, không từ biến `HOME`, vì test đổi biến đó.
   Test trên `ApfsImage` là `#[ignore]`. Trên máy phát triển nó chỉ chạy trong `sandbox-exec` cấm ghi vào `~/.Trash`.
   Một mục không xoá được không làm dừng các mục còn lại. Lỗi trả về nêu số mục còn lại và lý do đầu tiên.
-- [ ] **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(platform): remove cache contents or move them to Trash`.
+- [x] **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(platform): remove cache contents or move them to Trash`.
 
 ### Task 13: Chạy lệnh chính chủ và ghi log
 
@@ -545,7 +545,7 @@ pub struct WritePorts<'a> { remover, tools, journal }                           
   - `does_not_run_when_the_folder_was_replaced`: `identity()` khác với ổ đĩa thì trả lỗi, chương trình không được khởi động.
   - `writers_come_with_a_policy_read_after_the_scan`: tạo một symlink trong danh sách bảo vệ sau khi `MacPlatform` đã có, `Writers::policy()` biết nơi nó trỏ tới.
   - `a_non_zero_exit_is_a_failure_with_the_last_error_line`
-  - `writes_one_json_line_per_event`: các trường `at` (giây Unix), `event`, `rule`, `path`, `operation`, `at_least`, `status`. Mỗi dòng đọc lại được bằng `serde_json`.
+  - `writes_one_json_line_per_event`: dòng `started` có `at` (giây Unix), `event`, `rule`, `path`, `operation`, `at_least`; dòng `finished` có `at`, `event`, `rule`, `path`, `status` (`done`, `skipped`, `failed`) và `reason`. Mỗi dòng đọc lại được bằng `serde_json`.
   - `appends_to_an_existing_log`
   - `opening_fails_when_the_folder_is_read_only`
   - `debug_builds_refuse_to_open_writers_for_the_real_home`: `MacPlatform` giữ thêm `account_home`, `new` lấy từ `getpwuid` chứ không từ biến `HOME`. Test đặt `account_home` trùng với home **tạm** của nó, nên dù khoá này hỏng thì cũng không ghi gì vào home thật. Trả `Err` và không tạo file log. Nhờ vậy một lần chạy nhầm khi đang phát triển cũng không xoá được gì.
