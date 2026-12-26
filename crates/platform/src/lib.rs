@@ -5,6 +5,8 @@
 #[cfg(target_os = "macos")]
 pub mod macos;
 #[cfg(target_os = "macos")]
+pub mod remover;
+#[cfg(target_os = "macos")]
 pub mod tools;
 
 #[cfg(target_os = "macos")]

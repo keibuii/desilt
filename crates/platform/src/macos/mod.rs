@@ -1,5 +1,6 @@
 //! The ports, as macOS answers them.
 
+pub mod account;
 pub mod apps;
 pub mod bulk;
 pub(crate) mod folders;
@@ -9,6 +10,7 @@ pub mod paths;
 pub mod prechecks;
 pub(crate) mod process;
 pub mod space;
+pub(crate) mod trash;
 
 use std::io;
 
