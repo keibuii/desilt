@@ -12,7 +12,7 @@ use objc2_foundation::{NSFileManager, NSURL};
 /// Only the remover may call this: it holds the lock that keeps debug builds, and so the
 /// tests, out of the user's own Trash.
 pub(crate) fn move_to_trash(path: &Path) -> io::Result<()> {
-    // As a file, also for a folder: the URL of a folder ends in `/`, which follows a link.
+    // `from_file_path` for folders and links too: it writes the path with no `/` at the end.
     let url = NSURL::from_file_path(path)
         .ok_or_else(|| io::Error::other("its name cannot be given to the Trash"))?;
     NSFileManager::defaultManager()

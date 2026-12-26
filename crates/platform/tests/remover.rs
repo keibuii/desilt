@@ -224,11 +224,12 @@ mod tests {
         assert!(message.starts_with("2 entries are left"), "{message}");
         assert!(message.contains("locked-"), "{message}");
         assert!(message.contains("Permission denied"), "{message}");
+        assert!(message.contains("may already be removed"), "{message}");
         assert!(!message.contains('\n'), "{message}");
         home.assert_neighbour_stays();
     }
 
-    /// Puts something else where the cleared cache was, and returns where the cache went.
+    /// Moves the cleared cache away, and returns where it went.
     #[expect(clippy::disallowed_methods, reason = "moves the test's own folder")]
     fn move_away(home: &Home) -> PathBuf {
         let aside = home.home.join("aside");
@@ -279,7 +280,8 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let home = Home::new(temp.path());
         home.cached("plain");
-        let mount = home.cache.join("sub/mounted");
+        // Spelled from `temp.path()`, which the image checks it against.
+        let mount = temp.path().join("home").join(CACHE).join("sub/mounted");
         fs::create_dir_all(&mount).unwrap();
         let cleared = home.cleared();
         let image = ApfsImage::mounted_in("dc-remover-mount", temp, &mount);
