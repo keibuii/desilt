@@ -623,13 +623,13 @@ Vì sao có `no-go-fuzz-inputs`: `go clean -cache` chỉ xoá các thư mục `0
 
 Biến môi trường thêm vào `QUIET`: `GOENV=off`, `GOFLAGS=` (rỗng), `GOTOOLCHAIN=local`, `GOWORK=off`. Để trống `GOFLAGS` mà không có `GOENV=off` thì Go đọc tiếp file cấu hình của người dùng, và một cờ `-modcache` hay `-fuzzcache` ở đó sẽ khiến lệnh dọn xoá nhiều hơn. `GOTOOLCHAIN=local` để Go không tải bản Go khác.
 
-- [ ] **Bước 1: Viết test:**
+- [x] **Bước 1: Viết test:**
   - `check.rs`: hai lệnh của Go được nhận. `go env GOCACHE` đi với `go clean -modcache` bị từ chối ở `action.command.args`, và thông báo nói hai lệnh không đi với nhau. `go clean -cache -modcache`, `go clean -fuzzcache`, `go clean` bị từ chối. `no-go-fuzz-inputs` bắt buộc với build cache và bị cấm với module cache. Thông báo về chương trình lạ liệt kê mỗi tên **một** lần: `uv, npm, pip3, pnpm, go`.
   - `prechecks.rs`: đạt khi không có `fuzz`, khi `fuzz` rỗng; không đạt khi có file trong đó; theo biến `GOCACHE` khi có.
   - `tools.rs`: chương trình được hỏi và chương trình dọn đều thấy đúng bốn biến trên, kể cả khi môi trường của người dùng có `GOFLAGS=-modcache`.
-  - Màn hình: mỗi `Precheck` có câu lý do riêng. Câu của uv giữ nguyên. Câu của Go: `skipped: it holds fuzzing inputs, which Go keeps`. JSON và log vẫn ghi `precheck_failed`.
+  - Màn hình: mỗi `Precheck` có câu lý do riêng. Câu của uv giữ nguyên. Câu của Go: `skipped: it may hold fuzzing inputs, which Go keeps`. JSON và log vẫn ghi `precheck_failed`.
   - `rules.rs`: chương trình giả trả lời theo tham số, để hai luật của cùng một chương trình không ghi đè nhau.
-- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. Thêm `go/pkg/mod` vào `CACHE_FOLDERS`. **Bước 4:** Test qua, bộ kiểm tra. Commit theo từng phần: `core`, `platform`, `cli`, rồi hai luật. Mỗi commit phải tự qua bộ kiểm tra.
+- [x] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. Thêm `go/pkg/mod` vào `CACHE_FOLDERS`. **Bước 4:** Test qua, bộ kiểm tra. Commit theo từng phần: `core`, `platform`, `cli`, rồi hai luật. Mỗi commit phải tự qua bộ kiểm tra.
 
 `must_stay` ít nhất phải có: `go-build-cache`: `go/bin/x`, `go/src/x/main.go`, `go/pkg/mod/x`, `Library/Application Support/go/env`. `go-module-cache`: `go/bin/x`, `go/src/x/main.go`, `go/pkg/sumdb/x`, `Library/Caches/go-build/00/x`.
 
@@ -637,7 +637,7 @@ Máy này không có Go. Không cài. Chỉ dùng chương trình giả.
 
 ### Task 14d: Luật dọn nhẹ cho uv
 
-**Files:** Create: `rules/macos/uv-cache-unused/{rule,fixture}.toml`. Modify: `crates/core/src/rule/types.rs`, `crates/core/src/survey.rs`, và test của chúng
+**Files:** Create: `rules/macos/uv-cache-unused/{rule,fixture}.toml`. Modify: `crates/core/src/rule/{types,check}.rs`, `crates/core/src/survey.rs`, `crates/platform/src/tools.rs`, `crates/platform/src/macos/prechecks.rs` (chỉ chú thích), và test của chúng
 
 **Interfaces:** Consumes: `OWNER_TOOLS` nhiều mục cho một chương trình (Task 14c).
 
@@ -651,6 +651,11 @@ Vì sao vẫn là REBUILD: `uv cache prune` xoá cả môi trường của `uvx`
 
 Hai luật cùng một thư mục: hiện `survey` giữ cả hai với `Overlaps`. Ngoại lệ, và chỉ ngoại lệ này: hai luật `command` của **cùng một chương trình**, tìm thấy **đúng cùng một** đường dẫn, và **đúng một** luật là `partial`. Phần `partial` không được đo nên không có gì bị tính hai lần. Mọi trường hợp khác vẫn là `Overlaps`: khác chương trình, một bên là thư mục con, cả hai `partial`, không bên nào `partial`, hoặc một bên là luật Trash.
 
+- [ ] **Bước 0: Siết lại phần Go,** theo lần kiểm tra Task 14c. Viết test trước, rồi một commit `fix(platform): keep the settings of a Go installation from adding flags`:
+  - `GOFLAGS` trong `QUIET` đổi từ rỗng thành `-n=false`. Khi `GOFLAGS` rỗng, Go đọc tiếp `$GOROOT/go.env` dù đã có `GOENV=off` (đã thử với Go 1.27.5: `-modcache` ở đó vẫn có hiệu lực). `-n=false` là giá trị mặc định của một cờ mà mọi lệnh ở đây đều nhận, nên không đổi gì.
+  - Thêm `GO_TELEMETRY_CHILD=2` vào `QUIET`: không có nó, mỗi ngày một lần `go` có thể chạy ngầm một bản sao của chính nó, bản sao đó sống lâu hơn lệnh dọn và dùng mạng. `2` nghĩa là "không làm gì" trong `golang.org/x/telemetry/start.go`. Đây là biến nội bộ, nên chú thích phải ghi nguồn.
+  - Chú thích của `go_cache` nói thêm: một `GOCACHE` đặt trong `$GOROOT/go.env` cũng không được xét, và hậu quả chỉ là con số "at least" có thể cao hơn thực tế, vì `-cache` không bao giờ xoá `fuzz`.
+  - `check.rs`: `is required for this tool` thành `is required for this command`, vì giờ mỗi lệnh của một chương trình có yêu cầu riêng.
 - [ ] **Bước 1: Viết test** trong `crates/core/tests/survey.rs`: ngoại lệ trên, và **từng** trường hợp vẫn phải bị giữ. Một test nữa: chọn cả hai luật thì kế hoạch có hai bước, và tổng dự kiến bằng đúng phần của `uv-cache`. `rules.rs` (`no_two_rules_overlap`) phải qua với cả bộ luật.
 - [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. **Bước 4:** Test qua, bộ kiểm tra. Hai commit: `feat(core): let a partial cleaning share the folder of a full one` và `feat: add a rule for unused uv cache entries`.
 
