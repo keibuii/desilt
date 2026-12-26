@@ -577,9 +577,9 @@ Bổ sung ngày 2026-12-26, người dùng đã đồng ý. Căn cứ: [nghiên 
 
 | Luật | Nhóm | `location.paths` | `running` | `allow_git` |
 |---|---|---|---|---|
-| `homebrew-cache` | safe | `{user_caches}/Homebrew` | `brew` | `Homebrew keeps its own clones of formula sources here, and nobody works in them` |
+| `homebrew-cache` | safe | `{user_caches}/Homebrew/downloads`, `{user_caches}/Homebrew/api`, `{user_caches}/Homebrew/api-source`, `{user_caches}/Homebrew/bootsnap` | `brew` | không có |
 | `cargo-git` | rebuild | `{home}/.cargo/git/db`, `{home}/.cargo/git/checkouts` | `cargo`, `rust-analyzer` | `Cargo keeps its own clones of Git dependencies here, and nobody works in them` |
-| `gradle-cache` | rebuild | `{home}/.gradle/caches`, `{home}/.gradle/wrapper/dists` | `java`, `Android Studio.app`, `IntelliJ IDEA.app`, `IntelliJ IDEA CE.app` | không có |
+| `gradle-cache` | rebuild | `{home}/.gradle/caches`, `{home}/.gradle/wrapper/dists` | `java`, `studio`, `idea` | không có |
 | `xcode-derived-data` | rebuild | `{home}/Library/Developer/Xcode/DerivedData` | `Xcode.app`, `Xcode-beta.app`, `xcodebuild` | `Xcode keeps its own clones of Swift packages here, and nobody works in them` |
 
 Mọi luật: `action = "trash"`, `verified = "pending"`.
@@ -588,11 +588,11 @@ Mọi luật: `action = "trash"`, `verified = "pending"`.
 |---|---|---|---|---|
 | `homebrew-cache` | `Homebrew downloads` | `Homebrew downloads what it needs again when you install or update` | `Installing the same version again needs a network connection` | `https://github.com/Homebrew/brew/blob/main/Library/Homebrew/cmd/cleanup.rb` |
 | `cargo-git` | `Cargo Git sources` | `Cargo clones them again on the next build` | `The next build takes longer and needs a network connection. A repository that is gone from its server cannot be fetched again` | `https://doc.rust-lang.org/cargo/guide/cargo-home.html` |
-| `gradle-cache` | `Gradle caches` | `Gradle downloads or builds it again on the next build` | `The next build of every project takes much longer and needs a network connection` | `https://docs.gradle.org/current/userguide/directory_layout.html` |
-| `xcode-derived-data` | `Xcode derived data` | `Xcode builds and indexes each project again when you open it` | `The next build of every project takes much longer. Logs and test results of past runs are gone` | `https://developer.apple.com/documentation/xcode-release-notes/xcode-26-release-notes` |
+| `gradle-cache` | `Gradle caches` | `Gradle downloads or builds it again on the next build` | `The next build of every project takes much longer and needs a network connection. A dependency that is gone from its server cannot be fetched again` | `https://docs.gradle.org/current/userguide/directory_layout.html` |
+| `xcode-derived-data` | `Xcode derived data` | `Xcode indexes a project again when you open it, and builds it again when you build` | `The next build of every project takes much longer, and needs a network connection if it uses Swift packages. Logs and test results of past runs, and packages that are gone from their server, do not come back` | `https://developer.apple.com/documentation/xcode-release-notes/xcode-26-release-notes` |
 
 `must_stay` ít nhất phải có:
-- `homebrew-cache`: `Library/Logs/Homebrew/x`, `Library/Caches/Homebrew-other/x`.
+- `homebrew-cache`: `Library/Caches/Homebrew/Backup/bin/x`, `Library/Logs/Homebrew/x`, `Library/Caches/Homebrew-other/x`. Khi cài đè, Homebrew cất file có sẵn của người dùng vào `Backup` (`formula_installer.rb`), nên không được dọn cả thư mục.
 - `cargo-git`: mọi mục `must_stay` của `cargo-registry` trừ hai mục `.cargo/git/*`, thêm `.cargo/registry/cache/x`, `.cargo/registry/src/x`, `.cargo/git/x`.
 - `gradle-cache`: `.gradle/gradle.properties`, `.gradle/init.d/x.gradle`, `.gradle/jdks/x/bin/java`, `.gradle/daemon/9.6.1/x.log`, `.gradle/native/x`, `.gradle/wrapper/x`, `.m2/repository/x`.
 - `xcode-derived-data`: `Library/Developer/Xcode/Archives/x`, `Library/Developer/Xcode/UserData/x`, `Library/Developer/Xcode/iOS DeviceSupport/x`, `Library/Developer/CoreSimulator/Devices/x`.

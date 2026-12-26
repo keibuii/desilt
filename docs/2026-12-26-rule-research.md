@@ -17,7 +17,7 @@ Mọi luật mới bắt đầu với `verified = "pending"`: hiện trong `scan
 
 | Luật | Chỗ dọn | Nhóm | Cách xoá | Căn cứ |
 |---|---|---|---|---|
-| Homebrew | `~/Library/Caches/Homebrew` | SAFE | Trash | Hướng dẫn của [`brew cleanup`](https://github.com/Homebrew/brew/blob/main/Library/Homebrew/cmd/cleanup.rb): muốn xoá hết thì `rm -rf "$(brew --cache)"` |
+| Homebrew | `downloads`, `api`, `api-source`, `bootsnap` trong `~/Library/Caches/Homebrew` | SAFE | Trash | Hướng dẫn của [`brew cleanup`](https://github.com/Homebrew/brew/blob/main/Library/Homebrew/cmd/cleanup.rb): muốn xoá hết thì `rm -rf "$(brew --cache)"` |
 | Cargo git | `~/.cargo/git/db`, `~/.cargo/git/checkouts` | REBUILD | Trash | [Cargo](https://doc.rust-lang.org/cargo/guide/cargo-home.html): "you can always remove any part of the cache" |
 | Gradle | `~/.gradle/caches`, `~/.gradle/wrapper/dists` | REBUILD | Trash | [Gradle](https://docs.gradle.org/current/userguide/directory_layout.html) tự dọn hai chỗ này và đánh dấu chúng là cache bằng `CACHEDIR.TAG` |
 | Xcode DerivedData | `~/Library/Developer/Xcode/DerivedData` | REBUILD | Trash | [Ghi chú phát hành Xcode 26](https://developer.apple.com/documentation/xcode-release-notes/xcode-26-release-notes): "Clean out the DerivedData for the project" |
@@ -27,12 +27,13 @@ Mọi luật mới bắt đầu với `verified = "pending"`: hiện trong `scan
 Điểm phải cẩn thận:
 
 - **Homebrew: không dùng `brew cleanup`.** Lệnh đó gỡ luôn các phiên bản cũ của phần mềm đã cài, tức là nhiều hơn cache.
+- **Homebrew: cũng không dọn cả thư mục,** dù chính Homebrew gợi ý `rm -rf`. Khi cài đè, nó cất file có sẵn của người dùng vào thư mục con `Backup` ở đó ([mã nguồn](https://github.com/Homebrew/brew/blob/main/Library/Homebrew/formula_installer.rb)).
 - **Cargo git** chứa bản sao Git, nên luật phải khai báo `allow_git`. Nếu repo gốc trên mạng đã bị xoá thì không tải lại được, vì vậy xếp vào REBUILD.
 - **Gradle:** không bao giờ dọn cả `~/.gradle`. Ở đó còn `gradle.properties` (thường có mật khẩu, khoá ký), `init.d` và `jdks`. Tài liệu Gradle không nói thẳng "xoá tay cả `caches` được", chỉ xoá mẫu [`build-cache-*`](https://docs.gradle.org/current/userguide/build_cache_performance.html). Vì vậy cần thử kỹ trên máy ảo, và phải chặn khi Gradle daemon đang chạy.
 - **Xcode:** câu của Apple nói về một dự án cụ thể khi gặp lỗi, không phải lời khuyên dọn định kỳ. Không đụng `Archives` nằm ngay bên cạnh. Trong DerivedData có bản sao Git của các gói, nên cũng cần `allow_git`.
-- **Go:** file trong module cache là chỉ đọc nên phải dùng lệnh của Go. Biến `GOFLAGS` của người dùng có thể thêm cờ khác vào lệnh, nên phải đặt nó thành rỗng khi chạy. `go clean -cache` giữ lại dữ liệu fuzz (đã xem trong [mã nguồn](https://github.com/golang/go/blob/master/src/cmd/go/internal/clean/clean.go)).
+- **Go:** file trong module cache là chỉ đọc nên phải dùng lệnh của Go. Biến `GOFLAGS` của người dùng có thể thêm cờ khác vào lệnh, nên phải đặt nó thành rỗng khi chạy, kèm `GOENV=off` để Go không đọc tiếp file cấu hình. `go clean -cache` giữ lại dữ liệu fuzz, nên khi có dữ liệu đó thì mục này chỉ hiển thị (đã xem trong [mã nguồn](https://github.com/golang/go/blob/master/src/cmd/go/internal/clean/clean.go)).
 
-**uv:** luật hiện tại xoá cả cache bằng `uv cache clean`. [Tài liệu uv](https://docs.astral.sh/uv/concepts/cache/) có `uv cache prune`, chỉ bỏ phần không còn dùng và "safe to run periodically". Đề xuất thêm nó thành luật riêng, để luật cũ cho ai muốn xoá hết. Nhược điểm: không biết trước sẽ lấy lại được bao nhiêu, giống pnpm.
+**uv:** luật `uv-cache` xoá cả cache bằng `uv cache clean`. [Tài liệu uv](https://docs.astral.sh/uv/concepts/cache/) có `uv cache prune`, chỉ bỏ phần không còn dùng và "safe to run periodically". Đề xuất thêm nó thành luật riêng, để luật cũ cho ai muốn xoá hết. Nhược điểm: không biết trước sẽ lấy lại được bao nhiêu, giống pnpm. Nó vẫn thuộc nhóm REBUILD: theo [mã nguồn](https://github.com/astral-sh/uv/blob/main/crates/uv-cache/src/lib.rs), nó xoá cả môi trường của `uvx` và các gói mà trong cache không còn gì trỏ tới.
 
 ## 3. Đợt hai
 
