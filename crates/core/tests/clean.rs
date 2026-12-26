@@ -9,13 +9,31 @@ use desilt_core::clean::{Status, execute};
 use desilt_core::guard::Refusal;
 use desilt_core::plan::{Operation, Plan, Removal, build, preselected};
 use desilt_core::ports::{Measurement, PortError};
-use desilt_core::rule::{Precheck, Rule, RuleId, Tier, Verified};
+use desilt_core::rule::{Action, OwnerCommand, Precheck, Rule, RuleId, Tier, Verified};
 use desilt_core::survey::{Hold, Survey, survey};
 use desilt_core::usage::{Bytes, CloneInfo, FileRecord, Reclaimable, Usage};
 use support::{
     Call, Fakes, cache, facts, measurement, npm_rule, pnpm_rule, policy, trash_rule, unverified,
     uv_rule,
 };
+
+/// What a test about cleaning has to hold for, whichever way the user chose.
+const BOTH: [Removal; 2] = [Removal::Trash, Removal::Permanent];
+
+fn command_of(rule: &Rule) -> OwnerCommand {
+    let Action::Command { command, .. } = &rule.action else {
+        panic!("{} does not clean with a command", rule.id.0);
+    };
+    command.clone()
+}
+
+/// The call that removes this folder of a trash rule.
+fn taken(removal: Removal, path: PathBuf) -> Call {
+    match removal {
+        Removal::Trash => Call::Trash(path),
+        Removal::Permanent => Call::Delete(path),
+    }
+}
 
 fn scanned(fakes: &Fakes, rules: &[Rule]) -> Survey {
     survey(rules, &policy(), &fakes.read(), &mut |_| {})
@@ -68,10 +86,10 @@ fn refused(refusal: Refusal) -> Status {
 }
 
 /// Cleans one rule after `change` has altered the Mac since the scan.
-fn after_scan(rule: Rule, change: impl FnOnce(&mut Fakes)) -> (Status, Fakes) {
-    let rules = [rule];
+fn after_scan(rule: &Rule, removal: Removal, change: impl FnOnce(&mut Fakes)) -> (Status, Fakes) {
+    let rules = [rule.clone()];
     let mut fakes = found(&rules);
-    let plan = planned(&fakes, &rules, Removal::Trash);
+    let plan = planned(&fakes, &rules, removal);
     change(&mut fakes);
     let mut statuses = run(&fakes, plan);
     assert_eq!(statuses.len(), 1);
@@ -79,21 +97,25 @@ fn after_scan(rule: Rule, change: impl FnOnce(&mut Fakes)) -> (Status, Fakes) {
 }
 
 /// The step was skipped before it was logged, and nothing was removed.
-fn assert_skipped_early(rule: Rule, change: impl FnOnce(&mut Fakes), expected: Status) {
-    let (status, fakes) = after_scan(rule, change);
-    assert_eq!(status, expected);
-    assert!(removals(&fakes).is_empty());
-    assert!(logged(&fakes).is_empty());
+fn assert_skipped_early(rule: Rule, change: impl Fn(&mut Fakes), expected: Status) {
+    for removal in BOTH {
+        let (status, fakes) = after_scan(&rule, removal, &change);
+        assert_eq!(status, expected);
+        assert!(removals(&fakes).is_empty());
+        assert!(logged(&fakes).is_empty());
+    }
 }
 
 /// The step was logged, refused right before removal, and logged as ended.
-fn assert_refused_late(rule: Rule, change: impl FnOnce(&mut Fakes), expected: Status) {
+fn assert_refused_late(rule: Rule, change: impl Fn(&mut Fakes), expected: Status) {
     let path = cache(&rule.id.0);
-    let (status, fakes) = after_scan(rule, change);
-    assert_eq!(status, expected);
-    assert!(removals(&fakes).is_empty());
-    let ended = Call::Finished(path.clone(), expected);
-    assert_eq!(logged(&fakes), [Call::Started(path), ended]);
+    for removal in BOTH {
+        let (status, fakes) = after_scan(&rule, removal, &change);
+        assert_eq!(status, expected);
+        assert!(removals(&fakes).is_empty());
+        let ended = Call::Finished(path.clone(), expected.clone());
+        assert_eq!(logged(&fakes), [Call::Started(path.clone()), ended]);
+    }
 }
 
 fn planned_paths(plan: &Plan) -> Vec<PathBuf> {
@@ -199,6 +221,25 @@ fn a_held_item_never_enters_a_plan() {
     assert_eq!(plan.expected, frees(1_000_000));
 }
 
+#[test]
+fn an_item_held_for_one_of_its_folders_keeps_the_others_out_of_a_plan() {
+    let rules = [trash_rule("a"), trash_rule("b"), trash_rule("c")];
+    let mut fakes = Fakes::new();
+    fakes.finds(&rules[0], &[cache("own"), cache("shared")]);
+    fakes.finds(&rules[1], &[cache("shared")]);
+    fakes.finds(&rules[2], &[cache("c")]);
+    fakes.answers_running(&rules[2], Ok(true));
+    let survey = scanned(&fakes, &rules);
+    let overlaps = Hold::Overlaps(rules[1].id.clone());
+    assert_eq!(survey.items[0].hold, Some(overlaps));
+    assert_eq!(survey.items[0].targets.len(), 1);
+    assert_eq!(survey.items[2].targets.len(), 1);
+
+    let plan = build(&survey, &ids(&rules), Removal::Permanent);
+
+    assert!(plan.steps.is_empty());
+}
+
 /// One of two clones of 100 bytes, which only removing both frees.
 fn half_of_a_clone_group(inode: u64) -> Measurement {
     let mut usage = Usage::default();
@@ -255,10 +296,7 @@ fn permanent_changes_trash_but_not_owner_commands() {
         let steps = plan.steps.into_iter();
         steps.map(|step| step.operation).collect::<Vec<_>>()
     };
-    let desilt_core::rule::Action::Command { command, .. } = &rules[1].action else {
-        panic!("npm cleans with its command");
-    };
-    let npm = || Operation::Command(command.clone());
+    let npm = || Operation::Command(command_of(&rules[1]));
 
     assert_eq!(operations(Removal::Trash), [Operation::Trash, npm()]);
     assert_eq!(operations(Removal::Permanent), [Operation::Delete, npm()]);
@@ -267,14 +305,9 @@ fn permanent_changes_trash_but_not_owner_commands() {
 #[test]
 fn removes_each_folder_the_way_its_step_says() {
     let rules = [trash_rule("a"), npm_rule()];
-    let desilt_core::rule::Action::Command { command, .. } = &rules[1].action else {
-        panic!("npm cleans with its command");
-    };
-    let npm = Call::Run(command.clone(), cache("npm-cache"));
-    for (removal, first) in [
-        (Removal::Trash, Call::Trash(cache("a"))),
-        (Removal::Permanent, Call::Delete(cache("a"))),
-    ] {
+    let npm = Call::Run(command_of(&rules[1]), cache("npm-cache"));
+    for removal in BOTH {
+        let first = taken(removal, cache("a"));
         let fakes = found(&rules);
         let plan = planned(&fakes, &rules, removal);
 
@@ -295,32 +328,35 @@ fn removes_each_folder_the_way_its_step_says() {
 }
 
 /// The calls of cleaning one rule.
-fn calls_of(rule: Rule) -> Vec<Call> {
-    let (status, fakes) = after_scan(rule, |_| {});
+fn calls_of(rule: &Rule, removal: Removal) -> Vec<Call> {
+    let (status, fakes) = after_scan(rule, removal, |_| {});
     assert_eq!(status, Status::Done);
     fakes.calls()
 }
 
-#[test]
-fn checks_the_path_after_writing_the_log_and_right_before_removal() {
-    let rule = trash_rule("a");
-    let path = cache("a");
-    let expected = [
+/// Every call for one folder of a trash rule, in order.
+fn calls_for_a_folder(rule: &Rule, removal: Removal, path: PathBuf) -> [Call; 7] {
+    [
         Call::Measure(path.clone()),
         Call::AnyRunning(rule.safety.running.clone()),
         Call::AnyRunningFrom(vec![path.clone()]),
         Call::Started(path.clone()),
         Call::Facts(path.clone()),
-        Call::Trash(path.clone()),
+        taken(removal, path.clone()),
         Call::Finished(path, Status::Done),
-    ];
-    assert_eq!(calls_of(rule), expected);
+    ]
+}
+
+#[test]
+fn checks_the_path_after_writing_the_log_and_right_before_removal() {
+    let rule = trash_rule("a");
+    for removal in BOTH {
+        let expected = calls_for_a_folder(&rule, removal, cache("a"));
+        assert_eq!(calls_of(&rule, removal), expected);
+    }
 
     let rule = uv_rule();
     let path = cache("uv-cache");
-    let desilt_core::rule::Action::Command { command, .. } = rule.action.clone() else {
-        panic!("uv cleans with its command");
-    };
     let expected = [
         Call::Passes(Precheck::UvLinkModeNotSymlink),
         Call::AnyRunning(rule.safety.running.clone()),
@@ -328,25 +364,44 @@ fn checks_the_path_after_writing_the_log_and_right_before_removal() {
         Call::Locate(rule.location.clone()),
         Call::Started(path.clone()),
         Call::Facts(path.clone()),
-        Call::Run(command, path.clone()),
+        Call::Run(command_of(&rule), path.clone()),
         Call::Finished(path, Status::Done),
     ];
-    assert_eq!(calls_of(rule), expected);
+    for removal in BOTH {
+        assert_eq!(calls_of(&rule, removal), expected);
+    }
+}
+
+#[test]
+fn checks_each_folder_right_before_its_own_removal() {
+    let rule = trash_rule("a");
+    for removal in BOTH {
+        let mut fakes = Fakes::new();
+        fakes.finds(&rule, &[cache("x"), cache("y")]);
+        let plan = planned(&fakes, std::slice::from_ref(&rule), removal);
+
+        run(&fakes, plan);
+
+        let folder = |name| calls_for_a_folder(&rule, removal, cache(name));
+        assert_eq!(fakes.calls(), [folder("x"), folder("y")].concat());
+    }
 }
 
 #[test]
 fn walks_a_folder_again_only_when_a_repository_would_hold_it() {
-    let measures = |rule: Rule| {
-        let calls = calls_of(rule);
-        calls.iter().any(|call| matches!(call, Call::Measure(_)))
-    };
     let mut allowed = trash_rule("a");
     allowed.safety.allow_git = Some("It clones dependencies here".to_owned());
 
-    assert!(measures(trash_rule("a")));
-    assert!(!measures(allowed));
-    assert!(!measures(npm_rule()));
-    assert!(!measures(pnpm_rule()));
+    for removal in BOTH {
+        let measures = |rule: &Rule| {
+            let calls = calls_of(rule, removal);
+            calls.iter().any(|call| matches!(call, Call::Measure(_)))
+        };
+        assert!(measures(&trash_rule("a")));
+        assert!(!measures(&allowed));
+        assert!(!measures(&npm_rule()));
+        assert!(!measures(&pnpm_rule()));
+    }
 }
 
 #[test]
@@ -383,7 +438,7 @@ fn skips_a_path_that_cannot_be_read_right_before_removal() {
     ];
     for (error, expected) in cases {
         let change = |fakes: &mut Fakes| {
-            fakes.disk.facts.insert(cache("a"), Err(error));
+            fakes.disk.facts.insert(cache("a"), Err(error.clone()));
         };
         assert_refused_late(trash_rule("a"), change, expected);
     }
@@ -393,7 +448,9 @@ fn skips_a_path_that_cannot_be_read_right_before_removal() {
 fn skips_an_app_opened_after_the_scan() {
     for answer in [Ok(true), Err(PortError::Denied)] {
         let rule = trash_rule("a");
-        let opened = |fakes: &mut Fakes| fakes.answers_running(&trash_rule("a"), answer);
+        let opened = |fakes: &mut Fakes| {
+            fakes.answers_running(&trash_rule("a"), answer.clone());
+        };
         assert_skipped_early(rule, opened, skipped(Hold::AppRunning));
     }
 }
@@ -410,22 +467,32 @@ fn skips_a_program_started_from_the_cache_after_the_scan() {
 
 #[test]
 fn skips_a_precheck_that_no_longer_passes() {
+    // No rule file may give a trash rule a precheck, but only trash rules are ever deleted.
+    let mut checked = trash_rule("a");
+    checked.safety.precheck = Some(Precheck::UvLinkModeNotSymlink);
     for answer in [Ok(false), Err(PortError::Denied)] {
-        let change = |fakes: &mut Fakes| fakes.system.precheck = Some(answer);
-        assert_skipped_early(uv_rule(), change, skipped(Hold::PrecheckFailed));
+        for rule in [uv_rule(), checked.clone()] {
+            let change = |fakes: &mut Fakes| fakes.system.precheck = Some(answer.clone());
+            assert_skipped_early(rule, change, skipped(Hold::PrecheckFailed));
+        }
     }
 }
 
 #[test]
 fn skips_a_step_of_a_rule_that_is_not_verified() {
     let rules = [trash_rule("a")];
-    let fakes = found(&rules);
-    let mut plan = planned(&fakes, &rules, Removal::Permanent);
-    plan.steps[0].rule.evidence.verified = Verified::Pending;
+    for removal in BOTH {
+        let fakes = found(&rules);
+        let mut survey = scanned(&fakes, &rules);
+        // Changed by hand, as the survey itself would hold such a rule.
+        survey.items[0].rule.evidence.verified = Verified::Pending;
+        let plan = build(&survey, &ids(&rules), removal);
+        fakes.forget_calls();
 
-    assert_eq!(run(&fakes, plan), [skipped(Hold::NotVerified)]);
-    assert!(removals(&fakes).is_empty());
-    assert!(logged(&fakes).is_empty());
+        assert_eq!(run(&fakes, plan), [skipped(Hold::NotVerified)]);
+        assert!(removals(&fakes).is_empty());
+        assert!(logged(&fakes).is_empty());
+    }
 }
 
 #[test]
@@ -452,7 +519,7 @@ fn skips_a_repository_made_after_the_scan() {
     ];
     for (found, expected) in cases {
         let change = |fakes: &mut Fakes| {
-            fakes.disk.measurements.insert(cache("a"), found);
+            fakes.disk.measurements.insert(cache("a"), found.clone());
         };
         assert_skipped_early(trash_rule("a"), change, expected);
     }
@@ -468,7 +535,7 @@ fn skips_a_tool_that_now_names_another_folder() {
     let path = cache("npm-cache");
     let expected = refused(Refusal::ChangedSinceScan);
 
-    let (status, fakes) = after_scan(npm_rule(), moved);
+    let (status, fakes) = after_scan(&npm_rule(), Removal::Trash, moved);
 
     assert_eq!(status, expected);
     assert!(removals(&fakes).is_empty());
@@ -498,7 +565,7 @@ fn skips_a_tool_that_does_not_name_exactly_one_folder() {
         ),
     ];
     for (answer, expected) in cases {
-        let change = |fakes: &mut Fakes| fakes.relocates(&npm_rule(), answer);
+        let change = |fakes: &mut Fakes| fakes.relocates(&npm_rule(), answer.clone());
         assert_skipped_early(npm_rule(), change, expected);
     }
 }
@@ -506,18 +573,20 @@ fn skips_a_tool_that_does_not_name_exactly_one_folder() {
 #[test]
 fn removes_nothing_when_the_log_cannot_be_written() {
     let rules = [trash_rule("a"), npm_rule()];
-    let mut fakes = found(&rules);
-    let plan = planned(&fakes, &rules, Removal::Permanent);
     let full = PortError::Other("disk full".to_owned());
-    fakes.system.log = Err(full.clone());
+    for removal in BOTH {
+        let mut fakes = found(&rules);
+        let plan = planned(&fakes, &rules, removal);
+        fakes.system.log = Err(full.clone());
 
-    let statuses = run(&fakes, plan);
+        let statuses = run(&fakes, plan);
 
-    let failed = Status::Failed(full);
-    assert_eq!(statuses, [failed.clone(), failed]);
-    assert!(removals(&fakes).is_empty());
-    let started = ["a", "npm-cache"].map(|name| Call::Started(cache(name)));
-    assert_eq!(logged(&fakes), started);
+        let failed = Status::Failed(full.clone());
+        assert_eq!(statuses, [failed.clone(), failed]);
+        assert!(removals(&fakes).is_empty());
+        let started = ["a", "npm-cache"].map(|name| Call::Started(cache(name)));
+        assert_eq!(logged(&fakes), started);
+    }
 }
 
 #[test]
