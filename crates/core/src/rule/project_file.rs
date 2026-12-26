@@ -1,0 +1,455 @@
+//! The format of a project rule file.
+//!
+//! `build.rs` compiles this file too, so it uses its siblings through `super` and nothing else
+//! from this crate.
+
+use serde::Deserialize;
+
+use super::check::{
+    RuleError, check_identity, check_source, read_verified, refuse, require_entries, require_text,
+};
+use super::pattern::find_name_problem;
+use super::project::{FolderSigns, Known, ProjectRule, ProjectText, Recipe, Sign, SignKind};
+use super::types::{Evidence, RuleId};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, expecting = "a project rule file")]
+struct RawRule {
+    id: String,
+    folder: RawFolder,
+    safety: RawSafety,
+    text: RawText,
+    #[serde(default)]
+    again: Vec<RawRecipe>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, expecting = "a `[folder]` table")]
+struct RawFolder {
+    names: Vec<String>,
+    #[serde(default)]
+    beside: Vec<Vec<String>>,
+    #[serde(default)]
+    marks: Vec<String>,
+    known: Option<Vec<String>>,
+    known_folders_with: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, expecting = "a `[safety]` table")]
+struct RawSafety {
+    #[serde(deserialize_with = "super::file::read_running")]
+    running: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, expecting = "a `[text]` table")]
+struct RawText {
+    name: String,
+    made_by: String,
+    recreated_by: String,
+    cost: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, expecting = "an `[[again]]` table")]
+struct RawRecipe {
+    command: String,
+    file: Option<String>,
+    mark: Option<String>,
+    source: String,
+    verified: String,
+}
+
+/// Reads the project rule file found in `folder`, and refuses it unless every check passes.
+pub fn parse_project(folder: &str, toml: &str) -> Result<ProjectRule, RuleError> {
+    let raw: RawRule = toml::from_str(toml)?;
+    check_identity(folder, &raw.id)?;
+    Ok(ProjectRule {
+        id: RuleId(raw.id),
+        folder: read_folder(raw.folder)?,
+        running: require_entries("safety.running", raw.safety.running)?,
+        text: read_text(raw.text)?,
+        again: read_recipes(raw.again)?,
+    })
+}
+
+fn read_folder(raw: RawFolder) -> Result<FolderSigns, RuleError> {
+    let names = require_entries("folder.names", raw.names)?;
+    let names = names.into_iter();
+    Ok(FolderSigns {
+        names: names
+            .map(|name| check_plain_name("folder.names", name))
+            .collect::<Result<_, _>>()?,
+        beside: read_beside(raw.beside)?,
+        marks: read_inside("folder.marks", raw.marks)?,
+        known: read_known(raw.known, raw.known_folders_with)?,
+    })
+}
+
+fn read_beside(groups: Vec<Vec<String>>) -> Result<Vec<Vec<Sign>>, RuleError> {
+    let read_group = |group: Vec<String>| {
+        if group.is_empty() {
+            let reason = "has an empty group, which nothing beside a folder could satisfy";
+            return Err(refuse("folder.beside", reason));
+        }
+        let signs = group.into_iter();
+        signs.map(|sign| read_sign("folder.beside", sign)).collect()
+    };
+    groups.into_iter().map(read_group).collect()
+}
+
+/// Signs for what is inside the folder, where there is no parent to name.
+fn read_inside(field: &'static str, texts: Vec<String>) -> Result<Vec<Sign>, RuleError> {
+    let read = |text| {
+        let sign = read_sign(field, text)?;
+        if sign.within.is_some() {
+            let reason = "may not name a parent folder: only `beside` can";
+            return Err(refuse(field, reason));
+        }
+        Ok(sign)
+    };
+    texts.into_iter().map(read).collect()
+}
+
+/// `name` is a file, `name/` a folder, and `parent/name` is beside only in a folder so called.
+fn read_sign(field: &'static str, text: String) -> Result<Sign, RuleError> {
+    let text = require_text(field, text)?;
+    let (path, kind) = match text.strip_suffix('/') {
+        Some(path) => (path, SignKind::Folder),
+        None => (text.as_str(), SignKind::File),
+    };
+    let (within, pattern) = match path.split_once('/') {
+        Some((within, pattern)) => (Some(within.to_owned()), pattern),
+        None => (None, path),
+    };
+    check_level(field, pattern)?;
+    Ok(Sign {
+        within: within
+            .map(|name| check_plain_name(field, name))
+            .transpose()?,
+        pattern: pattern.to_owned(),
+        kind,
+    })
+}
+
+/// One level of a pattern, held to what `location.paths` allows.
+fn check_level(field: &'static str, level: &str) -> Result<(), RuleError> {
+    let problem = if level.contains('/') {
+        Some("only one parent folder may be named")
+    } else {
+        find_name_problem(level)
+    };
+    match problem {
+        None => Ok(()),
+        Some(problem) => Err(refuse(field, format!("has {level:?}: {problem}"))),
+    }
+}
+
+/// A name that stands for itself only.
+fn check_plain_name(field: &'static str, name: String) -> Result<String, RuleError> {
+    let name = require_text(field, name)?;
+    if name.contains(['/', '*']) {
+        let reason = format!("has {name:?}: a plain name may not contain `/` or `*`");
+        return Err(refuse(field, reason));
+    }
+    check_level(field, &name)?;
+    Ok(name)
+}
+
+fn read_known(
+    entries: Option<Vec<String>>,
+    folders_with: Option<Vec<String>>,
+) -> Result<Option<Known>, RuleError> {
+    let Some(entries) = entries else {
+        return match folders_with {
+            None => Ok(None),
+            Some(_) => Err(refuse(
+                "folder.known_folders_with",
+                "needs `known`: without it anything may be in the folder",
+            )),
+        };
+    };
+    Ok(Some(Known {
+        entries: read_inside("folder.known", entries)?,
+        folders_with: read_inside(
+            "folder.known_folders_with",
+            folders_with.unwrap_or_default(),
+        )?,
+    }))
+}
+
+fn read_text(raw: RawText) -> Result<ProjectText, RuleError> {
+    Ok(ProjectText {
+        name: require_text("text.name", raw.name)?,
+        made_by: require_text("text.made_by", raw.made_by)?,
+        recreated_by: require_text("text.recreated_by", raw.recreated_by)?,
+        cost: require_text("text.cost", raw.cost)?,
+    })
+}
+
+fn read_recipes(raw: Vec<RawRecipe>) -> Result<Vec<Recipe>, RuleError> {
+    if raw.is_empty() {
+        let reason = "needs at least one `[[again]]` table: a way to make the folder again";
+        return Err(refuse("again", reason));
+    }
+    let mut recipes: Vec<Recipe> = Vec::new();
+    for raw in raw {
+        let recipe = read_recipe(raw)?;
+        let same = |other: &Recipe| other.file == recipe.file && other.mark == recipe.mark;
+        if recipes.iter().any(same) {
+            let reason = "has two tables with the same `file` and `mark`";
+            return Err(refuse("again", reason));
+        }
+        recipes.push(recipe);
+    }
+    Ok(recipes)
+}
+
+fn read_recipe(raw: RawRecipe) -> Result<Recipe, RuleError> {
+    let name = |field, value: Option<String>| {
+        value
+            .map(|value| check_plain_name(field, value))
+            .transpose()
+    };
+    check_source("again.source", &raw.source)?;
+    Ok(Recipe {
+        command: require_text("again.command", raw.command)?,
+        file: name("again.file", raw.file)?,
+        mark: name("again.mark", raw.mark)?,
+        evidence: Evidence {
+            verified: read_verified("again.verified", raw.verified)?,
+            source: raw.source,
+        },
+    })
+}
+
+/// The project rule file that the tests of this module change.
+#[cfg(test)]
+mod samples {
+    use super::parse_project;
+
+    pub const PROJECT: &str = r#"
+id = "cargo-target"
+
+[folder]
+names = ["target"]
+beside = [["Cargo.toml"], ["app/", "project/build.properties"]]
+marks = ["CACHEDIR.TAG"]
+known = ["debug/", "scala-*"]
+known_folders_with = [".cargo-lock"]
+
+[safety]
+running = ["cargo"]
+
+[text]
+name = "Cargo build folder"
+made_by = "Cargo"
+recreated_by = "Cargo builds it again"
+cost = "The next build takes longer"
+
+[[again]]
+command = "cargo build"
+source = "https://doc.rust-lang.org/cargo/commands/cargo-clean.html"
+verified = "pending"
+
+[[again]]
+command = "cargo fetch"
+file = "Cargo.lock"
+mark = "CACHEDIR.TAG"
+source = "https://doc.rust-lang.org/cargo/commands/cargo-fetch.html"
+verified = "cargo 1.100, macOS 27, 2026-12-27"
+"#;
+
+    pub fn changed(from: &str, to: &str) -> String {
+        assert!(PROJECT.contains(from), "the sample has no {from:?}");
+        PROJECT.replacen(from, to, 1)
+    }
+
+    /// Every change must be refused with a message that names `field`.
+    pub fn assert_refused(field: &str, changes: &[(&str, &str)]) {
+        for (from, to) in changes {
+            match parse_project("cargo-target", &changed(from, to)) {
+                Ok(_) => panic!("accepted after changing {from:?} to {to:?}"),
+                Err(error) => {
+                    let message = error.to_string();
+                    assert!(message.contains(field), "{to:?} gave: {message}");
+                    assert!(!message.contains("Raw"), "{to:?} gave: {message}");
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::types::Verified;
+    use super::samples::{PROJECT, assert_refused, changed};
+    use super::*;
+
+    const NAMES: &str = "names = [\"target\"]";
+
+    fn sign(within: Option<&str>, pattern: &str, kind: SignKind) -> Sign {
+        Sign {
+            within: within.map(str::to_owned),
+            pattern: pattern.to_owned(),
+            kind,
+        }
+    }
+
+    fn file(pattern: &str) -> Sign {
+        sign(None, pattern, SignKind::File)
+    }
+
+    #[test]
+    fn reads_every_field() {
+        let rule = parse_project("cargo-target", PROJECT).unwrap();
+
+        assert_eq!(rule.id, RuleId("cargo-target".to_owned()));
+        let beside = vec![
+            vec![file("Cargo.toml")],
+            vec![
+                sign(None, "app", SignKind::Folder),
+                sign(Some("project"), "build.properties", SignKind::File),
+            ],
+        ];
+        let known = Known {
+            entries: vec![sign(None, "debug", SignKind::Folder), file("scala-*")],
+            folders_with: vec![file(".cargo-lock")],
+        };
+        let folder = FolderSigns {
+            names: vec!["target".to_owned()],
+            beside,
+            marks: vec![file("CACHEDIR.TAG")],
+            known: Some(known),
+        };
+        assert_eq!(rule.folder, folder);
+        assert_eq!(rule.running, ["cargo"]);
+        let text = ProjectText {
+            name: "Cargo build folder".to_owned(),
+            made_by: "Cargo".to_owned(),
+            recreated_by: "Cargo builds it again".to_owned(),
+            cost: "The next build takes longer".to_owned(),
+        };
+        assert_eq!(rule.text, text);
+    }
+
+    #[test]
+    fn reads_every_way_to_make_the_folder_again() {
+        let rule = parse_project("cargo-target", PROJECT).unwrap();
+
+        let [plain, locked] = &rule.again[..] else {
+            panic!("{:?}", rule.again);
+        };
+        assert_eq!(plain.command, "cargo build");
+        assert_eq!((&plain.file, &plain.mark), (&None, &None));
+        assert_eq!(plain.evidence.verified, Verified::Pending);
+        assert_eq!(locked.file.as_deref(), Some("Cargo.lock"));
+        assert_eq!(locked.mark.as_deref(), Some("CACHEDIR.TAG"));
+        let tried = "cargo 1.100, macOS 27, 2026-12-27".to_owned();
+        assert_eq!(locked.evidence.verified, Verified::On(tried));
+    }
+
+    #[test]
+    fn a_folder_without_known_may_hold_anything() {
+        let toml = changed("known = [\"debug/\", \"scala-*\"]\n", "");
+        let toml = toml.replacen("known_folders_with = [\".cargo-lock\"]\n", "", 1);
+
+        let rule = parse_project("cargo-target", &toml).unwrap();
+
+        assert_eq!(rule.folder.known, None);
+    }
+
+    #[test]
+    fn refuses_an_unknown_field() {
+        assert_refused("colour", &[("id =", "colour = 1\nid =")]);
+        assert_refused("os", &[("id =", "os = \"macos\"\nid =")]);
+        assert_refused("colour", &[("names =", "colour = 1\nnames =")]);
+        assert_refused("colour", &[("running =", "colour = 1\nrunning =")]);
+        assert_refused("colour", &[("made_by =", "colour = 1\nmade_by =")]);
+        assert_refused("colour", &[("command =", "colour = 1\ncommand =")]);
+    }
+
+    #[test]
+    fn refuses_an_id_that_is_not_the_folder_name() {
+        assert_refused("id", &[("\"cargo-target\"", "\"cargo\"")]);
+    }
+
+    #[test]
+    fn refuses_a_rule_without_a_way_to_make_it_again() {
+        let recipes = PROJECT.find("[[again]]").unwrap();
+        let without = &PROJECT[..recipes];
+
+        for toml in [without.to_owned(), format!("again = []\n{without}")] {
+            let message = parse_project("cargo-target", &toml)
+                .unwrap_err()
+                .to_string();
+            assert!(message.contains("`again`"), "{message}");
+        }
+    }
+
+    #[test]
+    fn refuses_an_empty_list_of_names() {
+        assert_refused("folder.names", &[(NAMES, "names = []")]);
+    }
+
+    #[test]
+    fn refuses_a_name_with_a_slash_or_a_star() {
+        for name in ["a/target", "target/", "*", "target-*", "..", ""] {
+            let to = format!("names = [\"{name}\"]");
+            assert_refused("folder.names", &[(NAMES, &to)]);
+        }
+    }
+
+    #[test]
+    fn refuses_a_parent_outside_of_beside() {
+        for (from, field) in [
+            ("\"CACHEDIR.TAG\"", "folder.marks"),
+            ("\"debug/\"", "folder.known"),
+            ("\".cargo-lock\"", "folder.known_folders_with"),
+        ] {
+            assert_refused(field, &[(from, "\"project/x\"")]);
+        }
+    }
+
+    #[test]
+    fn refuses_a_sign_that_is_not_one_level() {
+        for sign in [
+            "a/b/c", "/x", "a//", "*/x", "..", "a*b", "[a]", "", "\\u00e9",
+        ] {
+            let to = format!("\"{sign}\"");
+            assert_refused("folder.beside", &[("\"Cargo.toml\"", &to)]);
+        }
+        assert_refused("folder.beside", &[("[\"Cargo.toml\"]", "[]")]);
+    }
+
+    #[test]
+    fn refuses_known_folders_with_without_known() {
+        let known = "known = [\"debug/\", \"scala-*\"]\n";
+        assert_refused("folder.known_folders_with", &[(known, "")]);
+    }
+
+    #[test]
+    fn refuses_two_recipes_for_the_same_file_and_mark() {
+        let second = "file = \"Cargo.lock\"\nmark = \"CACHEDIR.TAG\"\n";
+        assert_refused("`again`", &[(second, "")]);
+    }
+
+    #[test]
+    fn refuses_a_source_that_is_no_https_address() {
+        let source = "\"https://doc.rust-lang.org/cargo/commands/cargo-clean.html\"";
+        for to in ["\"\"", "\"https://\"", "\"http://doc.rust-lang.org\""] {
+            assert_refused("again.source", &[(source, to)]);
+        }
+    }
+
+    #[test]
+    fn refuses_every_other_bad_value() {
+        assert_refused("again.verified", &[("\"pending\"", "\"yes\"")]);
+        assert_refused("again.command", &[("\"cargo build\"", "\" \"")]);
+        assert_refused("again.file", &[("\"Cargo.lock\"", "\"a/Cargo.lock\"")]);
+        assert_refused("again.mark", &[("mark = \"CACHEDIR.TAG\"", "mark = \"*\"")]);
+        assert_refused("text.made_by", &[("\"Cargo\"", "\"\"")]);
+        assert_refused("safety.running", &[("[\"cargo\"]", "[]")]);
+    }
+}

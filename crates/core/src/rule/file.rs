@@ -7,8 +7,9 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 
 use super::check::{
-    RuleError, check_command, check_identity, check_pairing, check_source, check_tool_facts,
-    read_verified, refuse, require_entries, require_text, require_text_if_present,
+    RuleError, check_command, check_identity, check_os, check_pairing, check_source,
+    check_tool_facts, read_verified, refuse, require_entries, require_text,
+    require_text_if_present,
 };
 use super::pattern::check_paths;
 use super::types::{Action, Evidence, Location, Precheck, Rule, RuleId, RuleText, Safety, Tier};
@@ -102,7 +103,7 @@ struct RawEvidence {
 }
 
 /// Says how the list is written when it is something else, such as a single name.
-fn read_running<'de, D: Deserializer<'de>>(value: D) -> Result<Vec<String>, D::Error> {
+pub(super) fn read_running<'de, D: Deserializer<'de>>(value: D) -> Result<Vec<String>, D::Error> {
     Vec::deserialize(value).map_err(|error| {
         let example = "`running` is a list, such as `running = [\"Safari.app\"]`";
         D::Error::custom(format!("{}; {example}", error.to_string().trim_end()))
@@ -112,7 +113,8 @@ fn read_running<'de, D: Deserializer<'de>>(value: D) -> Result<Vec<String>, D::E
 /// Reads the rule file found in `folder`, and refuses it unless every check passes.
 pub fn parse(folder: &str, toml: &str) -> Result<Rule, RuleError> {
     let raw: RawRule = toml::from_str(toml)?;
-    check_identity(folder, &raw.id, &raw.os)?;
+    check_identity(folder, &raw.id)?;
+    check_os(&raw.os)?;
     let location = read_location(raw.location)?;
     let action = read_action(raw.action)?;
     check_pairing(&location, &action)?;
@@ -206,9 +208,9 @@ fn read_text(raw: RawText) -> Result<RuleText, RuleError> {
 }
 
 fn read_evidence(raw: RawEvidence) -> Result<Evidence, RuleError> {
-    check_source(&raw.source)?;
+    check_source("evidence.source", &raw.source)?;
     Ok(Evidence {
-        verified: read_verified(raw.verified)?,
+        verified: read_verified("evidence.verified", raw.verified)?,
         source: raw.source,
     })
 }

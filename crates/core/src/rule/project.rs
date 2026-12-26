@@ -1,0 +1,74 @@
+//! What a rule for a build folder inside a project is made of.
+
+use super::types::{Evidence, RuleId};
+
+/// One rule for a folder that a tool builds in a project and can make again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectRule {
+    pub id: RuleId,
+    pub folder: FolderSigns,
+    /// Programs that must not be working in the project.
+    pub running: Vec<String>,
+    pub text: ProjectText,
+    /// The ways to make the folder again, at least one.
+    pub again: Vec<Recipe>,
+}
+
+/// What the user reads about a project rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectText {
+    pub name: String,
+    pub made_by: String,
+    pub recreated_by: String,
+    pub cost: String,
+}
+
+/// How to tell that a folder is the one a tool made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderSigns {
+    pub names: Vec<String>,
+    /// Of each group, one has to be beside the folder.
+    pub beside: Vec<Vec<Sign>>,
+    /// One of these has to be directly inside. Empty when the name is enough.
+    pub marks: Vec<Sign>,
+    /// What the tool makes at the top. `None` when anything may be there.
+    pub known: Option<Known>,
+}
+
+/// What may be at the top of the folder without being somebody's own file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Known {
+    pub entries: Vec<Sign>,
+    /// A folder that directly holds one of these is known too, whatever its name.
+    pub folders_with: Vec<Sign>,
+}
+
+/// A file or folder that a rule looks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sign {
+    /// The name the parent folder has to have.
+    pub within: Option<String>,
+    /// One level, as in `location.paths`: a name, `name-*`, `name_*` or `*`.
+    pub pattern: String,
+    pub kind: SignKind,
+}
+
+/// What a [`Sign`] has to be on the disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignKind {
+    File,
+    Folder,
+}
+
+/// One way to make the folder again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recipe {
+    /// What the user runs to get the folder back, such as `npm ci`.
+    pub command: String,
+    /// The file beside the folder that says what to install. `None` when the project's own files
+    /// do.
+    pub file: Option<String>,
+    /// Has to be directly inside as well, where one file name serves two tools.
+    pub mark: Option<String>,
+    pub evidence: Evidence,
+}

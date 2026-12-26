@@ -1,0 +1,25 @@
+id = "cargo-target"
+
+[folder]
+names = ["target"]
+beside = [["Cargo.toml"]]
+marks = ["CACHEDIR.TAG", ".rustc_info.json"]
+known = [
+    "CACHEDIR.TAG", ".rustc_info.json", ".rustdoc_fingerprint.json", ".future-incompat-report.json",
+    "debug/", "release/", "doc/", "package/", "tmp/", "cargo-timings/",
+]
+known_folders_with = [".cargo-lock", "CACHEDIR.TAG"]
+
+[safety]
+running = ["cargo", "rustc", "rust-analyzer"]
+
+[text]
+name = "Cargo build folder"
+made_by = "Cargo"
+recreated_by = "Cargo builds it again"
+cost = "The next build takes much longer. Programs you built are in it too, such as target/release/<name>"
+
+[[again]]
+command = "cargo build"
+source = "https://doc.rust-lang.org/cargo/commands/cargo-clean.html"
+verified = "pending"

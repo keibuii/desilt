@@ -17,7 +17,7 @@ pub(super) fn refuse(field: &'static str, reason: impl Into<String>) -> RuleErro
     RuleError::Invalid { field, reason }
 }
 
-pub(super) fn check_identity(folder: &str, id: &str, os: &str) -> Result<(), RuleError> {
+pub(super) fn check_identity(folder: &str, id: &str) -> Result<(), RuleError> {
     let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
     if id.is_empty() || !id.chars().all(allowed) {
         let reason = format!("may only use a-z, 0-9 and `-`, not {id:?}");
@@ -27,6 +27,10 @@ pub(super) fn check_identity(folder: &str, id: &str, os: &str) -> Result<(), Rul
         let reason = format!("is {id:?} but must equal the folder name {folder:?}");
         return Err(refuse("id", reason));
     }
+    Ok(())
+}
+
+pub(super) fn check_os(os: &str) -> Result<(), RuleError> {
     if os != "macos" {
         return Err(refuse("os", "must be \"macos\""));
     }
@@ -197,18 +201,18 @@ fn spell_precheck(check: Precheck) -> &'static str {
     }
 }
 
-pub(super) fn check_source(source: &str) -> Result<(), RuleError> {
+pub(super) fn check_source(field: &'static str, source: &str) -> Result<(), RuleError> {
     let address = source.strip_prefix("https://");
     if !is_printable(source) || address.is_none_or(|rest| rest.trim().is_empty()) {
         let reason =
             format!("must be the `https://` address of an official document, not {source:?}");
-        return Err(refuse("evidence.source", reason));
+        return Err(refuse(field, reason));
     }
     Ok(())
 }
 
-pub(super) fn read_verified(text: String) -> Result<Verified, RuleError> {
-    let text = require_text("evidence.verified", text)?;
+pub(super) fn read_verified(field: &'static str, text: String) -> Result<Verified, RuleError> {
+    let text = require_text(field, text)?;
     match text.as_str() {
         "pending" => Ok(Verified::Pending),
         trial if is_trial(trial) => Ok(Verified::On(text)),
@@ -217,7 +221,7 @@ pub(super) fn read_verified(text: String) -> Result<Verified, RuleError> {
                 "must be `pending`, or `<app> <version>, macOS <version>, <YYYY-MM-DD>` such as \
                  `Edge 143.0, macOS 27.3, 2026-12-26`, not {text:?}"
             );
-            Err(refuse("evidence.verified", reason))
+            Err(refuse(field, reason))
         }
     }
 }

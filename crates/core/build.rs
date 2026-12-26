@@ -1,6 +1,7 @@
 //! Checks every rule and embeds it in the library. A bad rule fails the build.
 
 use std::env;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,18 +12,33 @@ mod rule {
     pub mod check;
     pub mod file;
     pub mod pattern;
+    pub mod project;
+    pub mod project_file;
     pub mod types;
 }
 
-/// `macos` in here holds one folder for each rule. Cargo scans it all, so anything new reruns this
-/// script.
+/// Holds a folder for each kind of rule, with one folder for each rule in it. Cargo scans it all,
+/// so anything new reruns this script.
 const RULES: &str = "../../rules";
+
+/// Reads one rule file with the parser of its kind.
+type Check = fn(&str, &str) -> Result<(), rule::check::RuleError>;
+
+/// Each kind of rule: its folder in [`RULES`], the table it goes into and its parser.
+const KINDS: [(&str, &str, Check); 2] = [
+    ("macos", "TEXTS", |folder, text| {
+        rule::file::parse(folder, text).map(drop)
+    }),
+    ("projects", "PROJECT_TEXTS", |folder, text| {
+        rule::project_file::parse_project(folder, text).map(drop)
+    }),
+];
 
 fn main() {
     println!("cargo::rerun-if-changed={RULES}");
     // Every rule is checked before the build fails, so that all problems show at once.
-    match build_table() {
-        Ok(table) => write_table(&table),
+    match build_tables() {
+        Ok(tables) => write_tables(&tables),
         Err(problems) => problems.iter().for_each(|problem| report(problem)),
     }
 }
@@ -43,37 +59,81 @@ fn escape_control(c: char) -> String {
     }
 }
 
-/// The Rust source of `TEXTS`, or what is wrong with each bad rule.
-fn build_table() -> Result<String, Vec<String>> {
-    let (folders, mut problems) = find_rule_folders().map_err(|problem| vec![problem])?;
-    let mut entries = Vec::new();
+/// The Rust source of the tables, or what is wrong with each bad rule.
+fn build_tables() -> Result<String, Vec<String>> {
+    let rules = find_rules().map_err(|problem| vec![problem])?;
+    let mut problems = find_stray_entries(&rules).map_err(|problem| vec![problem])?;
+    let mut tables = String::new();
+    let mut ids = Vec::new();
+    for (kind, table, check) in KINDS {
+        let (folders, misplaced) =
+            find_rule_folders(&rules.join(kind)).map_err(|problem| vec![problem])?;
+        problems.extend(misplaced);
+        ids.extend(
+            folders
+                .iter()
+                .filter_map(|folder| folder.file_name())
+                .map(ToOwned::to_owned),
+        );
+        tables.push_str(&build_table(table, &folders, check, &mut problems));
+    }
+    problems.extend(find_shared_ids(ids));
+    if problems.is_empty() {
+        Ok(tables)
+    } else {
+        Err(problems)
+    }
+}
+
+/// The folder [`RULES`], resolved so that messages name a file without `../..` in the middle.
+fn find_rules() -> Result<PathBuf, String> {
+    let manifest = env::var("CARGO_MANIFEST_DIR").map_err(|e| e.to_string())?;
+    let rules = Path::new(&manifest).join(RULES);
+    fs::canonicalize(&rules).map_err(|e| format!("{}: {e}", rules.display()))
+}
+
+/// What is wrong with anything beside the folders of [`KINDS`].
+fn find_stray_entries(rules: &Path) -> Result<Vec<String>, String> {
+    let is_kind = |path: &Path| KINDS.iter().any(|(kind, ..)| *path == rules.join(kind));
+    let entries = list_entries(rules)?.into_iter();
+    let stray = entries.filter(|path| !is_kind(path) && !is_hidden(path));
+    Ok(stray.map(|path| describe_misplaced(&path)).collect())
+}
+
+/// The absolute path of every rule folder of one kind, and what is wrong with anything else there.
+fn find_rule_folders(kind: &Path) -> Result<(Vec<PathBuf>, Vec<String>), String> {
+    let (folders, others): (Vec<_>, Vec<_>) =
+        list_entries(kind)?.into_iter().partition(|p| p.is_dir());
+    let misplaced = others.iter().filter(|path| !is_hidden(path));
+    let problems = misplaced.map(|path| describe_misplaced(path)).collect();
+    Ok((folders, problems))
+}
+
+fn build_table(
+    name: &str,
+    folders: &[PathBuf],
+    check: Check,
+    problems: &mut Vec<String>,
+) -> String {
+    let mut entries = String::new();
     for folder in folders {
-        match embed_rule(&folder) {
-            Ok(entry) => entries.push(entry),
+        match embed_rule(folder, check) {
+            Ok(entry) => entries.push_str(&entry),
             Err(problem) => problems.push(problem),
         }
     }
-    if !problems.is_empty() {
-        return Err(problems);
-    }
-    let entries = entries.concat();
-    Ok(format!("const TEXTS: &[(&str, &str)] = &[\n{entries}];\n"))
+    format!("const {name}: &[(&str, &str)] = &[\n{entries}];\n")
 }
 
-/// The absolute path of every rule folder, and what is wrong with anything else found there.
-fn find_rule_folders() -> Result<(Vec<PathBuf>, Vec<String>), String> {
-    let manifest = env::var("CARGO_MANIFEST_DIR").map_err(|e| e.to_string())?;
-    let rules = Path::new(&manifest).join(RULES);
-    // Resolved, so that messages name the file without `../..` in the middle.
-    let rules = fs::canonicalize(&rules).map_err(|e| format!("{}: {e}", rules.display()))?;
-    let macos = rules.join("macos");
-    let (folders, mut misplaced): (Vec<_>, Vec<_>) =
-        list_entries(&macos)?.into_iter().partition(|p| p.is_dir());
-    misplaced.retain(|path| !is_hidden(path));
-    let beside_macos = list_entries(&rules)?.into_iter();
-    misplaced.extend(beside_macos.filter(|path| *path != macos && !is_hidden(path)));
-    let problems = misplaced.iter().map(|path| describe_misplaced(path));
-    Ok((folders, problems.collect()))
+/// One id names one rule, of whatever kind: the user picks and reads about a rule by it.
+fn find_shared_ids(mut ids: Vec<OsString>) -> Vec<String> {
+    ids.sort();
+    let shared = ids.windows(2).filter(|pair| pair[0] == pair[1]);
+    let describe = |pair: &[OsString]| {
+        let id = pair[0].display();
+        format!("`{id}` names both a cache rule and a project rule; rename one of the folders")
+    };
+    shared.map(describe).collect()
 }
 
 /// Everything in `folder`, sorted by name.
@@ -94,29 +154,30 @@ fn is_hidden(path: &Path) -> bool {
 
 fn describe_misplaced(path: &Path) -> String {
     let path = path.display();
-    format!("{path}: not a rule folder; put the rule in `rules/macos/<id>/rule.toml`")
+    let places = "`rules/macos/<id>/rule.toml` or `rules/projects/<id>/rule.toml`";
+    format!("{path}: not a rule folder; put the rule in {places}")
 }
 
 /// One line of the table, after the rule in `folder` passed every check.
-fn embed_rule(folder: &Path) -> Result<String, String> {
+fn embed_rule(folder: &Path, check: Check) -> Result<String, String> {
     let path = folder.join("rule.toml");
     let problem = |reason: String| format!("{}: {reason}", path.display());
     let name = folder.file_name().and_then(|name| name.to_str());
     let name = name.ok_or_else(|| problem("the folder name is not UTF-8".to_owned()))?;
     let text = fs::read_to_string(&path).map_err(|e| problem(e.to_string()))?;
-    rule::file::parse(name, &text).map_err(|e| problem(e.to_string()))?;
+    check(name, &text).map_err(|e| problem(e.to_string()))?;
     let source = path.to_str();
     let source = source.ok_or_else(|| problem("the path is not UTF-8".to_owned()))?;
     Ok(format!("    ({name:?}, include_str!({source:?})),\n"))
 }
 
-fn write_table(table: &str) {
+fn write_tables(tables: &str) {
     let written = env::var("OUT_DIR")
         .map_err(|e| e.to_string())
         .and_then(|out| {
-            fs::write(Path::new(&out).join("rules.rs"), table).map_err(|e| e.to_string())
+            fs::write(Path::new(&out).join("rules.rs"), tables).map_err(|e| e.to_string())
         });
     if let Err(reason) = written {
-        report(&format!("cannot write the rule table: {reason}"));
+        report(&format!("cannot write the rule tables: {reason}"));
     }
 }

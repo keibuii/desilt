@@ -64,7 +64,7 @@ fn find_pattern_problem(path: &str) -> Option<String> {
 }
 
 /// What is wrong with one level of a path.
-fn find_name_problem(part: &str) -> Option<&'static str> {
+pub(super) fn find_name_problem(part: &str) -> Option<&'static str> {
     let is_read_by_globs = |c: char| c.is_control() || matches!(c, '?' | '[' | ']' | '\\');
     match part {
         "" => Some("it has an empty part: remove `//` or the trailing `/`"),

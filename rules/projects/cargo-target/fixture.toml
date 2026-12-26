@@ -1,0 +1,11 @@
+# Paths below a made-up home. `code/archery/target` is only called that: Cargo did not make it.
+must_go = [
+    "code/engine/target/CACHEDIR.TAG",
+    "code/engine/target/debug/engine",
+]
+must_stay = [
+    "code/engine/Cargo.toml",
+    "code/engine/Cargo.lock",
+    "code/engine/src/main.rs",
+    "code/archery/target/score.txt",
+]
