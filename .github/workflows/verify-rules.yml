@@ -22,8 +22,11 @@ jobs:
       fail-fast: false
       matrix:
         rule:
+          - brave-cache
           - cargo-git
           - cargo-registry
+          - chrome-cache
+          - edge-cache
           - go-build-cache
           - go-module-cache
           - gradle-cache
