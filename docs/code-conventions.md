@@ -166,6 +166,7 @@ Chỉ có trong `platform`. Mỗi khối ngắn nhất có thể, nằm trong m�
 - `core` được thử bằng cổng giả, không chạm ổ đĩa.
 - `platform` được thử trong thư mục tạm hoặc ổ APFS ảo. **Không bao giờ dùng home thật.** Test chỉ xoá file do chính nó vừa tạo.
 - Sửa lỗi thì phải có một test thất bại trước khi sửa.
+- Script thử xoá thật nằm trong `scripts/verify/` và chỉ chạy được trên máy dùng một lần của GitHub: `scripts/check-verify.sh` trong CI kiểm tra rằng script nào cũng nạp `lib.sh`, nơi có chốt chặn đó, trước mọi lệnh khác.
 - Mỗi luật có `fixture.toml` với ít nhất một đường dẫn trong `must_go` và một trong `must_stay`:
 
 ```toml
