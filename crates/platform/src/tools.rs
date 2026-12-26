@@ -583,7 +583,7 @@ mod tests {
     use desilt_core::rule::OwnerCommand;
 
     use super::fakes::{Fakes, command, write_script};
-    use super::{PROFILE, Tools};
+    use super::{CLEAN_LIMIT, PROFILE, Tools};
 
     const LIMIT: Duration = Duration::from_secs(10);
 
@@ -1274,5 +1274,42 @@ npm ERR!     /Users/u/.npm/_logs/debug-0.log
     fn shows_such_a_line_of_another_tool() {
         let line = "You can rerun the command with --force";
         assert_eq!(failed_with(line), failed(line));
+    }
+
+    #[test]
+    fn gives_a_tool_ten_minutes_to_clean() {
+        assert_eq!(CLEAN_LIMIT, Duration::from_secs(600));
+    }
+
+    /// The state that `ps` gives for `pid`: nothing once it is reaped, `Z` while it is not.
+    #[expect(clippy::disallowed_methods, reason = "a test looks for what was left")]
+    fn state(pid: &str) -> String {
+        let listed = Command::new("/bin/ps")
+            .args(["-o", "stat=", "-p", pid])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&listed.stdout).trim().to_owned()
+    }
+
+    #[test]
+    fn a_tool_that_was_stopped_is_reaped() {
+        let fake = Fakes::new();
+        let id = written(&fake, "pid");
+        let body = format!("echo $$ > '{id}'; exec sleep 30");
+        let asked = with_args("/bin/sh", &["-c", &body]);
+
+        let result = cleaned_within(&fake, &asked, Duration::from_secs(2));
+
+        assert_eq!(result, Err(PortError::TimedOut("/bin/sh".to_owned())));
+        assert_eq!(state(read(&fake, "pid").trim()), "");
+    }
+
+    // A pipe that nobody reads would fill, and the tool would never end.
+    #[test]
+    fn a_tool_that_prints_much_to_stdout_ends_well() {
+        let fake = Fakes::new();
+        let body = "/bin/dd if=/dev/zero bs=1024 count=1024 2>/dev/null";
+
+        assert_eq!(cleaned(&fake, body), Ok(()));
     }
 }
