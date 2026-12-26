@@ -119,6 +119,8 @@ pub trait RunningApps {
     /// its file lies there, it was run by a path that leads there, or one of its arguments
     /// names the folder.
     fn any_running_from(&self, folders: &[PathBuf]) -> Result<bool, PortError>;
+    /// Whether a program with one of these names has its current folder in `project`.
+    fn any_working_in(&self, names: &[String], project: &Path) -> Result<bool, PortError>;
 }
 
 /// Reads the state of the disk.

@@ -27,6 +27,10 @@ impl RunningApps for Idle {
     fn any_running_from(&self, _: &[PathBuf]) -> Result<bool, PortError> {
         Ok(false)
     }
+
+    fn any_working_in(&self, _: &[String], _: &Path) -> Result<bool, PortError> {
+        Ok(false)
+    }
 }
 
 /// A home and a folder of fake tools, inside a temporary folder of their own.

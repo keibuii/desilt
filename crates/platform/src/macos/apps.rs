@@ -1,7 +1,8 @@
 //! Sees which programs run, and from where.
 //!
-//! Missing a running program would let its cache be removed, so whatever cannot be read of a
-//! process of this user is an error. A program that starts after the list was made is not seen.
+//! Missing a running program would let its cache or a build folder be removed, so whatever
+//! cannot be read of a process of this user is an error. A program that starts after the list
+//! was made is not seen.
 
 use std::ffi::OsStr;
 use std::io;
@@ -36,6 +37,10 @@ const LAUNCHER: &[u8] = b"__PYVENV_LAUNCHER__=";
 /// also when that goes on after a `-`, as in `rust-analyzer-2026-12-21`. Behind an interpreter
 /// the arguments are matched in the same way. Names compare without ASCII case.
 ///
+/// A program works in a project when its current folder lies in it. Its name is matched in the
+/// same way, and also when a version follows it, as `python3.13` does `python`. The folder of
+/// no other program is read.
+///
 /// The system keeps 31 bytes of a process name. A longer name, and the bundle of a longer one,
 /// is therefore found by the path alone, and not once the file is removed. Nor is it when the
 /// path is that of another hard link. A longer name that begins with a wanted one and a `-`
@@ -64,6 +69,16 @@ impl RunningApps for MacApps {
         let asking = std::process::id() as i32;
         any_running_from_in(&System, effective_user(), asking, folders)
     }
+
+    fn any_working_in(&self, names: &[String], project: &Path) -> Result<bool, PortError> {
+        // The system's ids are positive and fit.
+        let asking = std::process::id() as i32;
+        let search = Search {
+            table: &System,
+            user: effective_user(),
+        };
+        any_working_in_of(&search, asking, names, project)
+    }
 }
 
 /// What is read about processes, so that tests can stand in for the system.
@@ -72,6 +87,7 @@ trait ProcessTable {
     fn path(&self, pid: i32) -> io::Result<PathBuf>;
     fn info(&self, pid: i32) -> io::Result<ProcessInfo>;
     fn arguments(&self, pid: i32, buffer: &mut Vec<u8>) -> io::Result<()>;
+    fn current_folder(&self, pid: i32) -> io::Result<PathBuf>;
 }
 
 struct System;
@@ -92,6 +108,10 @@ impl ProcessTable for System {
     fn arguments(&self, pid: i32, buffer: &mut Vec<u8>) -> io::Result<()> {
         process::arguments(pid, buffer)
     }
+
+    fn current_folder(&self, pid: i32) -> io::Result<PathBuf> {
+        process::current_folder(pid)
+    }
 }
 
 fn any_running_in(
@@ -104,6 +124,26 @@ fn any_running_in(
     }
     let search = Search { table, user };
     search.any_process(|pid, buffer| search.runs(pid, names, buffer))
+}
+
+/// `asking` is the id of this process, which does not count.
+fn any_working_in_of(
+    search: &Search<'_>,
+    asking: i32,
+    names: &[String],
+    project: &Path,
+) -> Result<bool, PortError> {
+    if names.is_empty() {
+        return Ok(false);
+    }
+    let wanted = Wanted {
+        names,
+        matches: is_named_or_versioned,
+    };
+    let projects = [project.to_owned()];
+    search.any_process(|pid, buffer| {
+        Ok(pid != asking && search.works_in(pid, (&wanted, &projects), buffer)?)
+    })
 }
 
 /// `asking` is the id of this process, which does not count.
@@ -137,9 +177,9 @@ impl Program {
             .chain(self.process.as_deref())
     }
 
-    fn is_called(&self, name: &str) -> bool {
+    fn is_called(&self, name: &str, matches: Matches) -> bool {
         let Some(stem) = app_stem(name) else {
-            return self.names().any(|found| is_named(found, name));
+            return self.names().any(|found| matches(found, name));
         };
         let mut parts = self.path.iter().flat_map(|path| path.components());
         parts.any(|part| same(part.as_os_str().as_bytes(), name))
@@ -180,6 +220,30 @@ fn is_named(found: &[u8], name: &str) -> bool {
     same(start, name) && (rest.is_empty() || goes_on)
 }
 
+/// Whether `found` is `name`, or goes on after it with a version of digits and dots, as
+/// `python3.13` does after `python`. Or whether [`is_named`] says so.
+fn is_named_or_versioned(found: &[u8], name: &str) -> bool {
+    if is_named(found, name) {
+        return true;
+    }
+    let Some((start, rest)) = found.split_at_checked(name.len()) else {
+        return false;
+    };
+    let is_version = rest
+        .iter()
+        .all(|&byte| byte.is_ascii_digit() || byte == b'.');
+    same(start, name) && is_version && app_stem(name).is_none()
+}
+
+/// How the name of something found is held against a wanted one.
+type Matches = fn(&[u8], &str) -> bool;
+
+/// The names that are looked for, and how one that is found is held against them.
+struct Wanted<'a> {
+    names: &'a [String],
+    matches: Matches,
+}
+
 /// One look through the processes.
 struct Search<'a> {
     table: &'a dyn ProcessTable,
@@ -212,7 +276,23 @@ impl Search<'_> {
         let Some(program) = self.settled(pid, || self.program(pid))? else {
             return Ok(false);
         };
-        if names.iter().any(|name| program.is_called(name)) {
+        let wanted = Wanted {
+            names,
+            matches: is_named,
+        };
+        self.is_one_of((pid, &program), &wanted, buffer)
+    }
+
+    /// Whether `pid`, which runs `program`, is called a wanted name, or is an interpreter that
+    /// runs one.
+    fn is_one_of(
+        &self,
+        (pid, program): (i32, &Program),
+        wanted: &Wanted<'_>,
+        buffer: &mut Vec<u8>,
+    ) -> io::Result<bool> {
+        let mut names = wanted.names.iter();
+        if names.any(|name| program.is_called(name, wanted.matches)) {
             return Ok(true);
         }
         if !program.is_interpreter() {
@@ -221,7 +301,29 @@ impl Search<'_> {
         let Some(line) = self.command_line(pid, buffer)? else {
             return Ok(false);
         };
-        Ok(names.iter().any(|name| is_script(&line.arguments, name)))
+        let mut names = wanted.names.iter();
+        Ok(names.any(|name| is_script(&line.arguments, name, wanted.matches)))
+    }
+
+    /// Whether `pid` runs a wanted name with its current folder in one of `projects`.
+    fn works_in(
+        &self,
+        pid: i32,
+        (wanted, projects): (&Wanted<'_>, &[PathBuf]),
+        buffer: &mut Vec<u8>,
+    ) -> io::Result<bool> {
+        let Some(program) = self.settled(pid, || self.program(pid))? else {
+            return Ok(false);
+        };
+        if !self.is_one_of((pid, &program), wanted, buffer)? {
+            return Ok(false);
+        }
+        // Only this user's can be read, and only they can be expected to work in its projects.
+        if !self.is_own_and_alive(pid)? {
+            return Ok(false);
+        }
+        let folder = self.settled(pid, || self.table.current_folder(pid))?;
+        Ok(folder.is_some_and(|folder| folders::lies_in(&folder, projects)))
     }
 
     /// Whether `pid` works from inside any of `folders`.
@@ -370,7 +472,7 @@ fn parse_arguments(raw: &[u8]) -> Option<CommandLine<'_>> {
 /// Whether the arguments of an interpreter say that it runs `name`: as the first word of a
 /// title it gave itself, as the module after `-m`, or as a script. Every argument that is no
 /// option counts as one, since options before the script may take values.
-fn is_script(arguments: &[&[u8]], name: &str) -> bool {
+fn is_script(arguments: &[&[u8]], name: &str, matches: Matches) -> bool {
     let title = arguments.first().and_then(|first| {
         let mut words = first.split(u8::is_ascii_whitespace);
         words.find(|word| !word.is_empty())
@@ -388,7 +490,7 @@ fn is_script(arguments: &[&[u8]], name: &str) -> bool {
         .chain(after_m.map(|pair| pair[1]))
         .chain(joined_to_m)
         .chain(scripts)
-        .any(|found| is_named(found, name))
+        .any(|found| matches(found, name))
 }
 
 #[cfg(test)]
@@ -614,6 +716,8 @@ mod tests {
         run_as: &'static str,
         /// One more entry of the environment, after the others.
         environment: &'static str,
+        /// Its current folder.
+        folder: Result<&'static str, i32>,
     }
 
     const ELSEWHERE: &str = "/usr/local/bin/node";
@@ -626,6 +730,7 @@ mod tests {
                 arguments: Ok(Vec::new()),
                 run_as: ELSEWHERE,
                 environment: "",
+                folder: Err(libc::EIO),
             }
         }
     }
@@ -665,6 +770,11 @@ mod tests {
             buffer.extend(fake.environment.as_bytes());
             buffer.push(0);
             Ok(())
+        }
+
+        fn current_folder(&self, pid: i32) -> io::Result<PathBuf> {
+            let folder = self.of(pid).folder.map(PathBuf::from);
+            folder.map_err(io::Error::from_raw_os_error)
         }
     }
 
@@ -888,6 +998,7 @@ mod tests {
             arguments: Ok(Vec::new()),
             run_as: ELSEWHERE,
             environment: "",
+            folder: Err(libc::EIO),
         };
         let analyzer = [gone("rust-analyzer-2026-12-21")];
         assert_eq!(seen(&analyzer, "rust-analyzer"), Ok(true));
@@ -903,6 +1014,7 @@ mod tests {
             arguments: Ok(Vec::new()),
             run_as: ELSEWHERE,
             environment: "",
+            folder: Err(libc::EIO),
         };
         assert_eq!(
             seen(std::slice::from_ref(&gone), "Google Chrome.app"),
@@ -925,6 +1037,7 @@ mod tests {
             arguments: Err(libc::EINVAL),
             run_as: ELSEWHERE,
             environment: "",
+            folder: Err(libc::EIO),
         };
         let fakes = [
             unreadable(libc::ESRCH, Err(libc::ESRCH)),
@@ -952,6 +1065,7 @@ mod tests {
             arguments: Ok(Vec::new()),
             run_as: ELSEWHERE,
             environment: "",
+            folder: Err(libc::EIO),
         };
         let silent = Fake {
             arguments: Err(libc::EINVAL),
@@ -963,6 +1077,7 @@ mod tests {
             arguments: Ok(Vec::new()),
             run_as: ELSEWHERE,
             environment: "",
+            folder: Err(libc::EIO),
         };
         // A sandbox that hides other processes answers so for those of this user too.
         let sandboxed = Fake {
@@ -971,6 +1086,7 @@ mod tests {
             arguments: Ok(Vec::new()),
             run_as: ELSEWHERE,
             environment: "",
+            folder: Err(libc::EIO),
         };
         let unnamed = Fake {
             info: Err(libc::EIO),
@@ -1336,6 +1452,7 @@ mod tests {
             arguments: Ok(Vec::new()),
             run_as: ELSEWHERE,
             environment: "",
+            folder: Err(libc::EIO),
         };
         let table = Table(vec![odd]);
         assert_eq!(any_running_from_in(&table, ME, NOBODY, &[]), Ok(false));
@@ -1349,7 +1466,142 @@ mod tests {
             arguments: Ok(Vec::new()),
             run_as: ELSEWHERE,
             environment: "",
+            folder: Err(libc::EIO),
         };
         assert_eq!(any_running_in(&Table(vec![odd]), ME, &[]), Ok(false));
+    }
+
+    const PROJECT: &str = "/u/code/shop";
+    /// The id of the process that asks, which no fake has unless a test says so.
+    const ASKER: i32 = 1000;
+
+    fn working(path: &'static str, folder: &'static str) -> Fake {
+        Fake {
+            folder: Ok(folder),
+            ..Fake::program(path)
+        }
+    }
+
+    fn works(fake: Fake, name: &str) -> Result<bool, PortError> {
+        works_among(&Table(vec![fake]), ASKER, name)
+    }
+
+    fn works_among(table: &Table, asking: i32, name: &str) -> Result<bool, PortError> {
+        let search = Search { table, user: ME };
+        any_working_in_of(&search, asking, &[name.to_owned()], Path::new(PROJECT))
+    }
+
+    #[test]
+    fn sees_a_named_program_that_works_in_the_project() {
+        for folder in [PROJECT, "/u/code/shop/apps/web", "/u/Code/Shop"] {
+            assert_eq!(
+                works(working("/x/cargo", folder), "cargo"),
+                Ok(true),
+                "{folder}"
+            );
+        }
+        for folder in ["/u/code", "/u/code/shop-old", "/u/code/other", "/"] {
+            assert_eq!(
+                works(working("/x/cargo", folder), "cargo"),
+                Ok(false),
+                "{folder}"
+            );
+        }
+    }
+
+    #[test]
+    fn matches_a_name_that_a_version_follows() {
+        for path in ["/x/python", "/x/python3", "/x/python3.13", "/x/Python"] {
+            assert_eq!(works(working(path, PROJECT), "python"), Ok(true), "{path}");
+        }
+        for path in ["/x/pythonista", "/x/python3x", "/x/ipython3"] {
+            assert_eq!(works(working(path, PROJECT), "python"), Ok(false), "{path}");
+        }
+        // As the other two ways of looking match, too.
+        assert_eq!(
+            works(working("/x/rust-analyzer-2026", PROJECT), "rust-analyzer"),
+            Ok(true)
+        );
+        // Those two take no version.
+        assert_eq!(seen(&[Fake::program("/x/python3.13")], "python"), Ok(false));
+    }
+
+    #[test]
+    fn counts_the_script_behind_an_interpreter() {
+        let node = |script| Fake {
+            arguments: Ok(vec!["node", script]),
+            ..working("/x/node", PROJECT)
+        };
+        assert_eq!(works(node("/p/node_modules/.bin/vite"), "vite"), Ok(true));
+        assert_eq!(works(node("/x/next15"), "next"), Ok(true));
+        assert_eq!(works(node("/p/server.js"), "vite"), Ok(false));
+    }
+
+    #[test]
+    fn reads_no_folder_of_a_program_with_another_name() {
+        let shell = Fake::program("/bin/zsh");
+        assert_eq!(works(shell, "cargo"), Ok(false));
+        assert_eq!(works(working("/bin/zsh", PROJECT), "cargo"), Ok(false));
+    }
+
+    #[test]
+    fn fails_when_the_folder_of_a_named_program_cannot_be_read() {
+        for error in [libc::EIO, libc::EPERM] {
+            let fake = Fake {
+                folder: Err(error),
+                ..Fake::program("/x/cargo")
+            };
+            let answer = works(fake, "cargo");
+            assert!(matches!(answer, Err(PortError::Other(_))), "{answer:?}");
+        }
+    }
+
+    #[test]
+    fn passes_over_programs_that_have_ended_and_those_of_others() {
+        let gone = Fake {
+            info: Err(libc::ESRCH),
+            folder: Err(libc::ESRCH),
+            ..Fake::program("/x/cargo")
+        };
+        let foreign = Fake {
+            info: Ok((ME + 1, "cargo")),
+            folder: Err(libc::EPERM),
+            ..Fake::program("/x/cargo")
+        };
+        let hidden = Fake {
+            info: Err(libc::EPERM),
+            folder: Err(libc::EPERM),
+            ..Fake::program("/x/cargo")
+        };
+        for fake in [gone, foreign, hidden] {
+            assert_eq!(works(fake, "cargo"), Ok(false));
+        }
+    }
+
+    #[test]
+    fn leaves_out_the_program_that_asks() {
+        let table = Table(vec![working("/x/cargo", PROJECT)]);
+        // The only fake has the id 0.
+        assert_eq!(works_among(&table, 0, "cargo"), Ok(false));
+    }
+
+    /// The folders are the test's own, so that no other `cat` can work in them.
+    #[test]
+    fn sees_a_real_program_working_in_a_project() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let (project, other) = (root.join("project"), root.join("other"));
+        fs::create_dir_all(project.join("inner")).unwrap();
+        fs::create_dir(&other).unwrap();
+
+        let _working = Started::new(Path::new("/bin/cat"), &[], &project.join("inner"));
+
+        let works = |name: &str, project: &Path| {
+            let names = [name.to_owned()];
+            MacApps.any_working_in(&names, project).unwrap()
+        };
+        assert!(works("cat", &project));
+        assert!(!works("cat", &other));
+        assert!(!works("zsh", &project));
     }
 }

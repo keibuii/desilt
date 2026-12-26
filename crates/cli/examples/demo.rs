@@ -163,6 +163,10 @@ mod demo {
         fn any_running_from(&self, _: &[PathBuf]) -> Result<bool, PortError> {
             Ok(false)
         }
+
+        fn any_working_in(&self, _: &[String], _: &Path) -> Result<bool, PortError> {
+            Ok(false)
+        }
     }
 
     /// The made-up home, the folder with the made-up tools, and the note that both are complete.

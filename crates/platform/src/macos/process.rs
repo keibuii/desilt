@@ -83,6 +83,26 @@ pub(crate) fn executable_path(pid: i32) -> io::Result<PathBuf> {
     }
 }
 
+/// The current folder of `pid`, as a real path. `EPERM` for a process of another user, `ESRCH`
+/// for one that has ended.
+pub(crate) fn current_folder(pid: i32) -> io::Result<PathBuf> {
+    // SAFETY: `proc_vnodepathinfo` is a plain C struct, for which all zeros is a valid value.
+    let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+    let size = size_of::<libc::proc_vnodepathinfo>() as i32;
+    let buffer = std::ptr::from_mut(&mut info).cast();
+    // SAFETY: `buffer` is a `proc_vnodepathinfo` of our own, of `size` bytes.
+    let written = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, buffer, size) };
+    if written != size {
+        return Err(io::Error::last_os_error());
+    }
+    // `libc` declares the one array of `MAXPATHLEN` bytes as 32 of 32.
+    let path = until_nul(info.pvi_cdir.vip_path.as_flattened());
+    if path.is_empty() {
+        return Err(io::Error::other("its current folder has no path"));
+    }
+    Ok(PathBuf::from(OsString::from_vec(path)))
+}
+
 /// What the system tells about a process besides its file.
 pub(crate) struct ProcessInfo {
     pub uid: u32,
@@ -205,6 +225,14 @@ mod tests {
 
         let error = read.unwrap_err().to_string();
         assert!(error.contains("may be cut"), "{error}");
+    }
+
+    #[test]
+    fn reads_its_own_current_folder() {
+        let folder = current_folder(std::process::id() as i32).unwrap();
+
+        let expected = fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
+        assert_eq!(folder, expected);
     }
 
     #[test]

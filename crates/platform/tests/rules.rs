@@ -29,6 +29,10 @@ mod tests {
         fn any_running_from(&self, _: &[PathBuf]) -> Result<bool, PortError> {
             Ok(false)
         }
+
+        fn any_working_in(&self, _: &[String], _: &Path) -> Result<bool, PortError> {
+            Ok(false)
+        }
     }
 
     /// What one rule's fixture says.

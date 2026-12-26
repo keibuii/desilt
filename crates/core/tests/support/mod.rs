@@ -151,6 +151,7 @@ pub enum Call {
     SeesAny(PathBuf, Vec<PathBuf>),
     AnyRunning(Vec<String>),
     AnyRunningFrom(Vec<PathBuf>),
+    AnyWorkingIn(Vec<String>, PathBuf),
     Passes(Precheck),
     HasSnapshots,
     Available,
@@ -185,6 +186,8 @@ pub struct System {
     pub running: HashMap<Vec<String>, Result<bool, PortError>>,
     /// Whether a program runs from inside any folder asked about.
     pub in_use: Result<bool, PortError>,
+    /// Whether a program works in a project, by the project.
+    pub working: Answers<bool>,
     /// `None`, here and below, makes the call unexpected.
     pub precheck: Option<Result<bool, PortError>>,
     pub snapshots: Option<Result<bool, PortError>>,
@@ -214,6 +217,7 @@ impl Fakes {
             system: System {
                 running: HashMap::new(),
                 in_use: Ok(false),
+                working: HashMap::new(),
                 precheck: None,
                 snapshots: Some(Ok(false)),
                 available: None,
@@ -387,6 +391,11 @@ impl RunningApps for Fakes {
     fn any_running_from(&self, folders: &[PathBuf]) -> Result<bool, PortError> {
         self.record(Call::AnyRunningFrom(folders.to_vec()));
         self.system.in_use.clone()
+    }
+
+    fn any_working_in(&self, names: &[String], project: &Path) -> Result<bool, PortError> {
+        self.record(Call::AnyWorkingIn(names.to_vec(), project.to_owned()));
+        answer(&self.system.working, project, "any_working_in")
     }
 }
 
