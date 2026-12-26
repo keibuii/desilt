@@ -73,6 +73,14 @@ const ERRORS_KEPT: usize = 4096;
 const ERRORS_WAIT: Duration = Duration::from_millis(500);
 /// The most characters of an error line that are shown.
 const LINE_LIMIT: usize = 200;
+/// How `npm` starts the lines it ends every failure with. They are about its own log, which
+/// [`QUIET`] sends nowhere, and would hide why it failed. From `exitErrorMessage` in its
+/// `lib/npm.js`.
+const NPM_CLOSING: [&str; 3] = [
+    "Log files were not written",
+    "You can rerun the command",
+    "A complete log of this run",
+];
 /// How often to look whether a tool has exited.
 const POLL: Duration = Duration::from_millis(5);
 
@@ -315,13 +323,30 @@ fn keep_the_end(mut stderr: ChildStderr, kept: &Mutex<Vec<u8>>) {
 /// The last line of `errors` that says something, fit to be shown in a sentence.
 fn last_line(errors: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(errors);
-    let mut lines = text.split(['\n', '\r']).rev().map(plain);
-    let line = lines.find(|line| !line.is_empty())?;
+    let lines = text.split(['\n', '\r']).map(plain);
+    let line = lines
+        // Nothing but the path of a log comes after the first of them.
+        .take_while(|line| !closes_a_failure_of_npm(line))
+        // `npm` also writes lines that hold nothing but its mark.
+        .filter(|line| !line.is_empty() && said_by_npm(line) != Some(""))
+        .last()?;
     let mut shown: String = line.chars().take(LINE_LIMIT).collect();
     if shown.len() < line.len() {
         shown.push_str("...");
     }
     Some(shown)
+}
+
+/// What follows the mark that `npm` puts before each line of an error.
+fn said_by_npm(line: &str) -> Option<&str> {
+    let said = line
+        .strip_prefix("npm error")
+        .or_else(|| line.strip_prefix("npm ERR!"));
+    said.map(str::trim)
+}
+
+fn closes_a_failure_of_npm(line: &str) -> bool {
+    said_by_npm(line).is_some_and(|said| NPM_CLOSING.iter().any(|start| said.starts_with(start)))
 }
 
 /// `line` without escape sequences and control characters, and trimmed.
@@ -1192,5 +1217,62 @@ exit 1";
         assert!(matches!(&result, Err(PortError::Other(text)) if text.contains("`tool`")));
         let missing = Err(PortError::ToolMissing("gone".to_owned()));
         assert_eq!(cleaned_within(&fake, &command("gone"), LIMIT), missing);
+    }
+
+    /// What `npm` 11 writes when its cache holds files of root: `lib/utils/error-message.js`,
+    /// and the closing lines of `exitErrorMessage` in `lib/npm.js`, as they read when
+    /// [`super::QUIET`] points its logs at `/dev/null`.
+    const NPM_DENIED: &str = r#"npm error code EACCES
+npm error syscall unlink
+npm error path /Users/u/.npm/_cacache/index-v5/00/ab
+npm error errno -13
+npm error
+npm error Your cache folder contains root-owned files, due to a bug in
+npm error previous versions of npm which has since been addressed.
+npm error
+npm error To permanently fix this problem, please run:
+npm error   sudo chown -R 501:20 "/Users/u/.npm"
+npm error Log files were not written due to an error writing to the directory: /dev/null
+npm error You can rerun the command with `--loglevel=verbose` to see the logs in your terminal"#;
+
+    /// The same from an older `npm`, which marks its lines `ERR!` and names a log on a line of
+    /// its own.
+    const OLD_NPM_DENIED: &str = "npm ERR! code EACCES
+npm ERR! the cause
+npm ERR!
+npm ERR! A complete log of this run can be found in:
+npm ERR!     /Users/u/.npm/_logs/debug-0.log
+";
+
+    /// Fails with `errors` on stderr, given as a file so that the shell reads nothing in it.
+    fn failed_with(errors: &str) -> Result<(), PortError> {
+        let fake = Fakes::new();
+        fs::write(fake.home.join("errors"), format!("{errors}\n")).unwrap();
+        let body = format!("/bin/cat '{}' >&2; exit 243", written(&fake, "errors"));
+        cleaned(&fake, &body)
+    }
+
+    #[test]
+    fn says_why_npm_failed_rather_than_how_it_ends_every_failure() {
+        let expected = failed(r#"npm error   sudo chown -R 501:20 "/Users/u/.npm""#);
+        assert_eq!(failed_with(NPM_DENIED), expected);
+        assert_eq!(failed_with(OLD_NPM_DENIED), failed("npm ERR! the cause"));
+        let limited = "npm error cause\n\
+                       npm error Log files were not written due to the config logs-max=0";
+        assert_eq!(failed_with(limited), failed("npm error cause"));
+    }
+
+    #[test]
+    fn lets_the_exit_status_speak_when_npm_says_nothing_else() {
+        let closing: Vec<&str> = NPM_DENIED.lines().rev().take(2).collect();
+        let only = format!("npm error\n{}\n{}", closing[1], closing[0]);
+        assert_eq!(failed_with(&only), failed("exit status: 243"));
+    }
+
+    // Only npm's own lines are passed over.
+    #[test]
+    fn shows_such_a_line_of_another_tool() {
+        let line = "You can rerun the command with --force";
+        assert_eq!(failed_with(line), failed(line));
     }
 }
