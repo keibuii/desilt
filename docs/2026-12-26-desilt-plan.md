@@ -557,7 +557,7 @@ pub struct WritePorts<'a> { remover, tools, journal }                           
 
 **Interfaces:** Consumes: `Console`, `MacPlatform::{with_apps, tool_path, open_writers}`. Produces: `commands::clean::run(args: &CleanArgs, app: &App, console: &mut Console<'_>) -> Result<ExitCode, AppError>`; `CleanArgs { dry_run: bool, only: Vec<String>, yes: bool, permanent: bool }`.
 
-- [ ] **Bước 1: Viết test** gọi `desilt::run` với home tạm, `with_apps` luôn trả lời "không chạy", luật `cargo-registry` lấy từ `embedded()` rồi đặt `verified` thành `Verified::On("test")` (mọi luật còn `pending` tới Task 15), và **luôn dùng `--permanent`** khi có xoá thật:
+- [x] **Bước 1: Viết test** gọi `desilt::run` với home tạm, `with_apps` luôn trả lời "không chạy", luật `cargo-registry` lấy từ `embedded()` rồi đặt `verified` thành `Verified::On("test")` (mọi luật còn `pending` tới Task 15), và **luôn dùng `--permanent`** khi có xoá thật:
   - `dry_run_changes_nothing_and_writes_no_log`: in `Would delete`, đường dẫn đầy đủ, và `Nothing was changed.`
   - `dry_run_shows_the_full_tool_path_and_that_it_is_permanent`
   - `cleans_only_the_named_rule`
@@ -566,8 +566,8 @@ pub struct WritePorts<'a> { remover, tools, journal }                           
   - `without_a_terminal_it_refuses_and_says_what_to_pass`: chạy binary thật, `stdin` không phải terminal, không có `--yes` và `--dry-run`. Mã 2, thông báo có `--yes`, xong trong dưới 5 giây.
   - `reports_predicted_and_measured_space`
   - `exit_code_is_3_when_something_was_skipped`
-- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. Luôn quét đủ mọi luật, kể cả khi có `--only`, vì lý do giữ `Overlaps` phụ thuộc vào các luật khác. `prompt::choose` dùng `dialoguer::MultiSelect` với `preselected` được chọn sẵn, mục bị giữ không nằm trong danh sách. `open_writers` chỉ được gọi sau khi đã xác nhận, và `execute` nhận `Writers::policy()`, không nhận policy lúc quét. Sau khi đưa vào Trash, in `Empty the Trash to get this space back.` và không in số đo trước và sau cho phần đó.
-- [ ] **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(cli): add clean`.
+- [x] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. Luôn quét đủ mọi luật, kể cả khi có `--only`, vì lý do giữ `Overlaps` phụ thuộc vào các luật khác. `prompt::choose` dùng `dialoguer::MultiSelect` với `preselected` được chọn sẵn, mục bị giữ không nằm trong danh sách. `open_writers` chỉ được gọi sau khi đã xác nhận, và `execute` nhận `Writers::policy()`, không nhận policy lúc quét. Sau khi đưa vào Trash, in `Empty the Trash to get this space back.` và không in số đo trước và sau cho phần đó.
+- [x] **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(cli): add clean`.
 
 ### Task 15: Thử xoá thật trên máy dùng một lần
 
