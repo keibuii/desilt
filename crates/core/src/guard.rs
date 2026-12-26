@@ -1,9 +1,9 @@
 //! The last check before anything is removed.
 //!
 //! Cleaning rules are data and may be wrong. Whatever they say, only a path in a known cache
-//! folder passes, and one that reaches documents, photos, keys, mail or anything outside the
-//! home folder is refused even there. The decision is made from facts passed in, so this module
-//! never reads the disk.
+//! folder passes, or for a build folder one in a folder that the user named, and one that
+//! reaches documents, photos, keys, mail or anything outside the home folder is refused even
+//! there. The decision is made from facts passed in, so this module never reads the disk.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -41,6 +41,9 @@ pub struct Policy {
     pub cache_roots: Vec<PathBuf>,
     /// Folders that may be removed, whole or in part.
     pub cache_folders: Vec<PathBuf>,
+    /// Where the user wants build folders looked for. In this module only
+    /// [`approve_build_folder`] reads them.
+    pub project_roots: Vec<PathBuf>,
 }
 
 /// Why a path may not be removed. The guard checks in this order and reports the first.
@@ -50,6 +53,8 @@ pub enum Refusal {
     OutsideHome,
     Protected,
     NotACacheFolder,
+    /// Not inside a folder that the user named for its projects.
+    OutsideProjects,
     Symlink,
     OtherVolume,
     NotOwned,
@@ -149,6 +154,26 @@ pub fn approve(facts: PathFacts, policy: &Policy) -> Result<ApprovedPath, Refusa
     })
 }
 
+/// Decides whether build folders may be looked for in the folder the facts describe.
+pub fn check_project_root(facts: &PathFacts, policy: &Policy) -> Result<(), Refusal> {
+    check_reach(&facts.path, policy)?;
+    check_itself(facts, policy)
+}
+
+/// Decides whether the folder the facts describe may be removed as a build folder. That it is
+/// one takes evidence, which this does not look for.
+pub fn approve_build_folder(facts: PathFacts, policy: &Policy) -> Result<ApprovedPath, Refusal> {
+    check_reach(&facts.path, policy)?;
+    if !is_in_project(&facts.path, policy) {
+        return Err(Refusal::OutsideProjects);
+    }
+    check_itself(&facts, policy)?;
+    Ok(ApprovedPath {
+        path: facts.path,
+        identity: facts.identity,
+    })
+}
+
 /// Checks an approved path again with facts read just before its removal.
 pub fn clear(
     approved: &ApprovedPath,
@@ -166,7 +191,15 @@ pub fn clear(
 }
 
 fn check(facts: &PathFacts, policy: &Policy) -> Result<(), Refusal> {
-    let path = facts.path.as_path();
+    check_reach(&facts.path, policy)?;
+    if !is_in_cache(&facts.path, policy) {
+        return Err(Refusal::NotACacheFolder);
+    }
+    check_itself(facts, policy)
+}
+
+/// Whether removing `path` would stay below home and away from everything protected.
+fn check_reach(path: &Path, policy: &Policy) -> Result<(), Refusal> {
     if !is_plain(path) {
         return Err(Refusal::NotPlainPath);
     }
@@ -178,9 +211,11 @@ fn check(facts: &PathFacts, policy: &Policy) -> Result<(), Refusal> {
     if policy.protected.iter().any(reaches) {
         return Err(Refusal::Protected);
     }
-    if !is_in_cache(path, policy) {
-        return Err(Refusal::NotACacheFolder);
-    }
+    Ok(())
+}
+
+/// Whether the path leads, through no link, to something of the user on the volume of home.
+fn check_itself(facts: &PathFacts, policy: &Policy) -> Result<(), Refusal> {
     if facts.crosses_symlink {
         return Err(Refusal::Symlink);
     }
@@ -217,8 +252,22 @@ fn is_in_cache(path: &Path, policy: &Policy) -> bool {
     let is_usable = |entry: &&PathBuf| is_below_home(entry, &policy.home);
     let mut roots = policy.cache_roots.iter().filter(is_usable);
     let mut folders = policy.cache_folders.iter().filter(is_usable);
-    roots.any(|root| path.starts_with(root) && path != root.as_path())
+    roots.any(|root| is_exactly_inside(path, root))
         || folders.any(|folder| path.starts_with(folder))
+}
+
+/// Whether `path` lies inside a project root. An entry is ignored and matched as in
+/// [`is_in_cache`], and also ignored when it is not plain: it did not pass
+/// [`check_project_root`].
+fn is_in_project(path: &Path, policy: &Policy) -> bool {
+    let is_usable = |entry: &&PathBuf| is_plain(entry) && is_below_home(entry, &policy.home);
+    let mut roots = policy.project_roots.iter().filter(is_usable);
+    roots.any(|root| is_exactly_inside(path, root))
+}
+
+/// Whether `path` lies inside `root` without being `root` itself, in this very spelling.
+fn is_exactly_inside(path: &Path, root: &Path) -> bool {
+    path.starts_with(root) && path != root
 }
 
 /// Whether `path` lies inside `base` without being `base` itself.
@@ -266,6 +315,7 @@ mod tests {
             protected: below_home(&protected),
             cache_roots: below_home(&["Library/Caches", ".cache"]),
             cache_folders: below_home(&[".npm/_cacache", ".cargo/registry/src"]),
+            project_roots: below_home(&["SourceCode"]),
             home_device: 1,
             home,
         }
@@ -520,26 +570,177 @@ mod tests {
         assert_eq!(refusal(foreign), Some(Refusal::NotOwned));
     }
 
-    // Each step mends the first fault, so the next one in line must be reported.
-    #[test]
-    fn reports_the_first_refusal_in_the_order_of_the_enum() {
-        let mut bad = facts("/etc/..");
+    /// What `check` says of a path with every fault, at each of `places` and then as the other
+    /// faults are mended one by one.
+    fn refusals_as_mended(
+        check: impl Fn(PathFacts) -> Option<Refusal>,
+        places: &[&str],
+    ) -> Vec<Option<Refusal>> {
+        let mut bad = facts("");
         bad.crosses_symlink = true;
         bad.identity.device = 2;
         bad.owned_by_user = false;
-        assert_eq!(refusal(bad.clone()), Some(Refusal::NotPlainPath));
-        bad.path = PathBuf::from("/etc");
-        assert_eq!(refusal(bad.clone()), Some(Refusal::OutsideHome));
-        bad.path = PathBuf::from("/Users/u/Documents");
-        assert_eq!(refusal(bad.clone()), Some(Refusal::Protected));
-        bad.path = PathBuf::from("/Users/u/SourceCode");
-        assert_eq!(refusal(bad.clone()), Some(Refusal::NotACacheFolder));
-        bad.path = PathBuf::from(CACHE);
-        assert_eq!(refusal(bad.clone()), Some(Refusal::Symlink));
+        let mut said = Vec::new();
+        for place in places {
+            bad.path = PathBuf::from(place);
+            said.push(check(bad.clone()));
+        }
         bad.crosses_symlink = false;
-        assert_eq!(refusal(bad.clone()), Some(Refusal::OtherVolume));
+        said.push(check(bad.clone()));
         bad.identity.device = 1;
-        assert_eq!(refusal(bad), Some(Refusal::NotOwned));
+        said.push(check(bad.clone()));
+        bad.owned_by_user = true;
+        said.push(check(bad));
+        said
+    }
+
+    // Each step mends the first fault, so the next one in line must be reported.
+    #[test]
+    fn reports_the_first_refusal_in_the_order_of_the_enum() {
+        let elsewhere = "/Users/u/elsewhere/target";
+        let places = |inside| ["/etc/..", "/etc", "/Users/u/Documents", elsewhere, inside];
+        let said = |unknown| {
+            [
+                Some(Refusal::NotPlainPath),
+                Some(Refusal::OutsideHome),
+                Some(Refusal::Protected),
+                Some(unknown),
+                Some(Refusal::Symlink),
+                Some(Refusal::OtherVolume),
+                Some(Refusal::NotOwned),
+                None,
+            ]
+        };
+
+        let of_a_cache = refusals_as_mended(refusal, &places(CACHE));
+        let of_a_build_folder = refusals_as_mended(build_refusal, &places(BUILD));
+
+        assert_eq!(of_a_cache, said(Refusal::NotACacheFolder));
+        assert_eq!(of_a_build_folder, said(Refusal::OutsideProjects));
+    }
+
+    const BUILD: &str = "/Users/u/SourceCode/app/target";
+
+    fn build_refusal(facts: PathFacts) -> Option<Refusal> {
+        approve_build_folder(facts, &policy()).err()
+    }
+
+    #[test]
+    fn approves_a_build_folder_inside_a_project_root() -> Result<(), Refusal> {
+        let approved = approve_build_folder(facts(BUILD), &policy())?;
+
+        assert_eq!(approved.as_path(), Path::new(BUILD));
+        assert_eq!(approved.identity, facts(BUILD).identity);
+        Ok(())
+    }
+
+    #[test]
+    fn refuses_a_build_folder_outside_every_project_root() {
+        for path in [
+            "/Users/u/SourceCode",
+            "/Users/u/SourceCode2/app/target",
+            "/Users/u/sourcecode/app/target",
+            "/Users/u/work/target",
+            CACHE,
+            "/Users/u/.npm/_cacache",
+        ] {
+            let refused = build_refusal(facts(path));
+            assert_eq!(refused, Some(Refusal::OutsideProjects), "{path}");
+        }
+    }
+
+    fn with_project_roots(roots: &[&str]) -> Policy {
+        Policy {
+            project_roots: roots.iter().map(PathBuf::from).collect(),
+            ..policy()
+        }
+    }
+
+    #[test]
+    fn refuses_every_build_folder_when_no_project_root_is_named() {
+        for path in [BUILD, CACHE] {
+            let refused = approve_build_folder(facts(path), &with_project_roots(&[])).err();
+            assert_eq!(refused, Some(Refusal::OutsideProjects), "{path}");
+        }
+    }
+
+    // The first ones would open the whole home folder, or the whole disk.
+    #[test]
+    fn ignores_a_project_root_that_is_not_plain_or_not_below_home() {
+        for root in [
+            "",
+            "/",
+            "/Users",
+            HOME,
+            "SourceCode",
+            "/Users/u/SourceCode/",
+            "/Users/u/SourceCode/.",
+            "/Users/u//SourceCode",
+            "/Users/u/SourceCode/x/..",
+        ] {
+            let policy = with_project_roots(&[root]);
+            let refused = approve_build_folder(facts(BUILD), &policy).err();
+            assert_eq!(refused, Some(Refusal::OutsideProjects), "{root:?}");
+        }
+    }
+
+    #[test]
+    fn neither_approve_nor_clear_looks_at_the_project_roots() -> Result<(), Refusal> {
+        let build = approve_build_folder(facts(BUILD), &policy())?;
+        let refused = Some(Refusal::NotACacheFolder);
+        assert_eq!(refusal(facts(BUILD)), refused);
+        assert_eq!(clear(&build, facts(BUILD), &policy()).err(), refused);
+
+        // An odd one takes nothing away from a cache either.
+        for roots in [&[][..], &["", "/", "SourceCode", CACHE]] {
+            let policy = with_project_roots(roots);
+            let cache = approve(facts(CACHE), &policy)?;
+            assert_eq!(clear(&cache, facts(CACHE), &policy).err(), None);
+        }
+        Ok(())
+    }
+
+    fn root_refusal(facts: PathFacts) -> Option<Refusal> {
+        // A root is checked before the policy knows it.
+        check_project_root(&facts, &with_project_roots(&[])).err()
+    }
+
+    #[test]
+    fn takes_a_project_root_anywhere_below_home() {
+        for path in ["/Users/u/SourceCode", "/Users/u/a/b", CACHE] {
+            assert_eq!(root_refusal(facts(path)), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn refuses_a_project_root_that_reaches_too_far() {
+        let refused = [
+            (HOME, Refusal::OutsideHome),
+            ("/", Refusal::OutsideHome),
+            ("/Users", Refusal::OutsideHome),
+            ("/Users/u2/SourceCode", Refusal::OutsideHome),
+            ("/Users/u/Documents", Refusal::Protected),
+            ("/Users/u/documents/code", Refusal::Protected),
+            ("/Users/u/Library", Refusal::Protected),
+        ];
+        for (path, expected) in refused {
+            assert_eq!(root_refusal(facts(path)), Some(expected), "{path}");
+        }
+    }
+
+    #[test]
+    fn holds_a_project_root_against_every_check_but_that_of_the_place() {
+        let places = ["code/..", "/etc", "/Users/u/Documents", "/Users/u/code"];
+        let expected = [
+            Some(Refusal::NotPlainPath),
+            Some(Refusal::OutsideHome),
+            Some(Refusal::Protected),
+            Some(Refusal::Symlink),
+            Some(Refusal::OtherVolume),
+            Some(Refusal::NotOwned),
+            None,
+        ];
+        assert_eq!(refusals_as_mended(root_refusal, &places), expected);
     }
 
     #[test]
@@ -575,31 +776,47 @@ mod tests {
         Ok(())
     }
 
-    // Works on lower-cased text, so that a mistake in the guard's own comparison of
-    // components cannot hide itself here.
-    fn is_safe_to_approve(path: &str, policy: &Policy) -> bool {
-        let folder = |text: &str| {
-            let lower = text.to_ascii_lowercase();
-            let names = lower.split('/').filter(|name| !matches!(*name, "" | "."));
-            names.map(|name| format!("/{name}")).collect::<String>() + "/"
-        };
-        let (path, home) = (folder(path), folder(HOME));
-        let entry = |other: &PathBuf| folder(&other.to_string_lossy());
+    /// `text` as a folder, in lower case, so that a mistake in the guard's own comparison of
+    /// components cannot hide itself here.
+    fn folder(text: &str) -> String {
+        let lower = text.to_ascii_lowercase();
+        let names = lower.split('/').filter(|name| !matches!(*name, "" | "."));
+        names.map(|name| format!("/{name}")).collect::<String>() + "/"
+    }
+
+    fn entry(other: &Path) -> String {
+        folder(&other.to_string_lossy())
+    }
+
+    fn is_inside_one_of(path: &str, roots: &[PathBuf]) -> bool {
+        let is_inside = |root: &PathBuf| path != entry(root) && path.starts_with(&entry(root));
+        roots.iter().any(is_inside)
+    }
+
+    /// Whether removing `path`, a [`folder`], stays below home and away from what is protected.
+    fn harms_nothing(path: &str, policy: &Policy) -> bool {
+        let home = folder(HOME);
         let touches = |other: &PathBuf| {
             let other = entry(other);
-            path.starts_with(&other) || other.starts_with(&path)
+            path.starts_with(&other) || other.starts_with(path)
         };
-        let in_root = |root: &PathBuf| path != entry(root) && path.starts_with(&entry(root));
-        let in_cache = policy.cache_roots.iter().any(in_root)
-            || policy
-                .cache_folders
-                .iter()
-                .any(|allowed| path.starts_with(&entry(allowed)));
         path.starts_with(&home)
             && path != home
             && !path.contains("/../")
             && !policy.protected.iter().any(touches)
-            && in_cache
+    }
+
+    fn is_safe_to_approve(path: &str, policy: &Policy) -> bool {
+        let path = folder(path);
+        let is_in = |allowed: &PathBuf| path.starts_with(&entry(allowed));
+        let in_cache =
+            is_inside_one_of(&path, &policy.cache_roots) || policy.cache_folders.iter().any(is_in);
+        in_cache && harms_nothing(&path, policy)
+    }
+
+    fn is_safe_to_approve_as_a_build_folder(path: &str, policy: &Policy) -> bool {
+        let path = folder(path);
+        is_inside_one_of(&path, &policy.project_roots) && harms_nothing(&path, policy)
     }
 
     // Many paths start in a cache root, or the allow list would refuse nearly all of them
@@ -635,6 +852,18 @@ mod tests {
             if approve(facts(&path), &policy).is_ok() {
                 prop_assert!(is_safe_to_approve(&path, &policy), "{path}");
             }
+        }
+
+        // `Library` is around protected folders, and around the cache roots.
+        #[test]
+        fn never_approves_a_build_folder_touching_a_protected_one(path in path_below_home()) {
+            let mut policy = policy_protecting_inside_a_cache_root();
+            let without = approve(facts(&path), &policy).err();
+            policy.project_roots = ["Library", "a b"].map(|name| policy.home.join(name)).into();
+            if approve_build_folder(facts(&path), &policy).is_ok() {
+                prop_assert!(is_safe_to_approve_as_a_build_folder(&path, &policy), "{path}");
+            }
+            prop_assert_eq!(approve(facts(&path), &policy).err(), without, "{}", path);
         }
     }
 }

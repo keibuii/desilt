@@ -127,6 +127,7 @@ fn refusal_message(refusal: Refusal) -> &'static str {
         Refusal::NotOwned => "skipped: it belongs to another user",
         Refusal::OutsideHome => "skipped: it is outside your home folder",
         Refusal::NotACacheFolder => "skipped: it is not in a known cache folder",
+        Refusal::OutsideProjects => "skipped: it is not in a folder that you named",
         Refusal::NotPlainPath => "skipped: its path is not a plain one",
         Refusal::ChangedSinceScan => "skipped: it changed since the scan",
     }

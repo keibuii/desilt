@@ -276,6 +276,7 @@ verified = "pending"
             protected: Vec::new(),
             cache_roots: vec![PathBuf::from("/Users/u/Library/Caches")],
             cache_folders: Vec::new(),
+            project_roots: Vec::new(),
         };
         let facts = PathFacts {
             path: PathBuf::from("/Users/u/Library/Caches/a"),
@@ -436,6 +437,10 @@ verified = "pending"
             (
                 Refusal::NotACacheFolder,
                 "it is not in a known cache folder",
+            ),
+            (
+                Refusal::OutsideProjects,
+                "it is not in a folder that you named",
             ),
             (Refusal::NotPlainPath, "its path is not a plain one"),
             (Refusal::ChangedSinceScan, "it changed since the scan"),

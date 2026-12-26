@@ -180,6 +180,10 @@ verified = "pending"
                 "skipped: it is not in a known cache folder",
             ),
             (
+                Refusal::OutsideProjects,
+                "skipped: it is not in a folder that you named",
+            ),
+            (
                 Refusal::NotPlainPath,
                 "skipped: its path is not a plain one",
             ),

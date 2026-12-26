@@ -434,6 +434,7 @@ mod tests {
             protected: Vec::new(),
             cache_roots: vec![PathBuf::from("/Users/u/Library/Caches")],
             cache_folders: Vec::new(),
+            project_roots: Vec::new(),
         };
         let facts = PathFacts {
             path: PathBuf::from("/Users/u/Library/Caches/a"),

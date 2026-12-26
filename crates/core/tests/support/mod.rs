@@ -34,6 +34,7 @@ pub fn policy() -> Policy {
         protected: vec![Path::new(HOME).join("Documents")],
         cache_roots: vec![Path::new(HOME).join("Library/Caches")],
         cache_folders: Vec::new(),
+        project_roots: Vec::new(),
     }
 }
 

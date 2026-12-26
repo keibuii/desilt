@@ -134,6 +134,7 @@ pub fn policy_for(home: &Path) -> Result<Policy, PortError> {
         protected,
         cache_roots: below_home(CACHE_ROOTS),
         cache_folders: below_home(CACHE_FOLDERS),
+        project_roots: Vec::new(),
         home_device: metadata.dev(),
         home,
     })

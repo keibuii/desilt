@@ -152,6 +152,7 @@ fn refused(refusal: Refusal) -> &'static str {
         Refusal::OutsideHome => "outside_home",
         Refusal::Protected => "protected",
         Refusal::NotACacheFolder => "not_a_cache_folder",
+        Refusal::OutsideProjects => "outside_projects",
         Refusal::Symlink => "symlink",
         Refusal::OtherVolume => "other_volume",
         Refusal::NotOwned => "not_owned",
@@ -288,6 +289,7 @@ mod tests {
             Hold::Refused(Refusal::NotOwned),
             Hold::Refused(Refusal::ContainsRepository),
             Hold::Refused(Refusal::ChangedSinceScan),
+            Hold::Refused(Refusal::OutsideProjects),
             Hold::Unreadable(PortError::Denied),
             Hold::Overlaps(id()),
             Hold::ToolMissing(tool()),
@@ -297,9 +299,10 @@ mod tests {
             Hold::InUse,
         ];
         let mut reasons: Vec<String> = holds.iter().map(super::reason).collect();
-        assert_eq!(reasons[10], "unreadable: permission denied");
-        assert_eq!(reasons[11], "overlaps: other");
-        assert_eq!(reasons[13], "tool_failed: uv: permission denied");
+        assert_eq!(reasons[10], "refused: outside_projects");
+        assert_eq!(reasons[11], "unreadable: permission denied");
+        assert_eq!(reasons[12], "overlaps: other");
+        assert_eq!(reasons[14], "tool_failed: uv: permission denied");
         for check in [Precheck::NoGoFuzzInputs, Precheck::Pnpm12_23OrLater] {
             let failed = Hold::PrecheckFailed(check);
             assert_eq!(super::reason(&failed), "precheck_failed");
