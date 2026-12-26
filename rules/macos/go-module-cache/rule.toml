@@ -14,4 +14,4 @@ cost = "The next build takes longer and needs a network connection. A module tha
 
 [evidence]
 source = "https://go.dev/ref/mod#go-clean-modcache"
-verified = "pending"
+verified = "Go 1.27.5, macOS 26.7.3, 2026-12-26"
