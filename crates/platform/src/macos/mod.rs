@@ -10,6 +10,7 @@ pub mod paths;
 pub mod prechecks;
 pub(crate) mod process;
 pub mod space;
+pub mod terminal;
 pub(crate) mod trash;
 
 use std::io;
