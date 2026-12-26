@@ -122,6 +122,7 @@ pub fn measurement(bytes: u64) -> Measurement {
         usage,
         unreadable: 0,
         contains_git: false,
+        last_changed: None,
     }
 }
 

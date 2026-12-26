@@ -8,6 +8,7 @@ use std::fs::File;
 use std::io::{self, Seek};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStringExt;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use desilt_core::ports::PortError;
 use desilt_core::usage::{Bytes, CloneInfo, FileRecord};
@@ -36,6 +37,9 @@ pub struct Entry {
     pub device: u64,
     /// `None` for a folder, or when the system did not say enough about the entry.
     pub record: Option<FileRecord>,
+    /// When what it holds was last changed, of a link itself and not of what it leads to.
+    /// `None` when the system did not say.
+    pub modified: Option<SystemTime>,
 }
 
 /// What an entry is.
@@ -102,6 +106,7 @@ fn read_some(folder: &File, buffer: &mut [u8]) -> io::Result<usize> {
             | libc::ATTR_CMN_NAME
             | libc::ATTR_CMN_DEVID
             | libc::ATTR_CMN_OBJTYPE
+            | libc::ATTR_CMN_MODTIME
             | libc::ATTR_CMN_FLAGS
             | libc::ATTR_CMN_FILEID,
         volattr: 0,
@@ -187,6 +192,13 @@ impl<'a> Fields<'a> {
         Ok(u64::try_from(size).ok().map(Bytes))
     }
 
+    /// A `timespec`, as `man 2 getattrlist` packs it: the seconds, then the nanoseconds.
+    fn time(&mut self) -> Result<Option<SystemTime>, PortError> {
+        let seconds = self.take().map(i64::from_ne_bytes)?;
+        let nanoseconds = self.take().map(i64::from_ne_bytes)?;
+        Ok(system_time(seconds, nanoseconds))
+    }
+
     /// Reads the next field with `read`, if the returned set has `bit`.
     fn optional<T>(
         &mut self,
@@ -228,6 +240,20 @@ impl<'a> Fields<'a> {
     }
 }
 
+/// The time so long after 1970, or before it for negative `seconds`. The nanoseconds go
+/// forward from the second either way, and ones that no second holds count as not said.
+fn system_time(seconds: i64, nanoseconds: i64) -> Option<SystemTime> {
+    let nanoseconds = u32::try_from(nanoseconds).ok()?;
+    let fraction = (nanoseconds < 1_000_000_000).then(|| Duration::new(0, nanoseconds))?;
+    let whole = Duration::from_secs(seconds.unsigned_abs());
+    let second = if seconds < 0 {
+        UNIX_EPOCH.checked_sub(whole)
+    } else {
+        UNIX_EPOCH.checked_add(whole)
+    };
+    second?.checked_add(fraction)
+}
+
 /// Whether joining `name` to a folder gives a path directly inside it.
 fn is_one_name(name: &[u8]) -> bool {
     !matches!(name, b"" | b"." | b"..") && !name.iter().any(|&byte| byte == b'/' || byte == 0)
@@ -247,11 +273,13 @@ fn parse_record(record: &[u8]) -> Result<Entry, PortError> {
             kind: EntryKind::Unreadable,
             device: 0,
             record: None,
+            modified: None,
         });
     }
     let name = name.ok_or_else(|| broken("gave no name"))?;
     let device = fields.optional(common, libc::ATTR_CMN_DEVID, Fields::i32)?;
     let vtype = fields.optional(common, libc::ATTR_CMN_OBJTYPE, Fields::u32)?;
+    let modified = fields.optional(common, libc::ATTR_CMN_MODTIME, Fields::time)?;
     let (kind, record) = read_contents(&mut fields, &returned, vtype)?;
     Ok(Entry {
         name,
@@ -259,6 +287,7 @@ fn parse_record(record: &[u8]) -> Result<Entry, PortError> {
         // As `std` widens `st_dev`.
         device: device.map_or(0, |device| device as u64),
         record,
+        modified: modified.flatten(),
     })
 }
 
@@ -317,8 +346,9 @@ fn file_record(
 mod tests {
     use std::collections::HashSet;
     use std::fs;
-    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::fs::{MetadataExt, symlink};
     use std::path::Path;
+    use std::time::{Duration, UNIX_EPOCH};
 
     use desilt_core::usage::{Bytes, CloneInfo};
     use tempfile::TempDir;
@@ -343,6 +373,7 @@ mod tests {
             kind: EntryKind::Unreadable,
             device: 0,
             record: None,
+            modified: None,
         }
     }
 
@@ -380,6 +411,22 @@ mod tests {
             assert!(record.private.is_some());
             // Every file has a clone id, so only a shared one is kept.
             assert_eq!(record.clone, None);
+        }
+    }
+
+    #[test]
+    fn the_time_of_what_is_not_a_folder_matches_metadata() {
+        let temp = TempDir::new().unwrap();
+        fs::write(temp.path().join("file"), "x").unwrap();
+        symlink("file", temp.path().join("link")).unwrap();
+        // Before 1970, with a fraction of a second.
+        let old = UNIX_EPOCH - Duration::new(1000, 250);
+        let file = File::options().write(true).open(temp.path().join("file"));
+        file.unwrap().set_modified(old).unwrap();
+
+        for entry in read(temp.path()) {
+            let real = fs::symlink_metadata(temp.path().join(&entry.name)).unwrap();
+            assert_eq!(entry.modified, real.modified().ok(), "{:?}", entry.name);
         }
     }
 
@@ -463,6 +510,7 @@ mod tests {
     const ERROR: u32 = ATTR_CMN_ERROR;
     const DEVID: u32 = libc::ATTR_CMN_DEVID;
     const OBJTYPE: u32 = libc::ATTR_CMN_OBJTYPE;
+    const MODTIME: u32 = libc::ATTR_CMN_MODTIME;
     const FLAGS: u32 = libc::ATTR_CMN_FLAGS;
     const FILEID: u32 = libc::ATTR_CMN_FILEID;
     const LINKS: u32 = libc::ATTR_FILE_LINKCOUNT;
@@ -556,6 +604,7 @@ mod tests {
                 private: Some(Bytes(4096)),
                 clone: Some(CloneInfo { id: 9, copies: 2 }),
             }),
+            modified: None,
         };
         assert_eq!(entries, Ok(vec![expected]));
     }
@@ -617,6 +666,50 @@ mod tests {
         for vtype in [0, 8, 9, 10, 99] {
             assert_eq!(of_type(vtype).kind, EntryKind::Unreadable, "{vtype}");
         }
+    }
+
+    /// The time of an entry that says its type, its time and its flags.
+    fn time_of(seconds: i64, nanoseconds: i64) -> Option<SystemTime> {
+        let mut fields = 1_u32.to_ne_bytes().to_vec(); // VREG
+        fields.extend(seconds.to_ne_bytes());
+        fields.extend(nanoseconds.to_ne_bytes());
+        fields.extend(0_u32.to_ne_bytes()); // flags
+        let sets = [RETURNED | NAME | OBJTYPE | MODTIME | FLAGS, 0, 0];
+        let bytes = record(sets, &[], &fields, b"f");
+        parsed(&bytes, 1).unwrap()[0].modified
+    }
+
+    #[test]
+    fn reads_a_time_before_or_after_1970() {
+        let second = Duration::from_secs(1);
+
+        assert_eq!(time_of(0, 0), Some(UNIX_EPOCH));
+        assert_eq!(
+            time_of(1, 999_999_999),
+            Some(UNIX_EPOCH + second * 2 - Duration::new(0, 1))
+        );
+        // The nanoseconds go forward from the second, also below zero.
+        assert_eq!(
+            time_of(-2, 5),
+            Some(UNIX_EPOCH - second * 2 + Duration::new(0, 5))
+        );
+    }
+
+    #[test]
+    fn a_time_with_impossible_nanoseconds_is_not_said() {
+        for nanoseconds in [-1, 1_000_000_000, i64::MIN, i64::MAX] {
+            assert_eq!(time_of(7, nanoseconds), None, "{nanoseconds}");
+        }
+    }
+
+    #[test]
+    fn rejects_a_time_cut_short() {
+        let sets = [RETURNED | NAME | OBJTYPE | MODTIME, 0, 0];
+        let mut fields = 1_u32.to_ne_bytes().to_vec();
+        fields.extend(7_i64.to_ne_bytes());
+
+        // Nothing but the name follows, which is too short to stand in for the nanoseconds.
+        assert_broken(&record(sets, &[], &fields, b"f"), 1);
     }
 
     #[test]

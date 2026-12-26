@@ -72,6 +72,8 @@ fn walk(target: &Path, threads: usize) -> Result<Measurement, PortError> {
         total.usage.merge(&found.usage);
         total.unreadable += found.unreadable;
         total.contains_git |= found.contains_git;
+        // `None` is below every time, so what says nothing adds nothing.
+        total.last_changed = total.last_changed.max(found.last_changed);
     }
     Ok(total)
 }
@@ -104,9 +106,13 @@ pub(super) fn reads_as_resource_fork(path: &Path) -> bool {
 fn list(path: &Path, device: u64, scanner: &mut Scanner) -> Result<(), PortError> {
     let folder = open_folder(path).map_err(port_error)?;
     // The opened folder tells the truth: the entry of a mount point has the device below it.
-    if folder.metadata().map_err(port_error)?.dev() != device {
+    let metadata = folder.metadata().map_err(port_error)?;
+    if metadata.dev() != device {
         return Err(PortError::Other("on another volume".to_owned()));
     }
+    // Its own time, which counts even if what is in it cannot be read.
+    let changed = metadata.modified().ok();
+    scanner.found.last_changed = scanner.found.last_changed.max(changed);
     read_folder(&folder, &mut scanner.buffer, &mut scanner.entries)
 }
 
@@ -114,6 +120,10 @@ fn take_in(folder: &Path, scanner: &mut Scanner, subfolders: &mut Vec<PathBuf>) 
     let Scanner { entries, found, .. } = scanner;
     found.contains_git |= is_repository(entries);
     for entry in entries.drain(..) {
+        // A folder says its own time once it is opened.
+        if entry.kind != EntryKind::Folder {
+            found.last_changed = found.last_changed.max(entry.modified);
+        }
         match entry.kind {
             EntryKind::Folder => subfolders.push(folder.join(entry.name)),
             // A link and its like may take room of their own.
@@ -148,6 +158,7 @@ mod tests {
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::os::unix::net::UnixListener;
     use std::thread;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use desilt_core::guard::approve;
     use desilt_core::ports::PathInspector;
@@ -520,6 +531,121 @@ mod tests {
             assert_eq!(found.unreadable, 0);
         }
         remover.join().unwrap();
+    }
+
+    /// A time `days` after 2001-09-09.
+    fn day(days: u64) -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(1_000_000_000 + days * 86_400)
+    }
+
+    fn set_time(path: &Path, time: SystemTime) {
+        File::open(path).unwrap().set_modified(time).unwrap();
+    }
+
+    /// Sets the times in the order given. To be called once everything has been made, as
+    /// making a file changes the time of its folder.
+    fn set_times(fixture: &Fixture, times: &[(&str, u64)]) {
+        for &(name, days) in times {
+            set_time(&fixture.cache.join(name), day(days));
+        }
+    }
+
+    #[test]
+    fn last_changed_is_the_newest_of_files_and_folders() {
+        let fixture = Fixture::new();
+        for name in ["a", "b", "c"] {
+            fixture.file(name);
+        }
+        fixture.folder("installed");
+        set_times(&fixture, &[("a", 1), ("b", 3), ("c", 2), ("", 0)]);
+        set_times(&fixture, &[("installed", 4)]);
+
+        assert_eq!(fixture.measure().last_changed, Some(day(4)));
+
+        set_times(&fixture, &[("b", 5)]);
+        assert_eq!(fixture.measure().last_changed, Some(day(5)));
+    }
+
+    #[test]
+    fn last_changed_sees_a_file_deep_inside() {
+        let fixture = Fixture::new();
+        fixture.file("one/two/three/deep");
+        fixture.folder("repo/.git");
+        set_times(&fixture, &[("one/two/three/deep", 9), ("one/two/three", 1)]);
+        set_times(&fixture, &[("one/two", 1), ("one", 1), ("repo/.git", 2)]);
+        set_times(&fixture, &[("repo", 1), ("", 1)]);
+
+        for threads in [1, 6] {
+            assert_eq!(fixture.measure_with(threads).last_changed, Some(day(9)));
+        }
+
+        set_times(&fixture, &[("repo/.git", 10)]);
+        assert_eq!(fixture.measure().last_changed, Some(day(10)));
+    }
+
+    #[test]
+    fn last_changed_counts_the_target_itself() {
+        let fixture = Fixture::new();
+        fixture.file("a");
+        set_times(&fixture, &[("a", 1), ("", 2)]);
+
+        assert_eq!(fixture.measure().last_changed, Some(day(2)));
+    }
+
+    #[test]
+    fn last_changed_gives_a_time_in_the_future_as_it_is() {
+        let fixture = Fixture::new();
+        fixture.file("a");
+        // In the year 2138.
+        let future = day(50_000);
+        set_time(&fixture.cache.join("a"), future);
+
+        assert_eq!(fixture.measure().last_changed, Some(future));
+    }
+
+    /// Sets the time of the link itself, which `File` cannot open.
+    fn set_link_time(link: &Path, time: SystemTime) {
+        let seconds = time.duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let stamp = libc::timespec {
+            tv_sec: seconds.try_into().unwrap(),
+            tv_nsec: 0,
+        };
+        let times = [stamp, stamp];
+        let path = CString::new(link.as_os_str().to_owned().into_vec()).unwrap();
+        let flag = libc::AT_SYMLINK_NOFOLLOW;
+        // SAFETY: the path ends in zero, and it and the two times outlive the call.
+        let done = unsafe { libc::utimensat(libc::AT_FDCWD, path.as_ptr(), times.as_ptr(), flag) };
+        assert_eq!(done, 0);
+    }
+
+    #[test]
+    fn last_changed_takes_the_time_of_a_link_not_of_what_it_leads_to() {
+        let fixture = Fixture::new();
+        let outside = fixture.file("../outside/new");
+        set_time(&outside, day(20));
+        set_time(outside.parent().unwrap(), day(20));
+        symlink(&outside, fixture.cache.join("file")).unwrap();
+        symlink(outside.parent().unwrap(), fixture.cache.join("folder")).unwrap();
+        set_link_time(&fixture.cache.join("file"), day(3));
+        set_link_time(&fixture.cache.join("folder"), day(2));
+        set_times(&fixture, &[("", 1)]);
+
+        assert_eq!(fixture.measure().last_changed, Some(day(3)));
+    }
+
+    #[test]
+    fn last_changed_counts_a_folder_that_cannot_be_looked_into() {
+        let fixture = Fixture::new();
+        fixture.file("unsearchable/file");
+        set_times(&fixture, &[("unsearchable/file", 8), ("unsearchable", 6)]);
+        set_times(&fixture, &[("", 1)]);
+        set_mode(&fixture.cache.join("unsearchable"), 0o600);
+
+        let found = fixture.measure();
+
+        set_mode(&fixture.cache.join("unsearchable"), 0o700);
+        assert_eq!(found.unreadable, 1);
+        assert_eq!(found.last_changed, Some(day(6)));
     }
 
     #[test]

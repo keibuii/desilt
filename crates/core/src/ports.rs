@@ -5,6 +5,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use crate::clean::Outcome;
 use crate::guard::{ApprovedPath, ClearedPath, PathFacts};
@@ -35,6 +36,11 @@ pub struct Measurement {
     pub unreadable: u64,
     /// Whether a Git repository was seen inside.
     pub contains_git: bool,
+    /// The newest time at which the folder itself, or a file or folder inside, was changed, as
+    /// the disk says it. `None` when nothing said a time. Folders count, as tools such as pnpm
+    /// and uv copy files with the old times they had. Only to be shown to the user: it must
+    /// decide nothing about what may be removed.
+    pub last_changed: Option<SystemTime>,
 }
 
 /// The size of a folder that is only shown.
