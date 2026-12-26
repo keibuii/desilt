@@ -22,4 +22,4 @@ cost = "Installing the same version again needs a network connection"
 
 [evidence]
 source = "https://github.com/Homebrew/brew/blob/main/Library/Homebrew/cmd/cleanup.rb"
-verified = "pending"
+verified = "Homebrew 7.0.22, macOS 26.7.3, 2026-12-26"
