@@ -53,7 +53,7 @@ Các con số và tên trên là ví dụ.
 
 - Muốn dọn đúng một dự án thì chỉ định thư mục của dự án đó.
 - Mục lớn nhất xếp trước. Mục bị giữ lại vẫn hiện, kèm lý do, nhưng không làm mã thoát thành `3`: trong một thư mục nhiều dự án thì gần như lúc nào cũng có. Mã `3` chỉ dành cho mục đã chọn mà không dọn được.
-- `last changed` là lần gần nhất một file bên trong bị sửa, tức lần build hoặc cài gần nhất. Đó không phải lần dùng gần nhất, nên chỉ để người dùng tham khảo, không phải lý do để tool tự chọn.
+- `last changed` là lần gần nhất một file hoặc thư mục bên trong bị sửa, tức lần build hoặc cài gần nhất. Tính cả thư mục, vì pnpm và uv chép file kèm thời gian cũ từ kho của chúng. Đó không phải lần dùng gần nhất, nên chỉ để người dùng tham khảo, không phải lý do để tool tự chọn.
 - Thư mục được chỉ định phải nằm trong home, và không được là chính home. Documents, Desktop, iCloud Drive và các thư mục được bảo vệ khác vẫn bị từ chối như README đã hứa, kèm câu nói rõ vì sao. Dự án để trong đó thì bản này chưa dọn được.
 
 ## 4. Bằng chứng
