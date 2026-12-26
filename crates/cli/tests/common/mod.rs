@@ -67,6 +67,7 @@ impl Fake {
             .unwrap();
     }
 
+    #[allow(dead_code, reason = "not every test program uses it")]
     pub fn tool(&self, name: &str, body: &str) {
         let path = self.bin.join(name);
         fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -93,6 +94,7 @@ impl Fake {
         String::from_utf8(out).unwrap()
     }
 
+    #[allow(dead_code, reason = "not every test program uses it")]
     /// The binary, with nothing of this process's environment.
     #[expect(clippy::disallowed_methods, reason = "runs the program under test")]
     pub fn binary(&self, arguments: &[&str]) -> Command {
@@ -106,11 +108,13 @@ impl Fake {
         command
     }
 
+    #[allow(dead_code, reason = "not every test program uses it")]
     pub fn output(&self, arguments: &[&str]) -> Output {
         self.binary(arguments).output().unwrap()
     }
 }
 
+#[allow(dead_code, reason = "not every test program uses it")]
 pub fn text(bytes: &[u8]) -> &str {
     std::str::from_utf8(bytes).unwrap()
 }
@@ -139,6 +143,7 @@ verified = "Tool 1.0, macOS 27, 2026-12-26"
     rule::parse(id, &text).unwrap()
 }
 
+#[allow(dead_code, reason = "not every test program uses it")]
 pub fn trash_rule(id: &str, tier: &str) -> Rule {
     let body = format!("action = \"trash\"\nlocation.paths = [\"{{user_caches}}/{id}\"]");
     parsed(id, tier, &body)

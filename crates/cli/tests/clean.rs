@@ -23,7 +23,7 @@ mod tests {
     use desilt_core::rule::{self, Rule, Verified};
     use desilt_platform::MacPlatform;
 
-    use crate::common::{Fake, Idle, npm_rule, snapshot, text, trash_rule};
+    use crate::common::{Fake, Idle, npm_rule, parsed, snapshot, text, trash_rule};
 
     type Answer<T> = io::Result<Option<T>>;
     type Choose<'a> = Box<dyn FnMut(&[Entry]) -> Answer<Vec<usize>> + 'a>;
@@ -662,6 +662,46 @@ mod tests {
         let ran = unasked(&fake, vec![cargo_rule()], &["--yes", "--permanent"]);
 
         ran.says("\nCleaning...\n");
+    }
+
+    // A rule that was not named can still hold the one that was.
+    #[test]
+    fn only_surveys_every_rule() {
+        let (fake, mut rules) = two_tiers();
+        let shared = "action = \"trash\"\nlocation.paths = [\"{user_caches}/alpha\"]";
+        rules.push(parsed("twin", "safe", shared));
+
+        let ran = unasked(&fake, rules, &["--only", "alpha", "--yes", "--permanent"]);
+
+        ran.exits_with(3);
+        ran.says("Left alone: The alpha cache: skipped: shares a folder with The twin cache");
+        assert!(is_there(&fake, "Library/Caches/alpha/data"));
+    }
+
+    #[test]
+    fn the_plan_is_on_the_screen_when_it_asks() {
+        let fake = with_registry();
+        let screen = Screen::default();
+        let seen = screen.clone();
+        let mut at_the_question = String::new();
+        let mut script = Script {
+            confirm: Some(Box::new(|| {
+                at_the_question = seen.text();
+                Ok(Some(false))
+            })),
+            ..Script::default()
+        };
+        let arguments: &[&str] = &["--only", "cargo-registry", "--permanent"];
+
+        clean_on(screen, &fake, vec![cargo_rule()], (arguments, &mut script)).exits_with(0);
+        drop(script);
+
+        let src = fake.home.join(".cargo/registry/src");
+        assert!(at_the_question.contains("Will delete for good"));
+        assert!(
+            at_the_question.contains(src.to_str().unwrap()),
+            "{at_the_question}"
+        );
     }
 
     #[test]

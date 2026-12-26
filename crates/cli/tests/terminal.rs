@@ -1,0 +1,257 @@
+//! The questions of `clean` as a person meets them, on a pseudo-terminal that
+//! `/usr/bin/script` provides. The program under test is this test program itself, started
+//! again for [`tests::terminal_helper`], over a made-up home. Whatever it removes it deletes
+//! for good.
+
+#![cfg(target_os = "macos")]
+
+#[cfg(test)]
+mod common;
+
+#[cfg(test)]
+mod tests {
+    use std::env;
+    use std::fs;
+    use std::io::{self, Read, Write};
+    use std::path::{Path, PathBuf};
+    use std::process::{Child, ChildStdin, Command, Stdio};
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use clap::Parser;
+    use desilt::args::Args;
+    use desilt::prompt::Terminal;
+    use desilt::{App, Console};
+    use desilt_core::rule::{self, Verified};
+    use desilt_platform::MacPlatform;
+
+    use crate::common::{Fake, Idle, npm_rule};
+
+    /// Set only for the helper: the temporary folder that holds the made-up home.
+    const ROOT: &str = "DC_TERMINAL_TEST";
+    const MARK: &str = "made-by-a-terminal-test";
+    const CRATE: &str = ".cargo/registry/cache/index/a.crate";
+    const LIST: &str = "What to clean";
+    const QUESTION: &str = "Clean these now";
+    const CANCELLED: &str = "Cancelled. Nothing was changed.";
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    fn wait_until(mut done: impl FnMut() -> bool) -> bool {
+        let start = Instant::now();
+        while !done() {
+            if start.elapsed() > PATIENCE {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        true
+    }
+
+    /// The program on the terminal. It does nothing in a plain test run.
+    #[test]
+    fn terminal_helper() {
+        let Some(root) = env::var_os(ROOT).map(PathBuf::from) else {
+            return;
+        };
+        // Only a folder that a test of this file made.
+        assert!(root.join(MARK).is_file());
+        let mut cargo = rule::find(&rule::embedded(), "cargo-registry")
+            .unwrap()
+            .clone();
+        cargo.evidence.verified = Verified::On("test".to_owned());
+        let platform = MacPlatform::new(&root.join("home"), root.join("bin").into_os_string());
+        let app = App {
+            rules: vec![cargo, npm_rule()],
+            platform: platform.unwrap().with_apps(Box::new(Idle)),
+        };
+        // Waits, so that a test can type before anything is asked.
+        fs::write(root.join("ready"), "").unwrap();
+        assert!(wait_until(|| root.join("go").exists()));
+        let mut console = Console {
+            out: &mut io::stdout().lock(),
+            interactive: true,
+            prompt: &mut Terminal,
+        };
+        let args = Args::parse_from(["desilt", "clean", "--permanent"]);
+        let result = desilt::run(args, &app, &mut console);
+        fs::write(root.join("result"), format!("{result:?}")).unwrap();
+    }
+
+    /// One run of the helper, and the person in front of it.
+    struct Session {
+        fake: Fake,
+        child: Child,
+        keys: ChildStdin,
+        screen: Arc<Mutex<Vec<u8>>>,
+    }
+
+    impl Drop for Session {
+        /// Only the process that this session started.
+        fn drop(&mut self) {
+            // Both fail only when it is gone already.
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "runs the test program on a terminal"
+    )]
+    fn on_a_terminal(root: &Path) -> Child {
+        Command::new("/usr/bin/script")
+            .args(["-q", "/dev/null"])
+            .arg(env::current_exe().unwrap())
+            .args(["--exact", "tests::terminal_helper", "--nocapture"])
+            .env_clear()
+            .env(ROOT, root)
+            .env("TERM", "xterm")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    /// Reads all the time: the program cannot set up the terminal while output waits.
+    fn follow(mut output: impl Read + Send + 'static) -> Arc<Mutex<Vec<u8>>> {
+        let screen = Arc::new(Mutex::new(Vec::new()));
+        let shown = Arc::clone(&screen);
+        thread::spawn(move || {
+            let mut chunk = [0; 4096];
+            while let Ok(read @ 1..) = output.read(&mut chunk) {
+                shown.lock().unwrap().extend_from_slice(&chunk[..read]);
+            }
+        });
+        screen
+    }
+
+    impl Session {
+        fn start(fake: Fake) -> Session {
+            fake.file(CRATE, 100_000);
+            let root = fake.home.parent().unwrap().to_owned();
+            fs::write(root.join(MARK), "").unwrap();
+            let mut child = on_a_terminal(&root);
+            let keys = child.stdin.take().unwrap();
+            let screen = follow(child.stdout.take().unwrap());
+            let session = Session {
+                fake,
+                child,
+                keys,
+                screen,
+            };
+            assert!(wait_until(|| root.join("ready").exists()));
+            session
+        }
+
+        fn root(&self) -> &Path {
+            self.fake.home.parent().unwrap()
+        }
+
+        /// Lets the program go on to its scan.
+        fn go(&self) {
+            fs::write(self.root().join("go"), "").unwrap();
+        }
+
+        fn screen(&self) -> String {
+            String::from_utf8_lossy(&self.screen.lock().unwrap()).into_owned()
+        }
+
+        #[track_caller]
+        fn shows(&self, part: &str) {
+            let seen = wait_until(|| self.screen().contains(part));
+            assert!(seen, "{part:?} was not shown:\n{}", self.screen());
+            // The terminal is set up to read a key only after the question is written.
+            thread::sleep(Duration::from_millis(300));
+        }
+
+        fn types(&mut self, keys: &str) {
+            self.keys.write_all(keys.as_bytes()).unwrap();
+            self.keys.flush().unwrap();
+        }
+
+        /// What `clean` returned, once it has.
+        #[track_caller]
+        fn ends(&mut self) -> String {
+            let ended = wait_until(|| self.child.try_wait().unwrap().is_some());
+            assert!(ended, "still running:\n{}", self.screen());
+            fs::read_to_string(self.root().join("result")).unwrap_or_default()
+        }
+
+        fn is_running(&mut self) -> bool {
+            self.child.try_wait().unwrap().is_none()
+        }
+
+        fn kept_the_files(&self) -> bool {
+            self.fake.home.join(CRATE).exists()
+        }
+
+        #[track_caller]
+        fn was_cancelled(&mut self) {
+            let result = self.ends();
+            assert_eq!(
+                result,
+                "Ok(ExitCode(unix_exit_status(0)))",
+                "{}",
+                self.screen()
+            );
+            let screen = self.screen();
+            assert!(screen.contains(CANCELLED), "{screen}");
+            assert!(self.kept_the_files());
+            // The cursor, hidden for a question, is there again.
+            let last = |code: &str| screen.rfind(code);
+            assert!(last("\x1b[?25h") >= last("\x1b[?25l"), "{screen:?}");
+        }
+    }
+
+    /// A session that has reached the question.
+    fn at_the_question() -> Session {
+        let mut session = Session::start(Fake::new());
+        session.go();
+        session.shows(LIST);
+        session.types("\r");
+        session.shows(QUESTION);
+        session
+    }
+
+    // Enter and then y would choose and confirm.
+    #[test]
+    fn keys_typed_before_the_list_do_not_answer_it() {
+        let mut session = Session::start(Fake::new());
+        session.types("\ry\r");
+        // Time for the keys to reach the terminal, before the scan starts.
+        thread::sleep(Duration::from_millis(500));
+        session.go();
+        session.shows(LIST);
+
+        session.types("\x1b");
+
+        session.was_cancelled();
+        assert!(!session.screen().contains(QUESTION), "{}", session.screen());
+    }
+
+    #[test]
+    fn keys_typed_before_the_question_do_not_answer_it() {
+        let mut session = Session::start(Fake::new());
+        session.go();
+        session.shows(LIST);
+        // In one write: the first Enter is for the list, the rest comes too early.
+        session.types("\ry\r");
+        session.shows(QUESTION);
+        assert!(session.is_running());
+
+        session.types("\r");
+
+        session.was_cancelled();
+    }
+
+    #[test]
+    fn enter_alone_is_a_no() {
+        let mut session = at_the_question();
+
+        session.types("\r");
+
+        session.was_cancelled();
+    }
+}
