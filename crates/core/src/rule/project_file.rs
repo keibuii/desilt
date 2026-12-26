@@ -111,9 +111,9 @@ fn read_beside(groups: Vec<Vec<String>>) -> Result<Vec<Vec<Sign>>, RuleError> {
 /// evidence.
 fn check_not_itself(names: &[String], beside: &[Vec<Sign>]) -> Result<(), RuleError> {
     let matches_the_folder = |sign: &&Sign| {
-        let is_a_sibling_folder = sign.within.is_none() && sign.kind == SignKind::Folder;
         let matches = |name: &String| level_matches(&sign.pattern, name.as_ref());
-        is_a_sibling_folder && names.iter().any(matches)
+        // A parent does not help: in a folder so called, the folder is in the listing itself.
+        sign.kind == SignKind::Folder && names.iter().any(matches)
     };
     match beside.iter().flatten().find(matches_the_folder) {
         None => Ok(()),
@@ -506,15 +506,13 @@ mod tests {
 
     #[test]
     fn refuses_a_folder_that_would_be_its_own_evidence() {
-        for sign in ["\"target/\"", "\"targ*/\""] {
+        for sign in ["\"target/\"", "\"targ*/\"", "\"project/target/\""] {
             let to = format!("\"Cargo.toml\", {sign}");
             assert_refused("folder.beside", &[("\"Cargo.toml\"", &to)]);
         }
-        // A file of that name, or a folder in the parent, is something else than the folder.
-        for sign in ["\"target\"", "\"project/target/\""] {
-            let toml = changed("\"Cargo.toml\"", sign);
-            assert!(parse_project("cargo-target", &toml).is_ok(), "{sign}");
-        }
+        // A file of that name is something else than the folder.
+        let toml = changed("\"Cargo.toml\"", "\"target\"");
+        assert!(parse_project("cargo-target", &toml).is_ok());
     }
 
     #[test]
