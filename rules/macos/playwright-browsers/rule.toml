@@ -23,4 +23,4 @@ after = "npx playwright install"
 
 [evidence]
 source = "https://playwright.dev/docs/browsers"
-verified = "pending"
+verified = "Playwright 1.66.1, macOS 26.7.3, 2026-12-26"
