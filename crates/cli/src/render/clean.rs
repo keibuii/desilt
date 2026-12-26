@@ -492,7 +492,7 @@ mod tests {
         let done = told(Status::Done, true, false);
         let in_order = format!("Expected in the Trash: at least 0 B\n{EMPTY_THE_TRASH}");
         assert!(done.ends_with(&in_order), "{done}");
-        assert!(!done.contains("Expected"), "{done}");
+        assert!(!done.contains("freed"), "{done}");
 
         let failed = told(Status::Failed(PortError::Denied), true, false);
         assert!(failed.ends_with(WHAT_WAS_MOVED), "{failed}");
