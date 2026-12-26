@@ -230,10 +230,20 @@ visit() {
   # The browser may still be busy with the last answer.
   sleep 3
   quit_browser
+  is_told_in_one_way
   jq -sc --arg visit "$VISIT" '{
     found: (map(select(.visit == $visit)) | first.found),
     asked: (map(.asked // empty) | unique)
   }' "$SEEN" | tee "$WORK/visit"
+}
+
+# A page can be loaded more than once in a visit, and each time it tells what it found. When that is
+# not the same each time, nobody can say which of it the user would see.
+is_told_in_one_way() {
+  local reports
+  reports=$(jq -cS --arg visit "$VISIT" 'select(.visit == $visit).found' "$SEEN" | sort -u)
+  [ "$(wc -l <<< "$reports")" -eq 1 ] ||
+    fail "visit $VISIT was told in different ways:"$'\n'"$reports"
 }
 
 # last_visit <filter of jq> <what is wrong otherwise>
