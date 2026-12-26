@@ -87,7 +87,7 @@ In the list, the arrow keys move, Space turns a line on or off, `a` turns all on
 | Go build cache | `go-build-cache` | SAFE | `go clean -cache` | The next build and test run take longer |
 | npm download cache | `npm-cache` | SAFE | `npm cache clean --force` | The next install downloads again |
 | pip download cache | `pip-cache` | SAFE | `pip3 cache purge` | The next install downloads again |
-| pnpm package store | `pnpm-store` | SAFE | `pnpm store prune` | Only what nothing uses is removed. Needs pnpm 12 or later |
+| pnpm package store | `pnpm-store` | SAFE | `pnpm store prune` | Removes what nothing uses, pnpm's list of known packages, and pnpm versions that were not used lately. Needs pnpm 12 or later |
 | Cargo Git sources | `cargo-git` | REBUILD | Trash | A repository that is gone from its server cannot be fetched again |
 | Go module cache | `go-module-cache` | REBUILD | `go clean -modcache` | A module that is gone from its server and its proxy cannot be fetched again |
 | Gradle caches | `gradle-cache` | REBUILD | Trash | The next build of every project takes much longer. A dependency that is gone from its server cannot be fetched again |
