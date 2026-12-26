@@ -26,11 +26,7 @@ pub struct PersonalFolder {
 pub fn run(args: &ScanArgs, app: &App, console: &mut Console<'_>) -> Result<ExitCode, AppError> {
     let read = app.platform.read_ports();
     let rules = in_printed_order(&app.rules);
-    let layout = Layout {
-        home: &app.platform.policy().home,
-        rules: &rules,
-        snapshots: survey::has_snapshots(&read),
-    };
+    let layout = layout(app, &rules);
     if args.json {
         let found = look(app, &layout, &mut |_| {});
         let personal = personal(args, &layout, &read);
@@ -48,8 +44,18 @@ pub fn run(args: &ScanArgs, app: &App, console: &mut Console<'_>) -> Result<Exit
     Ok(ExitCode::SUCCESS)
 }
 
+/// What the lines about one scan of `rules` share. Ask before the scan, as
+/// [`survey::has_snapshots`] says.
+pub(super) fn layout<'a>(app: &'a App, rules: &'a [Rule]) -> Layout<'a> {
+    Layout {
+        home: &app.platform.policy().home,
+        rules,
+        snapshots: survey::has_snapshots(&app.platform.read_ports()),
+    }
+}
+
 /// By group and then by name, so that each group can be printed as it is found.
-fn in_printed_order(rules: &[Rule]) -> Vec<Rule> {
+pub(super) fn in_printed_order(rules: &[Rule]) -> Vec<Rule> {
     let mut rules = rules.to_vec();
     rules.sort_by_cached_key(|rule| {
         let group = match rule.tier {
@@ -61,12 +67,18 @@ fn in_printed_order(rules: &[Rule]) -> Vec<Rule> {
     rules
 }
 
-fn look(app: &App, layout: &Layout<'_>, on_item: &mut dyn FnMut(&Item)) -> Survey {
+/// Surveys every rule of the layout.
+pub(super) fn look(app: &App, layout: &Layout<'_>, on_item: &mut dyn FnMut(&Item)) -> Survey {
     let read = app.platform.read_ports();
     survey::survey(layout.rules, app.platform.policy(), &read, on_item)
 }
 
-fn print_items(console: &mut Console<'_>, app: &App, layout: &Layout<'_>) -> io::Result<Survey> {
+/// Surveys, and prints each item as soon as it is found.
+pub(super) fn print_items(
+    console: &mut Console<'_>,
+    app: &App,
+    layout: &Layout<'_>,
+) -> io::Result<Survey> {
     let mut printed = Ok(());
     let mut previous = None;
     let found = look(app, layout, &mut |item| {
