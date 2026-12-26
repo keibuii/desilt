@@ -7,6 +7,7 @@ mod support;
 // Clippy allows `unwrap` in test helpers only inside an item marked like this.
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::path::{Path, PathBuf};
     use std::time::{Duration, SystemTime};
 
@@ -14,7 +15,9 @@ mod tests {
     use desilt_core::clean::{Outcome, Status, execute};
     use desilt_core::guard::{PathFacts, Policy, Refusal};
     use desilt_core::plan::{Operation, Plan, Removal, Subject, build_for_projects};
-    use desilt_core::ports::{FoundFolders, Measurement, Named, NamedKind, PortError};
+    use desilt_core::ports::{
+        FoundFolders, Git, Measurement, Named, NamedKind, PortError, ReadPorts,
+    };
     use desilt_core::projects::{BuildFolder, ProjectSurvey, RootProblem, survey};
     use desilt_core::rule::{ProjectRule, RuleId, Verified, parse_project};
     use desilt_core::survey::Hold;
@@ -1443,6 +1446,47 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
             let gone = Err(PortError::NotFound);
             site.fakes.disk.facts.insert(build(), gone);
         });
+    }
+
+    /// Git that cannot say once which repository a folder is in, after `good` right answers.
+    struct FailsOnce<'a> {
+        git: &'a dyn Git,
+        good: Cell<usize>,
+    }
+
+    impl Git for FailsOnce<'_> {
+        fn repository_of(&self, folder: &Path) -> Result<Option<PathBuf>, PortError> {
+            let left = self.good.get().checked_sub(1);
+            self.good.set(left.unwrap_or(usize::MAX));
+            left.map_or(Err(PortError::Denied), |_| self.git.repository_of(folder))
+        }
+
+        fn sees_any(&self, repository: &Path, folders: &[PathBuf]) -> Result<bool, PortError> {
+            self.git.sees_any(repository, folders)
+        }
+    }
+
+    // It is asked for the project first and for the proof later. Neither answer stands for the
+    // other.
+    #[test]
+    fn leaves_a_folder_alone_when_git_fails_at_either_question() {
+        for good in [0, 1] {
+            let site = Site::ready();
+            let plan = planned(&site.folders(), Removal::Permanent);
+            let read = site.fakes.read();
+            let git = FailsOnce {
+                git: read.git,
+                good: Cell::new(good),
+            };
+            let read = ReadPorts { git: &git, ..read };
+
+            let outcomes = execute(plan, &site.policy, &read, &site.fakes.write());
+
+            let expected = Status::Skipped(Hold::GitUnknown(PortError::Denied));
+            assert_eq!(statuses(outcomes), [expected], "{good}");
+            assert!(removals(&site).is_empty());
+            assert!(logged(&site).is_empty());
+        }
     }
 
     #[test]
