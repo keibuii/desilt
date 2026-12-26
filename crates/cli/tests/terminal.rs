@@ -247,6 +247,47 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_c_at_either_question_is_a_cancel() {
+        let at_the_list = Session::start(Fake::new());
+        at_the_list.go();
+        at_the_list.shows(LIST);
+
+        for mut session in [at_the_list, at_the_question()] {
+            session.types("\x03");
+
+            session.was_cancelled();
+        }
+    }
+
+    // A tool would inherit that Ctrl-C is ignored, and could then not be stopped.
+    #[test]
+    fn a_tool_that_cleans_after_the_questions_can_be_interrupted() {
+        let fake = Fake::new();
+        fake.file(".npm/_cacache/entry", 100_000);
+        let cleaning = "kill -INT $$; : > \"$HOME/interrupt-was-ignored\"";
+        let body = format!("case \"$1\" in config) echo \"$HOME/.npm\";; *) {cleaning};; esac");
+        fake.tool("npm", &body);
+        let mut session = Session::start(fake);
+        session.go();
+        session.shows(LIST);
+        session.types("\r");
+        session.shows(QUESTION);
+
+        session.types("y\r");
+
+        let result = session.ends();
+        assert_eq!(
+            result,
+            "Ok(ExitCode(unix_exit_status(3)))",
+            "{}",
+            session.screen()
+        );
+        let ignored = session.fake.home.join("interrupt-was-ignored");
+        assert!(!ignored.exists(), "or this test run itself ignores Ctrl-C");
+        assert!(!session.kept_the_files());
+    }
+
+    #[test]
     fn enter_alone_is_a_no() {
         let mut session = at_the_question();
 

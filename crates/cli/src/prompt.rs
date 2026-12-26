@@ -2,7 +2,7 @@
 
 use std::io;
 
-use desilt_platform::macos::terminal::discard_typed_input;
+use desilt_platform::macos::terminal::{InterruptIgnored, discard_typed_input};
 use dialoguer::console::Term;
 use dialoguer::{Confirm, MultiSelect};
 
@@ -22,37 +22,51 @@ pub trait Prompt {
 }
 
 /// The person at the terminal. Only what is typed once a question is asked answers it, as
-/// much could be typed while the caches are looked for. Ctrl-C ends the program inside a
-/// question, and leaves the cursor hidden.
+/// much could be typed while the caches are looked for. Ctrl-C is a cancel.
 pub struct Terminal;
 
 impl Prompt for Terminal {
     fn choose(&mut self, entries: &[Entry]) -> io::Result<Option<Vec<usize>>> {
-        let term = Term::stdout();
         let items = entries.iter().map(|entry| (&entry.label, entry.checked));
-        discard_typed_input()?;
-        MultiSelect::new()
-            .with_prompt("What to clean (space selects, enter accepts, esc cancels)")
-            .items_checked(items)
-            .report(false)
-            .interact_on_opt(&term)
-            .map_err(|error| given_up(&term, error))
+        ask(|term| {
+            MultiSelect::new()
+                .with_prompt("What to clean (space selects, enter accepts, esc cancels)")
+                .items_checked(items)
+                .report(false)
+                .interact_on_opt(term)
+        })
     }
 
     fn confirm(&mut self, question: &str) -> io::Result<Option<bool>> {
-        let term = Term::stdout();
-        discard_typed_input()?;
-        Confirm::new()
-            .with_prompt(question)
-            .default(false)
-            .interact_on_opt(&term)
-            .map_err(|error| given_up(&term, error))
+        ask(|term| {
+            Confirm::new()
+                .with_prompt(question)
+                .default(false)
+                .interact_on_opt(term)
+        })
     }
 }
 
-/// A question that failed leaves the cursor hidden.
-fn given_up(term: &Term, error: dialoguer::Error) -> io::Error {
-    // There is nothing more to do when this fails too.
-    let _ = term.show_cursor();
-    error.into()
+/// Asks one question, after throwing away what was typed before it.
+///
+/// Ctrl-C reaches the question as a byte, for which `console` raises the signal itself: with
+/// the signal ignored, the question ends with [`io::ErrorKind::Interrupted`]. It is ignored
+/// only until the question is over, as a tool that is started later would inherit it.
+fn ask<T>(question: impl FnOnce(&Term) -> dialoguer::Result<Option<T>>) -> io::Result<Option<T>> {
+    let term = Term::stdout();
+    discard_typed_input()?;
+    let answer = {
+        let _ignored = InterruptIgnored::new()?;
+        question(&term)
+    };
+    answer.or_else(|error| {
+        // A question that failed leaves the cursor hidden. There is nothing more to do when
+        // this fails too.
+        let _ = term.show_cursor();
+        let error = io::Error::from(error);
+        match error.kind() {
+            io::ErrorKind::Interrupted => Ok(None),
+            _ => Err(error),
+        }
+    })
 }
