@@ -93,7 +93,8 @@ pub trait CacheLocator {
 
 /// Looks for build folders in projects.
 pub trait ProjectFinder {
-    /// Every folder below `root` that one of `signs` is about, none inside another.
+    /// Every folder below `root` that one of `signs` is about, none inside another. Where signs
+    /// ask for nothing beside a folder, it also has to hold one of their marks.
     fn find(&self, root: &Path, signs: &[FolderSigns]) -> Result<FoundFolders, PortError>;
     /// What is directly in `dir`, in no promised order. Fails when `dir` is a link or no folder.
     fn entries(&self, dir: &Path) -> Result<Vec<Named>, PortError>;

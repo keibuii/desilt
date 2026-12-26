@@ -6,7 +6,7 @@ use std::io;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use desilt_core::evidence::is_candidate;
+use desilt_core::evidence::{holds_a_mark, is_candidate};
 use desilt_core::ports::{FoundFolders, Named, NamedKind, PortError, ProjectFinder};
 use desilt_core::rule::FolderSigns;
 
@@ -119,6 +119,14 @@ fn total(gathered: Vec<Gathered>) -> Result<FoundFolders, PortError> {
     Ok(total)
 }
 
+/// What a search does with a folder it came upon.
+enum Finding {
+    Report,
+    /// No rule is about it, but one may be about something inside.
+    GoInto,
+    LeaveOut,
+}
+
 /// What every thread of one search goes by.
 struct Search<'a> {
     root: &'a Path,
@@ -130,9 +138,7 @@ struct Search<'a> {
 impl Search<'_> {
     fn visit(&self, folder: &Path, gathered: &mut Gathered, subfolders: &mut Vec<PathBuf>) {
         match self.look_into(folder, &mut gathered.reader) {
-            Ok(Some(entries)) => {
-                subfolders.extend(self.take_in(folder, &entries, &mut gathered.found));
-            }
+            Ok(Some(entries)) => subfolders.extend(self.take_in(folder, &entries, gathered)),
             Ok(None) if folder == self.root => {
                 let text = "the folder to search is on another volume now";
                 gathered.failed = Some(PortError::Other(text.to_owned()));
@@ -159,22 +165,50 @@ impl Search<'_> {
     }
 
     /// Reports the subfolders that a rule is about, and returns the others, to be visited.
-    fn take_in(&self, folder: &Path, entries: &[Named], found: &mut FoundFolders) -> Vec<PathBuf> {
+    fn take_in(&self, folder: &Path, entries: &[Named], gathered: &mut Gathered) -> Vec<PathBuf> {
         let mut others = Vec::new();
         for entry in entries.iter().filter(|entry| may_be_searched(entry)) {
             let path = folder.join(&entry.name);
-            let is_about = |signs: &FolderSigns| is_candidate(signs, &entry.name, folder, entries);
-            if !self.signs.iter().any(is_about) {
-                others.push(path);
-            } else if self.is_on_the_volume(&path, found) {
-                found.folders.push(path);
+            let is_about = |signs: &&FolderSigns| is_candidate(signs, &entry.name, folder, entries);
+            let about: Vec<_> = self.signs.iter().filter(is_about).collect();
+            match self.weigh(&path, &about, gathered) {
+                Finding::Report => gathered.found.folders.push(path),
+                Finding::GoInto => others.push(path),
+                Finding::LeaveOut => {}
             }
         }
         others
     }
 
+    /// `about` are the signs that fit the name of the folder and what is beside it. Where a rule
+    /// asks for nothing beside, that is the name alone, which anybody may use, so such a folder
+    /// needs a mark inside as well.
+    fn weigh(&self, path: &Path, about: &[&FolderSigns], gathered: &mut Gathered) -> Finding {
+        if about.is_empty() {
+            return Finding::GoInto;
+        }
+        if about.iter().any(|signs| !signs.beside.is_empty()) {
+            return match self.is_on_the_volume(path, &mut gathered.found) {
+                true => Finding::Report,
+                false => Finding::LeaveOut,
+            };
+        }
+        match self.look_into(path, &mut gathered.reader) {
+            Ok(Some(inside)) if about.iter().any(|signs| holds_a_mark(signs, &inside)) => {
+                Finding::Report
+            }
+            Ok(Some(_)) => Finding::GoInto,
+            // Another volume is left alone.
+            Ok(None) => Finding::LeaveOut,
+            Err(error) => {
+                count_failure(path, &error, &mut gathered.found);
+                Finding::LeaveOut
+            }
+        }
+    }
+
     /// Whether `path` is still a folder, on the volume of the root. Asked of a folder that is
-    /// reported and so never opened.
+    /// reported without being opened.
     fn is_on_the_volume(&self, path: &Path, found: &mut FoundFolders) -> bool {
         match fs::symlink_metadata(path) {
             Ok(metadata) => metadata.is_dir() && metadata.dev() == self.device,
@@ -300,6 +334,88 @@ mod tests {
         let modules = fixture.package("target/app");
 
         assert_eq!(fixture.find(), only(vec![modules]));
+    }
+
+    fn mark(name: &str) -> Vec<Sign> {
+        vec![Sign {
+            within: None,
+            pattern: name.to_owned(),
+            kind: SignKind::File,
+        }]
+    }
+
+    /// `venv` with `pyvenv.cfg` in it, and nothing beside it.
+    fn venv() -> FolderSigns {
+        FolderSigns {
+            names: vec!["venv".to_owned()],
+            beside: Vec::new(),
+            marks: mark("pyvenv.cfg"),
+            known: None,
+        }
+    }
+
+    /// Looks for [`venv`], for `target` with `CACHEDIR.TAG` in it beside `Cargo.toml`, and for
+    /// `node_modules` beside `package.json`.
+    fn find_marked(root: &Path) -> FoundFolders {
+        let target = FolderSigns {
+            marks: mark("CACHEDIR.TAG"),
+            ..beside("target", "Cargo.toml")
+        };
+        let signs = [venv(), target, beside("node_modules", "package.json")];
+        MacProjects { threads: 4 }.find(root, &signs).unwrap()
+    }
+
+    #[test]
+    fn takes_a_folder_with_nothing_beside_it_for_its_mark() {
+        let fixture = Fixture::new();
+        fixture.file("app/venv/pyvenv.cfg");
+        fixture.package("app/venv/lib/x");
+
+        let venv = fixture.root.join("app/venv");
+        assert_eq!(find_marked(&fixture.root), only(vec![venv]));
+    }
+
+    #[test]
+    fn goes_into_a_folder_with_nothing_beside_it_and_no_mark() {
+        let fixture = Fixture::new();
+        fixture.folder("venv/pyvenv.cfg");
+        let modules = fixture.package("venv/app");
+
+        assert_eq!(find_marked(&fixture.root), only(vec![modules]));
+    }
+
+    #[test]
+    fn counts_a_folder_once_when_its_marks_cannot_be_read() {
+        let fixture = Fixture::new();
+        fixture.file("app/venv/pyvenv.cfg");
+        let venv = fixture.root.join("app/venv");
+        set_mode(&venv, 0o000);
+
+        let found = find_marked(&fixture.root);
+
+        set_mode(&venv, 0o700);
+        let expected = FoundFolders {
+            folders: Vec::new(),
+            unreadable: 1,
+        };
+        assert_eq!(found, expected);
+    }
+
+    // Whoever judges it says that it has no mark, or that it cannot be read.
+    #[test]
+    fn does_not_look_into_a_folder_with_its_file_beside_it() {
+        let fixture = Fixture::new();
+        fixture.file("closed/Cargo.toml");
+        let closed = fixture.folder("closed/target");
+        fixture.file("unmarked/Cargo.toml");
+        fixture.package("unmarked/target/app");
+        set_mode(&closed, 0o000);
+
+        let found = find_marked(&fixture.root);
+
+        set_mode(&closed, 0o700);
+        let unmarked = fixture.root.join("unmarked/target");
+        assert_eq!(found, only(vec![closed, unmarked]));
     }
 
     #[test]
@@ -502,6 +618,31 @@ mod tests {
         // For the root itself there is no search to go on with.
         let (gathered, _) = visit(&fixture, other, &fixture.root);
         assert!(gathered.failed.is_some());
+    }
+
+    #[test]
+    fn leaves_out_a_folder_with_a_mark_on_another_volume() {
+        let fixture = Fixture::new();
+        fixture.file("venv/pyvenv.cfg");
+        let take_in = |device: u64| {
+            let search = Search {
+                root: &fixture.root,
+                device,
+                signs: &[venv()],
+            };
+            let entries = [Named {
+                name: "venv".into(),
+                kind: NamedKind::Folder,
+            }];
+            let mut gathered = Gathered::default();
+            let others = search.take_in(&fixture.root, &entries, &mut gathered);
+            assert!(others.is_empty(), "{others:?}");
+            gathered.found
+        };
+
+        let here = device(&fixture);
+        assert_eq!(take_in(here), only(vec![fixture.root.join("venv")]));
+        assert_eq!(take_in(here + 1), only(Vec::new()));
     }
 
     #[test]

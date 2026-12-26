@@ -12,18 +12,30 @@ pub fn is_candidate(signs: &FolderSigns, name: &OsStr, parent: &Path, beside: &[
     signs.names.iter().any(|known| is_spelled(known, name)) && signs.beside.iter().all(holds)
 }
 
-/// Whether what `sign` asks for is in the listing of `parent`. A link is neither of the kinds.
+/// Whether a folder that holds `inside` has a mark of the tool that `signs` are about. A rule
+/// without marks asks for none.
+pub fn holds_a_mark(signs: &FolderSigns, inside: &[Named]) -> bool {
+    let is_inside = |mark: &Sign| inside.iter().any(|named| is_named_by(mark, named));
+    signs.marks.is_empty() || signs.marks.iter().any(is_inside)
+}
+
+/// Whether what `sign` asks for is in the listing of `parent`.
 fn is_beside(sign: &Sign, parent: &Path, beside: &[Named]) -> bool {
     let is_within = sign.within.as_deref().is_none_or(|within| {
         let name = parent.file_name();
         name.is_some_and(|name| name == within)
     });
+    is_within && beside.iter().any(|named| is_named_by(sign, named))
+}
+
+/// Whether `named` has the name and the kind that `sign` asks for. A link is neither of the
+/// kinds.
+fn is_named_by(sign: &Sign, named: &Named) -> bool {
     let kind = match sign.kind {
         SignKind::File => NamedKind::File,
         SignKind::Folder => NamedKind::Folder,
     };
-    let is_it = |named: &Named| named.kind == kind && is_spelled(&sign.pattern, &named.name);
-    is_within && beside.iter().any(is_it)
+    named.kind == kind && is_spelled(&sign.pattern, &named.name)
 }
 
 /// [`level_matches`], but with the case of the letters as well: a name spelled otherwise than
@@ -163,5 +175,48 @@ mod tests {
         assert!(is_target("scala-3"));
         assert!(!is_target("scala-"));
         assert!(!is_target("Scala-3"));
+    }
+
+    /// `target` with the marks of sbt.
+    fn sbt_target() -> FolderSigns {
+        let marks = vec![
+            sign(None, "streams", SignKind::Folder),
+            sign(None, "scala-*", SignKind::Folder),
+            sign(None, "sbt.lock", SignKind::File),
+        ];
+        FolderSigns {
+            marks,
+            ..signs(&["target"], Vec::new())
+        }
+    }
+
+    #[test]
+    fn one_mark_inside_is_enough() {
+        for mark in [folder("streams"), folder("scala-3"), file("sbt.lock")] {
+            let inside = [file("notes.txt"), mark];
+            assert!(holds_a_mark(&sbt_target(), &inside), "{inside:?}");
+        }
+    }
+
+    #[test]
+    fn does_not_take_anything_else_for_a_mark() {
+        assert!(!holds_a_mark(&sbt_target(), &[]));
+        for other in [
+            folder("samples"),
+            folder("Streams"),
+            file("streams"),
+            named("streams", NamedKind::Other),
+            named("sbt.lock", NamedKind::Other),
+            folder("scala-"),
+        ] {
+            let inside = [other];
+            assert!(!holds_a_mark(&sbt_target(), &inside), "{inside:?}");
+        }
+    }
+
+    #[test]
+    fn asks_for_no_mark_when_the_rule_has_none() {
+        assert!(holds_a_mark(&node_modules(), &[]));
+        assert!(holds_a_mark(&node_modules(), &[file("notes.txt")]));
     }
 }
