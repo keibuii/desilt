@@ -10,7 +10,7 @@ pub use file::parse;
 pub use pattern::level_matches;
 pub use types::{
     Action, Evidence, Location, OWNER_TOOLS, OwnerCommand, OwnerTool, Precheck, Rule, RuleId,
-    RuleText, Safety, Tier, Verified,
+    RuleText, Safety, Tier, Verified, is_cleaning_command,
 };
 
 // `TEXTS`: the folder name and the text of every `rules/macos/*/rule.toml`, sorted by name.

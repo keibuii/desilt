@@ -1,4 +1,7 @@
 //! Runs the tools that own a cache. The only place that starts programs.
+//!
+//! A tool is asked inside a sandbox that keeps it from changing anything. To clean, it is run
+//! without one.
 
 use std::ffi::OsString;
 use std::fs;
@@ -6,15 +9,18 @@ use std::io::{self, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use desilt_core::ports::PortError;
-use desilt_core::rule::OwnerCommand;
+use desilt_core::guard::ClearedPath;
+use desilt_core::ports::{PortError, ToolRunner};
+use desilt_core::rule::{OwnerCommand, is_cleaning_command};
 
-use crate::macos::process;
+use crate::macos::paths::leads_to_cleared;
+use crate::macos::{port_error, process};
 
 /// Programs that only forward to Apple's developer tools. Without those, running one opens a
 /// dialog that offers to install them.
@@ -46,7 +52,8 @@ const PROFILE: &str = concat!(
 );
 
 /// Keep a tool that is asked a question from trying to write files or to download anything,
-/// which the sandbox would refuse, and the tool might then fail.
+/// which the sandbox would refuse, and the tool might then fail. A tool that cleans gets them
+/// too, so that both times it speaks of the same cache.
 const QUIET: &[(&str, &str)] = &[
     // `npm` writes a log file on every run, and removes old ones.
     ("npm_config_logs_dir", "/dev/null"),
@@ -58,6 +65,14 @@ const QUIET: &[(&str, &str)] = &[
 ];
 
 const OUTPUT_LIMIT: usize = 64 * 1024;
+/// How long a tool may take to clean its cache.
+const CLEAN_LIMIT: Duration = Duration::from_secs(600);
+/// How much of the end of what a tool that cleans writes to stderr is kept.
+const ERRORS_KEPT: usize = 4096;
+/// How long to wait for the end of stderr once the tool has exited.
+const ERRORS_WAIT: Duration = Duration::from_millis(500);
+/// The most characters of an error line that are shown.
+const LINE_LIMIT: usize = 200;
 /// How often to look whether a tool has exited.
 const POLL: Duration = Duration::from_millis(5);
 
@@ -128,24 +143,220 @@ impl Tools {
     #[expect(clippy::disallowed_methods, reason = "this is platform::tools")]
     fn start(&self, command: &OwnerCommand, sandbox: &Path) -> Result<Child, PortError> {
         let program = &command.program;
-        let path =
-            std::env::join_paths(self.search_folders()).map_err(|error| failure(program, error))?;
         let mut sandboxed = Command::new(sandbox);
         sandboxed
             .args(["-p", PROFILE])
             .arg(self.resolve(program)?)
-            .args(&command.args)
-            // A config file in the current folder could change the answer.
-            .current_dir(&self.home)
-            .env("HOME", &self.home)
-            .env("PATH", path)
-            .envs(QUIET.iter().copied())
-            .stdin(Stdio::null())
+            .args(&command.args);
+        self.set_up(&mut sandboxed, program)?;
+        sandboxed
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .process_group(0)
             .spawn()
             .map_err(|error| failure(program, format!("its sandbox did not start: {error}")))
+    }
+
+    /// What a tool gets whether it is asked or cleans: home as its folder and as `HOME`, the
+    /// search path, the [`QUIET`] variables and nothing to read.
+    fn set_up(&self, run: &mut Command, program: &str) -> Result<(), PortError> {
+        let path =
+            std::env::join_paths(self.search_folders()).map_err(|error| failure(program, error))?;
+        // A config file in the current folder could change the answer.
+        run.current_dir(&self.home)
+            .env("HOME", &self.home)
+            .env("PATH", path)
+            .envs(QUIET.iter().copied())
+            .stdin(Stdio::null());
+        Ok(())
+    }
+}
+
+/// Lets a tool clean: it may write, so it runs without the sandbox. It stays in the process
+/// group of this program, so that Ctrl-C in the terminal stops both.
+impl ToolRunner for Tools {
+    fn run(&self, command: &OwnerCommand, target: ClearedPath) -> Result<(), PortError> {
+        // Before the program is even looked for.
+        if !is_cleaning_command(command) {
+            let reason = "it is not a command that cleans a cache, so it was not run";
+            return Err(failure(&command.program, reason));
+        }
+        self.clean(command, target, CLEAN_LIMIT)
+    }
+}
+
+impl Tools {
+    /// Runs `command`, which [`ToolRunner::run`] has found to be one that cleans.
+    fn clean(
+        &self,
+        command: &OwnerCommand,
+        target: ClearedPath,
+        limit: Duration,
+    ) -> Result<(), PortError> {
+        let program = &command.program;
+        let child = self.start_cleaning(command, &target)?;
+        let (status, errors) = wait_for_cleaning(child, program, limit)?;
+        if status.success() {
+            return Ok(());
+        }
+        let reason = last_line(&errors).unwrap_or_else(|| status.to_string());
+        Err(failure(program, reason))
+    }
+
+    #[expect(clippy::disallowed_methods, reason = "this is platform::tools")]
+    fn start_cleaning(
+        &self,
+        command: &OwnerCommand,
+        target: &ClearedPath,
+    ) -> Result<Child, PortError> {
+        let program = &command.program;
+        let mut tool = Command::new(self.resolve(program)?);
+        tool.args(&command.args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        self.set_up(&mut tool, program)?;
+        // Last, so that as little as possible can change before the tool starts.
+        if !leads_to_cleared(target).map_err(port_error)? {
+            let text = "the folder was replaced after it was checked, so nothing was cleaned";
+            return Err(PortError::Other(text.to_owned()));
+        }
+        tool.spawn().map_err(|error| failure(program, error))
+    }
+}
+
+/// Waits at most `limit` for `child` to exit, and returns how it did and the end of what it
+/// wrote to stderr. A child that takes longer is killed, itself alone. It is reaped in any case.
+fn wait_for_cleaning(
+    mut child: Child,
+    program: &str,
+    limit: Duration,
+) -> Result<(ExitStatus, Vec<u8>), PortError> {
+    let waited = ErrorEnd::follow(child.stderr.take())
+        .and_then(|errors| Ok((exit_within(&mut child, limit)?, errors)));
+    match waited {
+        Ok((Some(status), errors)) => Ok((status, errors.take())),
+        Ok((None, _)) => {
+            stop(child);
+            Err(PortError::TimedOut(program.to_owned()))
+        }
+        Err(error) => {
+            stop(child);
+            Err(failure(program, error))
+        }
+    }
+}
+
+/// How `child` exited, or `None` when it still runs after `limit`.
+fn exit_within(child: &mut Child, limit: Duration) -> io::Result<Option<ExitStatus>> {
+    let start = Instant::now();
+    loop {
+        let status = child.try_wait()?;
+        if status.is_some() || start.elapsed() >= limit {
+            return Ok(status);
+        }
+        thread::sleep(POLL);
+    }
+}
+
+/// Kills and reaps a child that leads no process group, so no group is signalled.
+fn stop(mut child: Child) {
+    // Both fail only when it is gone already.
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// The end of what a tool writes to stderr. It is read in the background, so that the tool can
+/// never block on a full pipe.
+struct ErrorEnd {
+    kept: Arc<Mutex<Vec<u8>>>,
+    /// Disconnected once the reading has ended.
+    closed: Receiver<()>,
+}
+
+impl ErrorEnd {
+    fn follow(stderr: Option<ChildStderr>) -> io::Result<ErrorEnd> {
+        let stderr = stderr.ok_or_else(|| io::Error::other("its errors cannot be read"))?;
+        let kept = Arc::new(Mutex::new(Vec::new()));
+        let (open, closed) = mpsc::channel();
+        let reading = Arc::clone(&kept);
+        // `thread::spawn` would panic, and leave the child running.
+        thread::Builder::new().spawn(move || {
+            keep_the_end(stderr, &reading);
+            drop(open);
+        })?;
+        Ok(ErrorEnd { kept, closed })
+    }
+
+    /// What has been kept. A child that the tool left behind may hold the pipe open, so the
+    /// end of it is waited for only briefly.
+    fn take(self) -> Vec<u8> {
+        // Nothing is ever sent: it returns when the reading ends, or in time.
+        let _ = self.closed.recv_timeout(ERRORS_WAIT);
+        std::mem::take(&mut self.kept.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+fn keep_the_end(mut stderr: ChildStderr, kept: &Mutex<Vec<u8>>) {
+    let mut chunk = [0; ERRORS_KEPT];
+    loop {
+        let read = match stderr.read(&mut chunk) {
+            Ok(0) => return,
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => return,
+        };
+        let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.extend_from_slice(&chunk[..read]);
+        let over = kept.len().saturating_sub(ERRORS_KEPT);
+        kept.drain(..over);
+    }
+}
+
+/// The last line of `errors` that says something, fit to be shown in a sentence.
+fn last_line(errors: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(errors);
+    let mut lines = text.split(['\n', '\r']).rev().map(plain);
+    let line = lines.find(|line| !line.is_empty())?;
+    let mut shown: String = line.chars().take(LINE_LIMIT).collect();
+    if shown.len() < line.len() {
+        shown.push_str("...");
+    }
+    Some(shown)
+}
+
+/// `line` without escape sequences and control characters, and trimmed.
+fn plain(line: &str) -> String {
+    let mut rest = line.chars();
+    let mut text = String::new();
+    while let Some(next) = rest.next() {
+        match next {
+            '\x1b' => skip_sequence(&mut rest),
+            '\t' => text.push(' '),
+            next if next.is_control() => {}
+            next => text.push(next),
+        }
+    }
+    text.trim().to_owned()
+}
+
+/// Moves past the rest of an escape sequence, after its `ESC`, as ECMA-48 lays them out.
+fn skip_sequence(rest: &mut std::str::Chars<'_>) {
+    match rest.next() {
+        // Colours and cursor movements: up to the first letter or sign of `@` to `~`.
+        Some('[') => {
+            rest.find(|next| ('@'..='~').contains(next));
+        }
+        // A string, such as a window title: up to BEL or `ESC \`.
+        Some(']' | 'P' | 'X' | '^' | '_') => {
+            if rest.find(|&next| next == '\x07' || next == '\x1b') == Some('\x1b') {
+                rest.next();
+            }
+        }
+        // Such as the choice of a character set: up to the final character.
+        Some(' '..='/') => {
+            rest.find(|next| ('0'..='~').contains(next));
+        }
+        _ => {}
     }
 }
 
@@ -255,10 +466,13 @@ pub(crate) mod fakes {
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
+    use desilt_core::guard::{ClearedPath, approve, clear};
+    use desilt_core::ports::PathInspector;
     use desilt_core::rule::OwnerCommand;
     use tempfile::TempDir;
 
     use super::Tools;
+    use crate::macos::paths::{MacPaths, policy_for};
 
     /// A home and a folder of shell scripts, inside a temporary folder of their own.
     pub(crate) struct Fakes {
@@ -280,6 +494,26 @@ pub(crate) mod fakes {
         /// A script named `name` in `bin`, which `body` makes up.
         pub(crate) fn script(&self, name: &str, body: &str) -> PathBuf {
             write_script(&self.bin.join(name), body)
+        }
+
+        /// Looks in `bin` alone, for a fake that is named as a real tool is.
+        pub(crate) fn only_tools(&self) -> Tools {
+            Tools {
+                home: self.home.clone(),
+                search_path: self.bin.clone().into_os_string(),
+            }
+        }
+
+        /// The clearance of a cache folder in `home`, got the way the program gets it.
+        pub(crate) fn cleared_cache(&self) -> ClearedPath {
+            let cache = self.home.join("Library/Caches/selected");
+            fs::create_dir_all(&cache).unwrap();
+            let paths = MacPaths {
+                home: self.home.clone(),
+            };
+            let policy = policy_for(&self.home).unwrap();
+            let approved = approve(paths.facts(&cache).unwrap(), &policy).unwrap();
+            clear(&approved, paths.facts(&cache).unwrap(), &policy).unwrap()
         }
 
         /// Looks in `bin`, then where the scripts find `sleep` and `dd`.
@@ -319,7 +553,9 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant, SystemTime};
 
-    use desilt_core::ports::PortError;
+    use desilt_core::guard::ClearedPath;
+    use desilt_core::ports::{PortError, ToolRunner};
+    use desilt_core::rule::OwnerCommand;
 
     use super::fakes::{Fakes, command, write_script};
     use super::{PROFILE, Tools};
@@ -729,5 +965,232 @@ mod tests {
         };
         let missing = Err(PortError::ToolMissing("tool".to_owned()));
         assert_eq!(tools.capture(&command("tool"), LIMIT), missing);
+    }
+
+    /// Cleans with `command`, which need not be one of the list, within `limit`.
+    fn cleaned_within(
+        fake: &Fakes,
+        command: &OwnerCommand,
+        limit: Duration,
+    ) -> Result<(), PortError> {
+        fake.tools().clean(command, fake.cleared_cache(), limit)
+    }
+
+    /// Cleans with a fake named `tool`, which `body` makes up.
+    fn cleaned(fake: &Fakes, body: &str) -> Result<(), PortError> {
+        fake.script("tool", body);
+        cleaned_within(fake, &command("tool"), LIMIT)
+    }
+
+    fn failed(message: &str) -> Result<(), PortError> {
+        Err(PortError::Other(format!("`tool` failed: {message}")))
+    }
+
+    fn with_args(program: &str, args: &[&str]) -> OwnerCommand {
+        OwnerCommand {
+            program: program.to_owned(),
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        }
+    }
+
+    // Every script names what it writes by its full path: a runner that set no `HOME` would
+    // else send it to the real one.
+    fn written(fake: &Fakes, name: &str) -> String {
+        fake.home.join(name).display().to_string()
+    }
+
+    fn read(fake: &Fakes, name: &str) -> String {
+        fs::read_to_string(fake.home.join(name)).unwrap()
+    }
+
+    #[test]
+    fn passes_exact_arguments_without_a_shell() {
+        let fake = Fakes::new();
+        let args = written(&fake, "args");
+        fake.script("tool", &format!(r#"printf '[%s]\n' "$@" > '{args}'"#));
+        let asked = with_args("tool", &["a b; $(x)", "$HOME", "*", ""]);
+
+        assert_eq!(cleaned_within(&fake, &asked, LIMIT), Ok(()));
+
+        assert_eq!(read(&fake, "args"), "[a b; $(x)]\n[$HOME]\n[*]\n[]\n");
+    }
+
+    #[test]
+    fn runs_only_a_command_that_cleans() {
+        let fake = Fakes::new();
+        let ran = written(&fake, "ran");
+        for name in ["npm", "tool"] {
+            fake.script(name, &format!("echo > '{ran}'"));
+        }
+        let refused = [
+            with_args("npm", &["config", "get", "cache"]),
+            with_args("npm", &["cache", "clean"]),
+            with_args("npm", &["cache", "clean", "--force", "x"]),
+            with_args("tool", &["cache", "clean", "--force"]),
+            // Refused before it is looked for.
+            with_args("missing", &[]),
+        ];
+        for asked in refused {
+            let result = fake.only_tools().run(&asked, fake.cleared_cache());
+            let message = result.unwrap_err().to_string();
+            assert!(message.contains("not a command that cleans"), "{message}");
+            assert!(!fake.home.join("ran").exists(), "{asked:?}");
+        }
+        let listed = with_args("npm", &["cache", "clean", "--force"]);
+        let tools = fake.only_tools();
+        assert_eq!(tools.resolve("npm"), Ok(fake.bin.join("npm")));
+        assert_eq!(tools.run(&listed, fake.cleared_cache()), Ok(()));
+        assert!(fake.home.join("ran").exists());
+    }
+
+    #[expect(clippy::disallowed_methods, reason = "moves the test's own folder")]
+    fn move_away(folder: &Path, to: &Path) {
+        fs::rename(folder, to).unwrap();
+    }
+
+    /// Cleans after `replace` has put something else where the cleared folder was.
+    fn assert_does_not_run_after(replace: fn(&Fakes, &Path)) {
+        let fake = Fakes::new();
+        let cleared: ClearedPath = fake.cleared_cache();
+        replace(&fake, cleared.as_path());
+        let ran = written(&fake, "ran");
+        fake.script("tool", &format!("echo > '{ran}'"));
+
+        let result = fake.tools().clean(&command("tool"), cleared, LIMIT);
+
+        let message = result.unwrap_err().to_string();
+        assert!(message.contains("replaced"), "{message}");
+        assert!(!fake.home.join("ran").exists());
+    }
+
+    #[test]
+    fn does_not_run_when_the_folder_was_replaced() {
+        assert_does_not_run_after(|fake, cache| {
+            move_away(cache, &fake.home.join("aside"));
+            fs::create_dir(cache).unwrap();
+        });
+        assert_does_not_run_after(|fake, cache| {
+            move_away(cache, &fake.home.join("aside"));
+            symlink(fake.home.join("aside"), cache).unwrap();
+        });
+        assert_does_not_run_after(|fake, cache| {
+            move_away(cache, &fake.home.join("aside"));
+        });
+    }
+
+    #[test]
+    fn a_tool_that_cleans_sees_home_and_the_quiet_variables() {
+        let fake = Fakes::new();
+        let seen = written(&fake, "seen");
+        let names = "npm_config_logs_dir npm_config_update_notifier PYTHONDONTWRITEBYTECODE \
+                     COREPACK_ENABLE_NETWORK pnpm_config_pm_on_fail";
+        let body = format!(
+            "{{ echo \"$HOME\"; echo \"$PATH\"; pwd -P; read line; echo $?\n\
+             for name in {names}; do eval echo \\$$name; done; }} > '{seen}'"
+        );
+
+        assert_eq!(cleaned(&fake, &body), Ok(()));
+
+        let (home, bin) = (fake.home.display(), fake.bin.display());
+        let expected = format!("{home}\n{bin}:/bin\n{home}\n1\n/dev/null\nfalse\n1\n0\nignore\n");
+        assert_eq!(read(&fake, "seen"), expected);
+    }
+
+    // Ctrl-C in the terminal then stops both.
+    #[test]
+    fn a_tool_that_cleans_stays_in_the_group_of_its_caller() {
+        let fake = Fakes::new();
+        let groups = written(&fake, "groups");
+        let body = format!("{{ /bin/ps -o pgid= -p $$; /bin/ps -o pgid= -p $PPID; }} > '{groups}'");
+
+        assert_eq!(cleaned(&fake, &body), Ok(()));
+
+        let groups = read(&fake, "groups");
+        let groups: Vec<&str> = groups.lines().map(str::trim).collect();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0], groups[1]);
+    }
+
+    #[test]
+    fn a_non_zero_exit_is_a_failure_with_the_last_error_line() {
+        let fake = Fakes::new();
+        let result = cleaned(
+            &fake,
+            "echo first >&2; echo 'error: no.' >&2; echo out; exit 2",
+        );
+        assert_eq!(result, failed("error: no."));
+        let fake = Fakes::new();
+        assert_eq!(cleaned(&fake, "exit 2"), failed("exit status: 2"));
+    }
+
+    #[test]
+    fn shows_an_error_line_without_what_would_change_the_terminal() {
+        let fake = Fakes::new();
+        let body = r"printf 'first\n\033[1;31merror:\033[0m\tbad\007 \033]0;title\007th\033(Bing\r\n \n\n' >&2
+exit 1";
+
+        assert_eq!(cleaned(&fake, body), failed("error: bad thing"));
+    }
+
+    #[test]
+    fn cuts_a_long_error_line() {
+        let fake = Fakes::new();
+        let body = format!("echo {} >&2; exit 1", "x".repeat(500));
+
+        let result = cleaned(&fake, &body);
+
+        assert_eq!(result, failed(&format!("{}...", "x".repeat(200))));
+    }
+
+    #[test]
+    fn a_tool_that_prints_much_to_stderr_does_not_hang() {
+        let fake = Fakes::new();
+        let body = "/bin/dd if=/dev/zero bs=1024 count=1024 >&2 2>/dev/null\n\
+                    echo >&2; echo last >&2; exit 1";
+        let start = Instant::now();
+
+        assert_eq!(cleaned(&fake, body), failed("last"));
+
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    // The child ends by itself soon after.
+    #[test]
+    fn does_not_wait_for_a_child_that_holds_stderr_open() {
+        let fake = Fakes::new();
+        let start = Instant::now();
+
+        let result = cleaned(&fake, "/bin/sleep 6 >/dev/null &\necho boom >&2; exit 1");
+
+        assert_eq!(result, failed("boom"));
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn the_limit_stops_a_tool_that_cleans() {
+        let fake = Fakes::new();
+        let sleep = marked_sleep(5);
+        // Not as a script of its own, which macOS would check before it first runs.
+        let asked = with_args("/bin/sh", &["-c", &format!("exec sleep {sleep}")]);
+        thread::scope(|scope| {
+            let started = scope.spawn(|| turns(&sleep, true));
+            let start = Instant::now();
+            let result = cleaned_within(&fake, &asked, Duration::from_secs(2));
+            assert_eq!(result, Err(PortError::TimedOut("/bin/sh".to_owned())));
+            assert!(start.elapsed() < Duration::from_secs(5));
+            assert!(started.join().unwrap());
+        });
+        assert!(turns(&sleep, false));
+    }
+
+    #[test]
+    fn a_tool_that_cleans_and_cannot_start_is_a_failure() {
+        let fake = Fakes::new();
+        let tool = fake.script("tool", "true");
+        fs::write(tool, "#!/nowhere\n").unwrap();
+        let result = cleaned_within(&fake, &command("tool"), LIMIT);
+        assert!(matches!(&result, Err(PortError::Other(text)) if text.contains("`tool`")));
+        let missing = Err(PortError::ToolMissing("gone".to_owned()));
+        assert_eq!(cleaned_within(&fake, &command("gone"), LIMIT), missing);
     }
 }

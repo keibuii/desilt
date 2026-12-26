@@ -118,6 +118,7 @@ dependencies = [
  "desilt-core",
  "libc",
  "objc2-foundation",
+ "serde_json",
  "tempfile",
  "toml",
 ]

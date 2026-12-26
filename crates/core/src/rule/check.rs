@@ -252,7 +252,7 @@ fn require_name(field: &'static str, name: String) -> Result<String, RuleError> 
 mod tests {
     use super::super::file::parse;
     use super::super::file::samples::{COMMAND, TRASH, assert_refused, changed, refusal};
-    use super::super::types::{OWNER_TOOLS, Precheck, Verified};
+    use super::super::types::{OWNER_TOOLS, OwnerCommand, Precheck, Verified, is_cleaning_command};
 
     #[test]
     fn rejects_an_empty_source_or_running_list() {
@@ -333,6 +333,46 @@ mod tests {
             assert!(parse("npm-cache", &rule).is_ok(), "{program}");
         }
         assert_eq!(OWNER_TOOLS.len(), tools.len());
+    }
+
+    fn command(program: &str, args: &[&str]) -> OwnerCommand {
+        OwnerCommand {
+            program: program.to_owned(),
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn tells_a_command_that_cleans_from_every_other() {
+        for tool in OWNER_TOOLS {
+            let program = tool.program;
+            assert!(
+                is_cleaning_command(&command(program, tool.clean)),
+                "{program}"
+            );
+            assert!(
+                !is_cleaning_command(&command(program, tool.ask)),
+                "{program}"
+            );
+            let longer = [tool.clean, &["x"]].concat();
+            assert!(
+                !is_cleaning_command(&command(program, &longer)),
+                "{program}"
+            );
+            let shorter = &tool.clean[..tool.clean.len() - 1];
+            assert!(
+                !is_cleaning_command(&command(program, shorter)),
+                "{program}"
+            );
+            let elsewhere = format!("/usr/local/bin/{program}");
+            assert!(
+                !is_cleaning_command(&command(&elsewhere, tool.clean)),
+                "{program}"
+            );
+        }
+        assert!(!is_cleaning_command(&command("yarn", &["cache", "clean"])));
+        // The arguments of another tool.
+        assert!(!is_cleaning_command(&command("uv", &["store", "prune"])));
     }
 
     #[test]

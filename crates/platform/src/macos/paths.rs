@@ -1,10 +1,11 @@
 //! Reads the facts about a path, and builds the policy the guard holds them against.
 
 use std::fs::{self, Metadata};
+use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use desilt_core::guard::{FileIdentity, PathFacts, Policy};
+use desilt_core::guard::{ClearedPath, FileIdentity, PathFacts, Policy};
 use desilt_core::ports::{PathInspector, PortError};
 
 use super::port_error;
@@ -87,6 +88,16 @@ impl PathInspector for MacPaths {
             }
         }
         Ok(folders)
+    }
+}
+
+/// Whether the path of `target` still leads to the folder that was cleared, itself and no
+/// link. Asked right before anything is done to it by its path.
+pub(crate) fn leads_to_cleared(target: &ClearedPath) -> io::Result<bool> {
+    match fs::symlink_metadata(target.as_path()) {
+        Ok(metadata) => Ok(identity(&metadata) == target.identity()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
     }
 }
 

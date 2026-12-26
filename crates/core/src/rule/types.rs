@@ -56,6 +56,14 @@ pub const OWNER_TOOLS: [OwnerTool; 4] = [
     },
 ];
 
+/// Whether `command` is how one of [`OWNER_TOOLS`] cleans its cache, program and arguments
+/// exactly. Nothing else may be run to change a disk.
+pub fn is_cleaning_command(command: &OwnerCommand) -> bool {
+    OWNER_TOOLS
+        .iter()
+        .any(|tool| tool.program == command.program && command.args == tool.clean)
+}
+
 /// The name of a rule, which is also the name of its folder.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RuleId(pub String);

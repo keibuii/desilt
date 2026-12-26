@@ -9,9 +9,10 @@ use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use desilt_core::guard::{ClearedPath, FileIdentity};
+use desilt_core::guard::ClearedPath;
 use desilt_core::ports::{PortError, Remover};
 
+use crate::macos::paths::leads_to_cleared;
 use crate::macos::{port_error, trash};
 
 /// Empties cache folders on this Mac.
@@ -110,16 +111,10 @@ struct Tried {
 
 /// Fails unless the path still leads to the folder that was cleared, itself and no link.
 fn check_unchanged(target: &ClearedPath, tried: Tried) -> Result<(), PortError> {
-    let found = match fs::symlink_metadata(target.as_path()) {
-        Ok(metadata) => Some(FileIdentity {
-            device: metadata.dev(),
-            inode: metadata.ino(),
-        }),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+    match leads_to_cleared(target) {
+        Ok(true) => return Ok(()),
+        Ok(false) => {}
         Err(error) => return Err(cannot_check(error, tried)),
-    };
-    if found == Some(target.identity()) {
-        return Ok(());
     }
     if tried.count == 0 {
         let text = "the folder was replaced after it was checked, so nothing was removed";
