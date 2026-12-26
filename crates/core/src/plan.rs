@@ -21,6 +21,30 @@ pub enum Operation {
 }
 
 /// One folder to clean.
+///
+/// No other crate can write one out:
+///
+/// ```compile_fail
+/// use desilt_core::guard::ApprovedPath;
+/// use desilt_core::plan::{Operation, Step};
+/// use desilt_core::rule::Rule;
+/// fn make(rule: Rule, operation: Operation, target: ApprovedPath) -> Step {
+///     Step { rule, operation, target, expected: None }
+/// }
+/// ```
+///
+/// The same names and types compile when they are put into a step that [`build`] made:
+///
+/// ```
+/// use desilt_core::guard::ApprovedPath;
+/// use desilt_core::plan::{Operation, Step};
+/// use desilt_core::rule::Rule;
+/// fn change(mut step: Step, rule: Rule, operation: Operation, target: ApprovedPath) -> Step {
+///     (step.rule, step.operation, step.target, step.expected) = (rule, operation, target, None);
+///     step
+/// }
+/// ```
+#[non_exhaustive]
 pub struct Step {
     pub rule: Rule,
     pub operation: Operation,
@@ -30,6 +54,28 @@ pub struct Step {
 }
 
 /// Everything a cleaning will do, in order.
+///
+/// Only [`build`] makes a plan or a step, as no other crate can write either one out:
+///
+/// ```compile_fail
+/// use desilt_core::plan::{Plan, Step};
+/// use desilt_core::usage::Reclaimable;
+/// fn make(steps: Vec<Step>, expected: Reclaimable) -> Plan {
+///     Plan { steps, expected }
+/// }
+/// ```
+///
+/// The same names and types compile when they are put into a plan that [`build`] made:
+///
+/// ```
+/// use desilt_core::plan::{Plan, Step};
+/// use desilt_core::usage::Reclaimable;
+/// fn change(mut plan: Plan, steps: Vec<Step>, expected: Reclaimable) -> Plan {
+///     (plan.steps, plan.expected) = (steps, expected);
+///     plan
+/// }
+/// ```
+#[non_exhaustive]
 pub struct Plan {
     pub steps: Vec<Step>,
     /// What all steps free together.
