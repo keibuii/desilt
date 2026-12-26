@@ -13,5 +13,5 @@ recreated_by = "Chrome fills it again as you browse"
 cost = "Pages load slower the first time"
 
 [evidence]
-source = "https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/FileSystemOverview/FileSystemOverview.html"
+source = "https://chromium.googlesource.com/chromium/src/+/main/docs/user_data_dir.md"
 verified = "pending"

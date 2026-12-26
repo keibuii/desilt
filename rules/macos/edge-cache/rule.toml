@@ -13,5 +13,6 @@ recreated_by = "Edge refills it as you browse"
 cost = "Pages load slower the first time"
 
 [evidence]
-source = "https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/FileSystemOverview/FileSystemOverview.html"
+# The page does not name Edge, which is built on Chromium and finds its cache in the same way.
+source = "https://chromium.googlesource.com/chromium/src/+/main/docs/user_data_dir.md"
 verified = "pending"
