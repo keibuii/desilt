@@ -156,7 +156,7 @@ impl Tools {
         let program = &command.program;
         let mut run = self.sandboxed(program, sandbox)?;
         run.args(&command.args);
-        start_asked(run, program)
+        start_asked(run, program, Stdio::null())
     }
 
     /// `program` inside `sandbox`, set up to be asked. Its arguments are yet to be added.
@@ -313,9 +313,9 @@ fn has_developer_tools(xcode_select: &Path) -> bool {
 }
 
 /// Starts what [`Tools::sandboxed`] made, as the leader of its own process group.
-fn start_asked(mut run: Command, program: &str) -> Result<Child, PortError> {
+fn start_asked(mut run: Command, program: &str, stderr: Stdio) -> Result<Child, PortError> {
     run.stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(stderr)
         .process_group(0)
         .spawn()
         .map_err(|error| failure(program, format!("its sandbox did not start: {error}")))
@@ -814,6 +814,87 @@ mod tests {
             let answer = read(body, 3);
             assert!(matches!(answer, Err(PortError::Other(_))), "{answer:?}");
         }
+    }
+
+    /// What each of the two questions makes of `body`, run with `sh`: a no, or an empty answer,
+    /// is `Ok`.
+    fn answers(fake: &Fakes, body: &str) -> [Result<(), PortError>; 2] {
+        let args = [OsString::from("-c"), OsString::from(body)];
+        let question = Question {
+            program: "/bin/sh",
+            args: &args,
+            without: &[],
+            with: &[],
+        };
+        let printed = fake.tools().prints_anything(&question, LIMIT);
+        let read = fake.tools().read_all(&question, LIMIT, 1024);
+        [
+            printed.map(|printed| assert!(!printed)),
+            read.map(|read| assert!(read.is_empty())),
+        ]
+    }
+
+    fn sh_failed(reason: &str) -> Result<(), PortError> {
+        Err(PortError::Other(format!("`/bin/sh` failed: {reason}")))
+    }
+
+    #[test]
+    fn a_program_that_writes_much_to_stderr_and_prints_nothing_does_not_hang() {
+        let fake = Fakes::new();
+        let body = "/bin/dd if=/dev/zero bs=1024 count=1024 >&2 2>/dev/null\n\
+                    echo >&2; echo last >&2";
+        let start = Instant::now();
+
+        for answer in answers(&fake, body) {
+            assert_eq!(answer, sh_failed("last"));
+        }
+
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn takes_silence_for_an_answer_only_when_stderr_is_silent_too() {
+        let fake = Fakes::new();
+        let unshown = "it wrote to stderr, but nothing that can be shown";
+        let cases = [
+            ("true", Ok(())),
+            ("exit 3", sh_failed("exit status: 3")),
+            ("echo 'warning: odd' >&2", sh_failed("warning: odd")),
+            ("echo 'fatal: odd' >&2; exit 3", sh_failed("fatal: odd")),
+            ("echo >&2; exit 3", sh_failed("exit status: 3")),
+            ("echo >&2", sh_failed(unshown)),
+            (r"printf '\007' >&2", sh_failed(unshown)),
+        ];
+        for (body, expected) in cases {
+            for answer in answers(&fake, body) {
+                assert_eq!(answer, expected, "{body}");
+            }
+        }
+    }
+
+    #[test]
+    fn takes_what_is_printed_for_a_yes_whatever_is_on_stderr() {
+        let fake = Fakes::new();
+        for body in [
+            "echo odd >&2; echo x",
+            "echo x; echo odd >&2",
+            "echo odd >&2; echo x; exit 3",
+        ] {
+            assert_eq!(prints(&fake, body, &[]), Ok(true), "{body}");
+        }
+    }
+
+    // It may have more to say. The child, in a group of its own, ends by itself soon after.
+    #[test]
+    fn takes_no_answer_while_a_child_holds_stderr_open() {
+        let fake = Fakes::new();
+        let start = Instant::now();
+
+        for answer in answers(&fake, "set -m; /bin/sleep 6 >/dev/null &") {
+            assert_eq!(answer, Err(PortError::TimedOut("/bin/sh".to_owned())));
+        }
+
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 
     /// Cargo sets `CARGO_MANIFEST_DIR` for every test it runs.

@@ -1,4 +1,4 @@
-//! Reads what a tool that cleans writes to stderr, and picks the line that says why it failed.
+//! Reads what a program writes to stderr, and picks the line that says why it failed.
 
 use std::io::{self, Read};
 use std::process::ChildStderr;
@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-/// How much of the end of what a tool that cleans writes to stderr is kept.
+/// How much of the end of what a program writes to stderr is kept.
 const ERRORS_KEPT: usize = 4096;
-/// How long to wait for the end of stderr once the tool has exited.
+/// How long to wait for the end of stderr once the program has exited.
 const ERRORS_WAIT: Duration = Duration::from_millis(500);
 /// The most characters of an error line that are shown.
 const LINE_LIMIT: usize = 200;
@@ -21,45 +21,56 @@ const NPM_CLOSING: [&str; 3] = [
     "You can rerun the command",
     "A complete log of this run",
 ];
-/// The end of what a tool writes to stderr. It is read in the background, so that the tool can
-/// never block on a full pipe.
+/// The end of what a program writes to stderr. It is read in the background, so that the program
+/// can never block on a full pipe.
 pub(super) struct ErrorEnd {
     kept: Arc<Mutex<Vec<u8>>>,
-    /// Disconnected once the reading has ended.
-    closed: Receiver<()>,
+    /// Gets how the reading ended, once it has.
+    ended: Receiver<io::Result<()>>,
 }
 
 impl ErrorEnd {
     pub(super) fn follow(stderr: Option<ChildStderr>) -> io::Result<ErrorEnd> {
         let stderr = stderr.ok_or_else(|| io::Error::other("its errors cannot be read"))?;
         let kept = Arc::new(Mutex::new(Vec::new()));
-        let (open, closed) = mpsc::channel();
+        let (end, ended) = mpsc::channel();
         let reading = Arc::clone(&kept);
         // `thread::spawn` would panic, and leave the child running.
         thread::Builder::new().spawn(move || {
-            keep_the_end(stderr, &reading);
-            drop(open);
+            // Nobody listens any more after the wait.
+            let _ = end.send(keep_the_end(stderr, &reading));
         })?;
-        Ok(ErrorEnd { kept, closed })
+        Ok(ErrorEnd { kept, ended })
     }
 
     /// What has been kept. A child that the tool left behind may hold the pipe open, so the
     /// end of it is waited for only briefly.
     pub(super) fn take(self) -> Vec<u8> {
-        // Nothing is ever sent: it returns when the reading ends, or in time.
-        let _ = self.closed.recv_timeout(ERRORS_WAIT);
+        // However the reading ended, or if it did not: what there is of the errors is shown.
+        let _ = self.ended.recv_timeout(ERRORS_WAIT);
+        self.kept()
+    }
+
+    /// As [`ErrorEnd::take`], but `None` when more may have been written than was read: the end
+    /// did not come in time, or the reading failed.
+    pub(super) fn take_to_the_end(self) -> Option<Vec<u8>> {
+        let ended = self.ended.recv_timeout(ERRORS_WAIT);
+        matches!(ended, Ok(Ok(()))).then(|| self.kept())
+    }
+
+    fn kept(&self) -> Vec<u8> {
         std::mem::take(&mut self.kept.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }
 
-fn keep_the_end(mut stderr: ChildStderr, kept: &Mutex<Vec<u8>>) {
+fn keep_the_end(mut stderr: ChildStderr, kept: &Mutex<Vec<u8>>) -> io::Result<()> {
     let mut chunk = [0; ERRORS_KEPT];
     loop {
         let read = match stderr.read(&mut chunk) {
-            Ok(0) => return,
+            Ok(0) => return Ok(()),
             Ok(read) => read,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(_) => return,
+            Err(error) => return Err(error),
         };
         let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
         kept.extend_from_slice(&chunk[..read]);

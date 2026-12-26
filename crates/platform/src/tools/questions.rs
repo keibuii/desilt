@@ -1,20 +1,23 @@
 //! Asks any program a question, in the sandbox where [`Tools::capture`] asks the tools that own a
 //! cache.
+//!
+//! Here what the program writes to stderr counts. Git passes over what it cannot read, says so
+//! only there and still ends with success, so its answer may lack the very thing it was asked for.
 
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
-use std::process::Child;
+use std::process::{Child, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use desilt_core::ports::PortError;
 
+use super::errors::{ErrorEnd, error_line};
 use super::{
-    SANDBOX, Tools, failure, finish, finish_with, read_in_background, start_asked,
+    SANDBOX, Tools, failure, finish_with, listen, read_in_background, start_asked,
     wait_until_exited,
 };
 
-/// A question whose answer is only whether the program printed anything. Its arguments may be
-/// paths, which need not be UTF-8.
+/// What a program is asked. Its arguments may be paths, which need not be UTF-8.
 pub(crate) struct Question<'a> {
     pub program: &'a str,
     pub args: &'a [OsString],
@@ -26,25 +29,24 @@ pub(crate) struct Question<'a> {
 
 impl Tools {
     /// Whether the program prints anything within `limit`, asked where [`Tools::capture`] asks.
-    /// It is stopped at the first byte, so however much it would print and however it would end,
-    /// the answer is yes. Printing nothing is a no only when it then exits with success.
+    /// It is stopped at the first byte, so however much it would print, however it would end and
+    /// whatever it writes to stderr, the answer is yes. Printing nothing is a no only when it
+    /// then exits with success and wrote nothing to stderr either.
     pub(crate) fn prints_anything(
         &self,
         question: &Question<'_>,
         limit: Duration,
     ) -> Result<bool, PortError> {
         let program = question.program;
-        let child = self.ask(question)?;
-        let (status, printed) =
-            finish_with(child, program, |child| first_byte(child, program, limit))?;
-        if !printed && !status.success() {
-            return Err(failure(program, status));
+        let (printed, end) = self.ask(question, |child| first_byte(child, program, limit))?;
+        if !printed {
+            end.fail_unless_silent(program)?;
         }
         Ok(printed)
     }
 
     /// Everything the program prints, up to `most` bytes, asked where [`Tools::capture`] asks.
-    /// An error unless it then exits with success within `limit`.
+    /// An error unless it then exits with success within `limit`, with nothing on stderr.
     pub(crate) fn read_all(
         &self,
         question: &Question<'_>,
@@ -52,16 +54,30 @@ impl Tools {
         most: usize,
     ) -> Result<Vec<u8>, PortError> {
         let program = question.program;
-        let child = self.ask(question)?;
-        let (status, printed) = finish(child, program, limit, most)?;
-        if !status.success() {
-            return Err(failure(program, status));
-        }
+        let (printed, end) = self.ask(question, |child| listen(child, program, limit, most))?;
+        end.fail_unless_silent(program)?;
         Ok(printed)
     }
 
+    /// Lets `listen` hear the program of `question` as [`finish_with`] does, while its stderr is
+    /// read too, and returns what was heard and how it ended.
+    fn ask<T>(
+        &self,
+        question: &Question<'_>,
+        listen: impl FnOnce(&mut Child) -> Result<T, PortError>,
+    ) -> Result<(T, End), PortError> {
+        let program = question.program;
+        let child = self.start_question(question)?;
+        let (status, (heard, errors)) = finish_with(child, program, |child| {
+            let errors = ErrorEnd::follow(child.stderr.take());
+            let errors = errors.map_err(|error| failure(program, error))?;
+            Ok((listen(child)?, errors))
+        })?;
+        Ok((heard, End { status, errors }))
+    }
+
     /// Starts the program of `question` in its sandbox.
-    fn ask(&self, question: &Question<'_>) -> Result<Child, PortError> {
+    fn start_question(&self, question: &Question<'_>) -> Result<Child, PortError> {
         let program = question.program;
         let mut run = self.sandboxed(program, Path::new(SANDBOX))?;
         run.args(question.args);
@@ -69,7 +85,35 @@ impl Tools {
             run.env_remove(name);
         }
         run.envs(question.with.iter().copied());
-        start_asked(run, program)
+        start_asked(run, program, Stdio::piped())
+    }
+}
+
+/// How a program that was asked ended.
+struct End {
+    status: ExitStatus,
+    errors: ErrorEnd,
+}
+
+impl End {
+    /// An error, with what `program` said, unless it exited with success and wrote nothing to
+    /// stderr. When something it left behind keeps that open, it may not have said all.
+    fn fail_unless_silent(self, program: &str) -> Result<(), PortError> {
+        let Some(errors) = self.errors.take_to_the_end() else {
+            return Err(PortError::TimedOut(program.to_owned()));
+        };
+        let succeeded = self.status.success();
+        if succeeded && errors.is_empty() {
+            return Ok(());
+        }
+        let reason = error_line(&errors).unwrap_or_else(|| {
+            if succeeded {
+                "it wrote to stderr, but nothing that can be shown".to_owned()
+            } else {
+                self.status.to_string()
+            }
+        });
+        Err(failure(program, reason))
     }
 }
 

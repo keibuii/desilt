@@ -33,7 +33,11 @@ const AT_THE_TOP: &[&str] = &["rev-parse", "--is-inside-work-tree", "--show-pref
 /// What Git prints for it then: it is inside, and no names lead down to the folder.
 const YES: &[u8] = b"true\n\n";
 /// Which files in the folders that follow are neither tracked nor ignored?
+/// The setting is the one of [`TRACKED`]. When Git opens a sparse index, it also computes trees,
+/// complains that it may not write them, and so gives no answer.
 const UNTRACKED: &[&str] = &[
+    "-c",
+    "sparse.expectFilesOutsideOfPatterns=true",
     "ls-files",
     "-z",
     "--others",
@@ -57,8 +61,13 @@ const TRACKED: &[&str] = &[
     "--sparse",
 ];
 /// Git takes no lock to refresh its index, and does not fetch what a partial clone lacks, which
-/// would run programs that the settings of the repository name.
-const VARIABLES: &[(&str, &str)] = &[("GIT_OPTIONAL_LOCKS", "0"), ("GIT_NO_LAZY_FETCH", "1")];
+/// would run programs that the settings of the repository name. It gives no advice, which it would
+/// write to stderr, where every word counts as a failure.
+const VARIABLES: &[(&str, &str)] = &[
+    ("GIT_OPTIONAL_LOCKS", "0"),
+    ("GIT_NO_LAZY_FETCH", "1"),
+    ("GIT_ADVICE", "0"),
+];
 /// Folders, separated by `:`, above which Git does not look for a repository.
 const CEILING: &str = "GIT_CEILING_DIRECTORIES";
 
@@ -87,28 +96,62 @@ impl Git for MacGit {
             return Ok(false);
         }
         let below = paths_below(repository, folders)?;
-        let without = inherited_from_git(env::vars_os().map(|(name, _)| name));
-        let with = variables(repository)?;
-        let question = |args| Question {
-            program: "git",
-            args,
-            without: &without,
-            with: &with,
-        };
-        let args = arguments(repository, AT_THE_TOP);
-        let answer = self.tools.read_all(&question(&args), LIMIT, ANSWER_LIMIT)?;
-        if answer != YES {
+        let git = Asked::about(repository, &self.tools)?;
+        if git.read_all(AT_THE_TOP, ANSWER_LIMIT)? != YES {
             let text = "Git does not take the repository folder for the top of its work tree";
             return Err(PortError::Other(text.to_owned()));
         }
-        let mut args = arguments(repository, UNTRACKED);
-        args.extend(folders.iter().map(OsString::from));
-        if self.tools.prints_anything(&question(&args), LIMIT)? {
-            return Ok(true);
+        let untracked = git.prints_anything(UNTRACKED, folders);
+        if untracked == Ok(true) {
+            return untracked;
         }
-        let args = arguments(repository, TRACKED);
-        let listed = self.tools.read_all(&question(&args), LIMIT, LIST_LIMIT)?;
-        Folders::new(below.into_iter()).holds_any(&listed)
+        let listed = git.read_all(TRACKED, LIST_LIMIT)?;
+        // A tracked file is a yes, also when the question before it got no answer.
+        let tracked = Folders::new(below.into_iter()).holds_any(&listed)?;
+        Ok(tracked || untracked?)
+    }
+}
+
+/// Git, asked about one repository. Each question fails when Git has anything to say on stderr:
+/// it passes over what it cannot read, and still ends with success.
+struct Asked<'a> {
+    repository: &'a Path,
+    tools: &'a Tools,
+    without: Vec<OsString>,
+    with: Vec<(&'a str, &'a OsStr)>,
+}
+
+impl<'a> Asked<'a> {
+    fn about(repository: &'a Path, tools: &'a Tools) -> Result<Asked<'a>, PortError> {
+        Ok(Asked {
+            repository,
+            tools,
+            without: inherited_from_git(env::vars_os().map(|(name, _)| name)),
+            with: variables(repository)?,
+        })
+    }
+
+    /// Whether Git prints anything when it is asked `question` about `folders`. When it does, it
+    /// may say on stderr what it likes.
+    fn prints_anything(&self, question: &[&str], folders: &[PathBuf]) -> Result<bool, PortError> {
+        let mut args = arguments(self.repository, question);
+        args.extend(folders.iter().map(OsString::from));
+        self.tools.prints_anything(&self.question(&args), LIMIT)
+    }
+
+    /// Everything that Git prints when it is asked `question`, up to `most` bytes.
+    fn read_all(&self, question: &[&str], most: usize) -> Result<Vec<u8>, PortError> {
+        let args = arguments(self.repository, question);
+        self.tools.read_all(&self.question(&args), LIMIT, most)
+    }
+
+    fn question<'q>(&'q self, args: &'q [OsString]) -> Question<'q> {
+        Question {
+            program: "git",
+            args,
+            without: &self.without,
+            with: &self.with,
+        }
     }
 }
 
@@ -662,22 +705,101 @@ mod tests {
         repository
     }
 
-    /// Without the tree, Git cannot open the entry of `a`, leaves it out of its list and ends
-    /// with success.
-    #[test]
+    /// As [`sparse`], without the tree of `a`, so that Git cannot open its entry. It then leaves
+    /// that out of a list and ends with success.
     #[expect(
         clippy::disallowed_methods,
         reason = "damages the test's own repository"
     )]
-    fn sees_a_tracked_file_below_an_entry_that_git_cannot_open() {
-        let fixture = Fixture::new();
-        let repository = sparse(&fixture);
+    fn sparse_without_a_tree(fixture: &Fixture) -> PathBuf {
+        let repository = sparse(fixture);
         let tree = fixture.run(&repository, &["rev-parse", "HEAD:a"]);
         let tree = String::from_utf8(tree).unwrap();
         let (start, rest) = tree.trim_end().split_at(2);
         fs::remove_file(repository.join(".git/objects").join(start).join(rest)).unwrap();
+        repository
+    }
+
+    /// The list still holds the closed entry, although the question before it fails.
+    #[test]
+    fn sees_a_tracked_file_below_an_entry_that_git_cannot_open() {
+        let fixture = Fixture::new();
+        let repository = sparse_without_a_tree(&fixture);
 
         assert!(fixture.sees(&repository, &[repository.join("a/dist")]));
+    }
+
+    /// The text of an answer that is an error.
+    fn reason(answer: Result<bool, PortError>) -> String {
+        let Err(PortError::Other(text)) = answer else {
+            panic!("{answer:?}");
+        };
+        text
+    }
+
+    /// Where Git does not take the index for a sparse one, it opens every entry on reading it,
+    /// before `--sparse` counts.
+    #[test]
+    fn fails_when_git_leaves_an_entry_that_it_cannot_open_out_of_the_list() {
+        let settings = [
+            Some("index.sparse"),
+            Some("core.sparseCheckoutCone"),
+            // Patterns that are no cone.
+            None,
+        ];
+        for setting in settings {
+            let fixture = Fixture::new();
+            let repository = sparse_without_a_tree(&fixture);
+            match setting {
+                Some(name) => {
+                    fixture.run(&repository, &["config", "--worktree", name, "false"]);
+                }
+                None => write(&repository.join(".git/info/sparse-checkout"), "b/*\n"),
+            }
+            let listed = String::from_utf8(fixture.run(&repository, TRACKED)).unwrap();
+            assert!(listed.contains("\tb/source\0"), "{setting:?}: {listed}");
+            assert!(!listed.contains("\ta/"), "{setting:?}: {listed}");
+
+            let answer = fixture
+                .git()
+                .sees_any(&repository, &[repository.join("a/dist")]);
+
+            // Its last words are about what the sandbox keeps it from writing.
+            let text = reason(answer);
+            let said = text.starts_with("`git` failed: error: ");
+            assert!(said, "{setting:?}: {text}");
+        }
+    }
+
+    /// The answer for a folder that holds `file` and a folder that Git cannot open, in a
+    /// repository that ignores `*.o`.
+    fn seen_beside_a_closed_folder(file: &str) -> Result<bool, PortError> {
+        let fixture = Fixture::new();
+        let repository = fixture.repository("project", "*.o\n");
+        let target = repository.join("target");
+        write(&target.join(file), "");
+        let closed = target.join("closed");
+        write(&closed.join("notes"), "mine");
+        fs::set_permissions(&closed, Permissions::from_mode(0o000)).unwrap();
+
+        let answer = fixture.git().sees_any(&repository, &[target]);
+
+        // So that the temporary folder can be removed.
+        fs::set_permissions(&closed, Permissions::from_mode(0o755)).unwrap();
+        answer
+    }
+
+    /// Git only warns of it, and ends with success.
+    #[test]
+    fn fails_when_git_cannot_open_a_folder_inside() {
+        let text = reason(seen_beside_a_closed_folder("main.o"));
+
+        assert!(text.contains("target/closed/"), "{text}");
+    }
+
+    #[test]
+    fn sees_a_file_also_when_git_warns() {
+        assert_eq!(seen_beside_a_closed_folder("notes"), Ok(true));
     }
 
     #[test]
@@ -789,6 +911,13 @@ mod tests {
         answered(&fixture, (&repository, &[target]), body)
     }
 
+    /// As [`answered_by`], where `body` answers every question.
+    fn answered_by_all(body: &str) -> Result<bool, PortError> {
+        let fixture = Fixture::new();
+        let (repository, target) = with_target(&fixture);
+        scripted(&fixture, (&repository, &[target]), body)
+    }
+
     /// As [`scripted`], for a `git` that says first that the repository is in its work tree.
     fn answered(
         fixture: &Fixture,
@@ -826,24 +955,55 @@ mod tests {
         folders.iter().for_each(|one| fs::create_dir(one).unwrap());
         let (r, root) = (repository.display(), fixture.root.display());
         let common = format!("-C {r} --literal-pathspecs -c core.fsmonitor=false");
-        let asked = format!("{common} ls-files -z");
+        let asked = format!("{common} -c sparse.expectFilesOutsideOfPatterns=true ls-files -z");
         let others = format!(
             "{asked} --others --exclude-standard --directory --no-empty-directory -- \
              {r}/a {r}/b c"
         );
-        let body = format!(
-            r#"[ "$GIT_OPTIONAL_LOCKS$GIT_NO_LAZY_FETCH" = 01 ] || exit 3
+        let says = |listed: &str| {
+            format!(
+                r#"[ "$GIT_OPTIONAL_LOCKS$GIT_NO_LAZY_FETCH$GIT_ADVICE" = 010 ] || exit 3
 [ "$GIT_CEILING_DIRECTORIES" = "{root}" ] || exit 3
 case "$*" in
 "{common} rev-parse --is-inside-work-tree --show-prefix") [ "$#" = 8 ] && printf 'true\n\n' ;;
-"{others}") [ "$#" = 14 ] || exit 3 ;;
-"{common} -c sparse.expectFilesOutsideOfPatterns=true ls-files -z --cached --stage --sparse")
-    [ "$#" = 12 ] && printf '100644 %040d 0\tb c/kept\0' 0 ;;
+"{others}") [ "$#" = 16 ] || exit 3 ;;
+"{asked} --cached --stage --sparse")
+    [ "$#" = 12 ] && {listed} ;;
 *) exit 3 ;;
 esac"#
-        );
+            )
+        };
+        let answer = |listed| scripted(&fixture, (&repository, &folders), &says(listed));
 
-        assert_eq!(scripted(&fixture, (&repository, &folders), &body), Ok(true));
+        assert_eq!(answer(r"printf '100644 %040d 0\tb c/kept\0' 0"), Ok(true));
+        assert_eq!(answer(r"printf '100644 %040d 0\td/kept\0' 0"), Ok(false));
+    }
+
+    /// The answer of a `git` that knows a repository just made, and runs `complaint` on top when
+    /// its arguments hold `question`.
+    fn with_complaint(question: &str, complaint: &str) -> Result<bool, PortError> {
+        answered_by_all(&format!(
+            r#"case "$*" in *"{question}"*) {complaint} ;; esac
+case "$*" in *rev-parse*) echo true; echo ;; esac"#
+        ))
+    }
+
+    #[test]
+    fn takes_no_answer_to_any_question_with_a_message_beside_it() {
+        assert_eq!(with_complaint("no such question", "exit 3"), Ok(false));
+        for question in ["rev-parse", "--others", "--cached"] {
+            let text = reason(with_complaint(question, "echo 'warning: odd' >&2"));
+            assert_eq!(text, "`git` failed: warning: odd", "{question}");
+        }
+    }
+
+    #[test]
+    fn says_what_git_said_without_what_would_change_the_terminal() {
+        let complaint = r"printf 'first\n\033[1;31mfatal:\033[0m bad\007 thing\r\n' >&2";
+
+        let text = reason(with_complaint("--others", complaint));
+
+        assert_eq!(text, "`git` failed: fatal: bad thing");
     }
 
     /// Answers the first question with nothing, and the second as `cached` says.
