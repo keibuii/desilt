@@ -138,6 +138,8 @@ verified = "Edge <version>, macOS <version>, <date>"
 - `verified` ghi lại một lần thử thật trên máy ảo dùng một lần: xoá, mở lại ứng dụng, xác nhận dữ liệu người dùng còn nguyên. Quy định chung của Apple về thư mục Caches **chưa đủ** làm căn cứ nếu thiếu lần thử này, vì Playwright và Colima cũng nằm ở đó mà không tự tạo lại. Luật chưa thử ghi `verified = "pending"`: vẫn hiển thị trong `scan` nhưng không chọn để xoá được.
 - `action` là `trash` hoặc `command`. Với `command`, luật khai báo chương trình và tham số cố định. Danh sách lệnh được phép, **gồm cả tham số**, nằm trong code. File luật chỉ chọn một lệnh trong danh sách đó, không tự đặt ra lệnh mới.
 - Luật `command` dùng `location.ask` thay cho `location.paths`: lệnh hỏi chính công cụ đó xem cache đang ở đâu (ví dụ `uv cache dir`). Chốt chặn và phép tính dung lượng chạy trên đường dẫn trả về, không chạy trên đường dẫn đoán. Không hỏi được, hoặc chốt chặn từ chối, thì mục đó chỉ hiển thị.
+- Một chương trình có thể có nhiều cách dọn, ví dụ `go clean -cache` và `go clean -modcache`. Mỗi cách là một mục riêng trong danh sách. Lệnh hỏi và lệnh dọn của một luật phải thuộc cùng một mục.
+- Hai luật tìm thấy cùng một thư mục, hoặc thư mục này nằm trong thư mục kia, thì cả hai bị giữ lại. Ngoại lệ duy nhất: hai lệnh của cùng một chương trình trên đúng một thư mục, trong đó một lệnh dọn hết và một lệnh chỉ dọn một phần (`uv cache clean` và `uv cache prune`). Lệnh dọn một phần không được đo dung lượng, nên không có gì bị tính hai lần. Người dùng chọn cả hai thì chỉ lệnh dọn hết được chạy, vì nó đã gồm phần kia.
 - Luật có thể khai báo `precheck`, tên của một phép kiểm tra viết sẵn trong code. Không đạt thì mục đó chỉ hiển thị.
 - `paths` chỉ cho `*` thay cho cả một cấp thư mục, hoặc ở cuối một phần đầu cố định kết thúc bằng `-` hay `_`, ví dụ `chromium-*`. Không cho `**`, và không cho `*` ở chỗ khác trong tên.
 - Luật được đóng gói lúc build. Bản 1 không tải luật từ mạng và không đọc luật do người dùng tự viết, vì một luật xấu tương đương với một lệnh xoá từ xa.
@@ -146,7 +148,7 @@ verified = "Edge <version>, macOS <version>, <date>"
 
 Nằm trong code, chạy sau khi luật đã khớp. Luật không thể vượt qua. Từ chối một đường dẫn nếu:
 
-- Nó không nằm trong một thư mục cache đã biết: bên trong `~/Library/Caches` và `~/.cache`, hoặc `~/.npm/_cacache`, `~/Library/pnpm/store`, `~/.cargo/registry/cache`, `~/.cargo/registry/src`. Danh sách này nằm trong code. Cache mà người dùng đã chuyển sang chỗ khác thì chỉ hiển thị, không xoá. (Thêm ngày 2026-12-26, khi viết chốt chặn: danh sách cấm không thể kể hết những chỗ quan trọng như mã nguồn, Dropbox hay `~/.aws`.)
+- Nó không nằm trong một thư mục cache đã biết: bên trong `~/Library/Caches` và `~/.cache`, hoặc `~/.npm/_cacache`, `~/Library/pnpm/store`, `~/.cargo/registry/cache`, `~/.cargo/registry/src`, `~/.cargo/git/db`, `~/.cargo/git/checkouts`, `~/.gradle/caches`, `~/.gradle/wrapper/dists`, `~/Library/Developer/Xcode/DerivedData`, `~/go/pkg/mod`. Danh sách này nằm trong code. Cache mà người dùng đã chuyển sang chỗ khác thì chỉ hiển thị, không xoá. (Thêm ngày 2026-12-26, khi viết chốt chặn: danh sách cấm không thể kể hết những chỗ quan trọng như mã nguồn, Dropbox hay `~/.aws`.)
 - Nó trùng, nằm trong, hoặc **chứa** một vị trí được bảo vệ: Documents, Desktop, Downloads, Pictures, Movies, Music, iCloud Drive, `Library/CloudStorage`, Keychains, Mail, Messages, `.ssh`, `.gnupg`, và `Library/Application Support`. Kèm ba chỗ có dữ liệu thật nằm trong thư mục cache: `~/Library/Caches/JetBrains`, `~/.cache/huggingface/token` và `~/.cache/huggingface/stored_tokens`. Nếu một vị trí được bảo vệ là symlink, thư mục thật mà nó trỏ tới cũng được bảo vệ.
 - Nó là thư mục home, hoặc nằm ngoài home.
 - Nó hoặc một thư mục cha bên dưới home là symlink.
@@ -190,14 +192,23 @@ Trường hợp đặc biệt:
 | Luật | Nhóm | Cách xoá | Căn cứ |
 |---|---|---|---|
 | uv | REBUILD | `uv cache clean` | [uv](https://docs.astral.sh/uv/concepts/cache/): không bao giờ tự sửa cache trực tiếp. Nếu `link-mode` là `symlink`, xoá sẽ làm hỏng các gói đã cài. `precheck` chặn khi thấy cấu hình này ở cấp người dùng hoặc biến môi trường. Cấu hình riêng trong từng dự án thì không thấy được, nên không xếp vào SAFE. |
+| uv, chỉ phần không dùng | REBUILD | `uv cache prune` | [uv](https://docs.astral.sh/uv/concepts/cache/). Giữ lại các gói vẫn đang dùng. Không vào SAFE vì nó xoá cả môi trường của `uvx`, script và dự án mà uv đặt trong cache (gói cài thêm bằng tay vào đó sẽ mất), và xoá gói mà trong cache không còn gì trỏ tới: dự án dùng `link-mode = symlink` có thể vẫn cần. Cùng `precheck` với luật trên. |
 | npm | SAFE | `npm cache clean --force` | [npm](https://docs.npmjs.com/cli/v11/commands/npm-cache) |
 | pip | SAFE | `pip cache purge` | [pip](https://pip.pypa.io/en/stable/topics/caching/) |
 | pnpm | SAFE | `pnpm store prune` | [pnpm](https://pnpm.io/cli/store): không ảnh hưởng dự án |
 | Cargo | SAFE | Trash, chỉ `registry/cache` và `registry/src` | [Cargo](https://doc.rust-lang.org/cargo/guide/cargo-home.html): có thể xoá bất kỳ phần nào của cache |
+| Cargo Git | REBUILD | Trash, chỉ `git/db` và `git/checkouts` | [Cargo](https://doc.rust-lang.org/cargo/guide/cargo-home.html). Repo đã biến mất khỏi máy chủ thì không tải lại được. |
+| Homebrew | SAFE | Trash, chỉ `downloads`, `api`, `api-source`, `bootsnap` | [Homebrew](https://github.com/Homebrew/brew/blob/main/Library/Homebrew/cmd/cleanup.rb). **Không dọn cả thư mục:** khi cài đè, Homebrew cất file có sẵn của người dùng vào `Backup` ở đó. |
+| Gradle | REBUILD | Trash, chỉ `caches` và `wrapper/dists` | [Gradle](https://docs.gradle.org/current/userguide/directory_layout.html). Bị giữ lại khi có chương trình `java` đang chạy, vì Gradle chạy ngầm dưới tên đó. |
+| Xcode DerivedData | REBUILD | Trash | [Apple](https://developer.apple.com/documentation/xcode-release-notes/xcode-26-release-notes). Log và kết quả test cũ sẽ mất. `Archives` không bị đụng tới. |
+| Go build cache | SAFE | `go clean -cache` | [Go](https://pkg.go.dev/cmd/go#hdr-Build_and_test_caching). Khi có dữ liệu fuzz thì chỉ hiển thị, vì lệnh này giữ phần đó lại. |
+| Go module cache | REBUILD | `go clean -modcache` | [Go](https://go.dev/ref/mod#go-clean-modcache) |
 | Playwright | REBUILD | Trash, chỉ các thư mục trình duyệt (`chromium-*`, `firefox-*`, `webkit-*`...) | [Playwright](https://playwright.dev/docs/browsers): cài lại bằng `npx playwright install`. **Không dọn cả thư mục `ms-playwright`:** các bản cũ của [Playwright MCP](https://raw.githubusercontent.com/microsoft/playwright-mcp/v0.0.40/README.md) lưu hồ sơ trình duyệt đã đăng nhập ngay trong đó (`mcp-{channel}-profile`). |
 | Chrome, Edge, Brave, Firefox | SAFE | Trash, chỉ phần trong `~/Library/Caches` | [Apple](https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/FileSystemOverview/FileSystemOverview.html): ứng dụng phải tạo lại được nội dung trong Caches |
 
-**Ứng viên, chỉ thêm khi tìm được nguồn chính thức:** Homebrew, Gradle, node-gyp, Xcode DerivedData, Bun, log cũ trong `~/Library/Logs`. Kết quả tìm nguồn: [nghiên cứu luật mới](2026-12-26-rule-research.md).
+**Go** được chạy với cấu hình riêng của người dùng đã tắt (`GOENV=off`, `GOFLAGS=-n=false`), để một cờ như `-modcache` đặt sẵn ở đó không khiến lệnh dọn xoá nhiều hơn phần đã hiện. Hệ quả: cache được chuyển chỗ bằng `go env -w` thì tool không thấy.
+
+**Ứng viên cho đợt sau,** đã có nguồn: pyright-python, Bun, node-gyp, Cypress, Puppeteer, CocoaPods, SwiftPM, Yarn 1. Những chỗ không nên dọn và lý do: [nghiên cứu luật mới](2026-12-26-rule-research.md).
 
 Hồ sơ trình duyệt (bookmark, mật khẩu, cookie, extension) nằm trong `Application Support` và luôn bị chốt chặn từ chối.
 

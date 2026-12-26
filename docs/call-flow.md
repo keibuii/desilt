@@ -31,7 +31,7 @@ sequenceDiagram
         S->>R: paths.facts
         R-->>S: PathFacts
     end
-    Note over S: hai luật chồng lên nhau thì giữ lại cả hai và không đo
+    Note over S: hai luật chồng lên nhau thì giữ lại cả hai và không đo,<br/>trừ khi cùng chương trình, cùng thư mục và đúng một luật dọn một phần
     loop từng luật: inspect
         loop từng đường dẫn: approve_and_measure
             S->>G: approve(facts, policy)
@@ -134,7 +134,7 @@ flowchart LR
 | Chuyện xảy ra | Xử lý |
 |---|---|
 | Một mục bị từ chối hoặc không đọc được | Là dữ liệu: `Item.hold`. Các mục khác vẫn chạy. |
-| Hai mục trỏ vào cùng một thư mục, hoặc thư mục này nằm trong thư mục kia | Cả hai bị giữ lại với lý do `Overlaps`: không đếm dung lượng hai lần, và không xoá nhầm cache của ứng dụng đang chạy |
+| Hai mục trỏ vào cùng một thư mục, hoặc thư mục này nằm trong thư mục kia | Cả hai bị giữ lại với lý do `Overlaps`: không đếm dung lượng hai lần, và không xoá nhầm cache của ứng dụng đang chạy. Trừ hai lệnh của cùng một chương trình trên đúng một thư mục, khi đúng một lệnh chỉ dọn một phần |
 | Đường dẫn bị thay bằng thứ khác sau khi quét | `Skipped(ChangedSinceScan)`, không xoá |
 | Ứng dụng vừa được mở, hoặc một chương trình vừa chạy từ trong cache | `Skipped(AppRunning)` hoặc `Skipped(InUse)`, không xoá |
 | Không ghi được log | `Failed`, không xoá |

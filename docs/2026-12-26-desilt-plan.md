@@ -645,19 +645,21 @@ Máy này không có Go. Không cài. Chỉ dùng chương trình giả.
 
 | `name` | `recreated_by` | `cost` | `source` |
 |---|---|---|---|
-| `uv unused cache entries` | `uv makes the environments of its tools again when you run them` | `The next uvx run takes longer and may need a network connection` | `https://docs.astral.sh/uv/concepts/cache/` |
+| `uv unused cache entries` | `uv makes the environments of tools, scripts and projects again, without packages added by hand` | `The next run of a uvx tool, script or project takes longer and may need a network connection. Packages added by hand to an environment that uv keeps in its cache are gone` | `https://docs.astral.sh/uv/concepts/cache/` |
 
 Vì sao vẫn là REBUILD: `uv cache prune` xoá cả môi trường của `uvx`, và xoá gói mà trong cache không còn gì trỏ tới. Dự án cài bằng `link-mode = symlink` vẫn có thể đang dùng gói đó, và cấu hình trong từng dự án thì tool không thấy được.
 
 Hai luật cùng một thư mục: hiện `survey` giữ cả hai với `Overlaps`. Ngoại lệ, và chỉ ngoại lệ này: hai luật `command` của **cùng một chương trình**, tìm thấy **đúng cùng một** đường dẫn, và **đúng một** luật là `partial`. Phần `partial` không được đo nên không có gì bị tính hai lần. Mọi trường hợp khác vẫn là `Overlaps`: khác chương trình, một bên là thư mục con, cả hai `partial`, không bên nào `partial`, hoặc một bên là luật Trash.
 
-- [ ] **Bước 0: Siết lại phần Go,** theo lần kiểm tra Task 14c. Viết test trước, rồi một commit `fix(platform): keep the settings of a Go installation from adding flags`:
+Chọn cả hai luật uv: kế hoạch chỉ giữ bước dọn hết, vì nó đã gồm phần kia, và in `Covers: uv unused cache entries`. Không chạy cả hai bước, vì `uv cache clean` của uv 0.13.0 trở về trước xoá luôn thư mục cache, nên bước sau sẽ bị báo nhầm là chưa làm được. `Plan::covered(&self) -> &[Covered]`, `Covered { rule: RuleId, by: RuleId }`.
+
+- [x] **Bước 0: Siết lại phần Go,** theo lần kiểm tra Task 14c. Viết test trước, rồi một commit `fix(platform): keep the settings of a Go installation from adding flags`:
   - `GOFLAGS` trong `QUIET` đổi từ rỗng thành `-n=false`. Khi `GOFLAGS` rỗng, Go đọc tiếp `$GOROOT/go.env` dù đã có `GOENV=off` (đã thử với Go 1.27.5: `-modcache` ở đó vẫn có hiệu lực). `-n=false` là giá trị mặc định của một cờ mà mọi lệnh ở đây đều nhận, nên không đổi gì.
   - Thêm `GO_TELEMETRY_CHILD=2` vào `QUIET`: không có nó, mỗi ngày một lần `go` có thể chạy ngầm một bản sao của chính nó, bản sao đó sống lâu hơn lệnh dọn và dùng mạng. `2` nghĩa là "không làm gì" trong `golang.org/x/telemetry/start.go`. Đây là biến nội bộ, nên chú thích phải ghi nguồn.
   - Chú thích của `go_cache` nói thêm: một `GOCACHE` đặt trong `$GOROOT/go.env` cũng không được xét, và hậu quả chỉ là con số "at least" có thể cao hơn thực tế, vì `-cache` không bao giờ xoá `fuzz`.
   - `check.rs`: `is required for this tool` thành `is required for this command`, vì giờ mỗi lệnh của một chương trình có yêu cầu riêng.
-- [ ] **Bước 1: Viết test** trong `crates/core/tests/survey.rs`: ngoại lệ trên, và **từng** trường hợp vẫn phải bị giữ. Một test nữa: chọn cả hai luật thì kế hoạch có hai bước, và tổng dự kiến bằng đúng phần của `uv-cache`. `rules.rs` (`no_two_rules_overlap`) phải qua với cả bộ luật.
-- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. **Bước 4:** Test qua, bộ kiểm tra. Hai commit: `feat(core): let a partial cleaning share the folder of a full one` và `feat: add a rule for unused uv cache entries`.
+- [x] **Bước 1: Viết test** trong `crates/core/tests/survey.rs`: ngoại lệ trên, và **từng** trường hợp vẫn phải bị giữ. Một test nữa: chọn cả hai luật, theo thứ tự nào, thì kế hoạch cũng chỉ có một bước, tổng dự kiến bằng đúng phần của `uv-cache`, và `covered` có một mục. Chỉ chọn luật dọn nhẹ, hoặc luật kia bị giữ lại, thì bước dọn nhẹ vẫn còn. `rules.rs` (`no_two_rules_overlap`) phải qua với cả bộ luật.
+- [x] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. **Bước 4:** Test qua, bộ kiểm tra. Hai commit: `feat(core): let a partial cleaning share the folder of a full one` và `feat: add a rule for unused uv cache entries`.
 
 ### Task 15: Thử xoá thật trên máy dùng một lần
 

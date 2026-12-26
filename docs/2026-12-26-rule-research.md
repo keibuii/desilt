@@ -1,6 +1,6 @@
 # Nghiên cứu luật dọn rác mới (macOS)
 
-Ngày 2026-12-26. Bổ sung cho mục 6 của [thiết kế](2026-12-26-desilt-design.md). Đây là đề xuất, chưa có luật nào trong tài liệu này được viết thành code.
+Ngày 2026-12-26. Bổ sung cho mục 6 của [thiết kế](2026-12-26-desilt-design.md). **Trạng thái:** đợt một (mục 2) và `uv cache prune` đã viết thành code cùng ngày. Các phần còn lại vẫn là đề xuất.
 
 ## 1. Kết luận
 
@@ -31,7 +31,7 @@ Mọi luật mới bắt đầu với `verified = "pending"`: hiện trong `scan
 - **Cargo git** chứa bản sao Git, nên luật phải khai báo `allow_git`. Nếu repo gốc trên mạng đã bị xoá thì không tải lại được, vì vậy xếp vào REBUILD.
 - **Gradle:** không bao giờ dọn cả `~/.gradle`. Ở đó còn `gradle.properties` (thường có mật khẩu, khoá ký), `init.d` và `jdks`. Tài liệu Gradle không nói thẳng "xoá tay cả `caches` được", chỉ xoá mẫu [`build-cache-*`](https://docs.gradle.org/current/userguide/build_cache_performance.html). Vì vậy cần thử kỹ trên máy ảo, và phải chặn khi Gradle daemon đang chạy.
 - **Xcode:** câu của Apple nói về một dự án cụ thể khi gặp lỗi, không phải lời khuyên dọn định kỳ. Không đụng `Archives` nằm ngay bên cạnh. Trong DerivedData có bản sao Git của các gói, nên cũng cần `allow_git`.
-- **Go:** file trong module cache là chỉ đọc nên phải dùng lệnh của Go. Biến `GOFLAGS` của người dùng có thể thêm cờ khác vào lệnh, nên phải đặt nó thành rỗng khi chạy, kèm `GOENV=off` để Go không đọc tiếp file cấu hình. `go clean -cache` giữ lại dữ liệu fuzz, nên khi có dữ liệu đó thì mục này chỉ hiển thị (đã xem trong [mã nguồn](https://github.com/golang/go/blob/master/src/cmd/go/internal/clean/clean.go)).
+- **Go:** file trong module cache là chỉ đọc nên phải dùng lệnh của Go. Biến `GOFLAGS` của người dùng có thể thêm cờ khác vào lệnh, nên khi chạy phải tắt file cấu hình (`GOENV=off`) và đặt `GOFLAGS` thành một cờ vô hại (`-n=false`). Để rỗng thì Go vẫn đọc tiếp `$GOROOT/go.env`. `go clean -cache` giữ lại dữ liệu fuzz, nên khi có dữ liệu đó thì mục này chỉ hiển thị (đã xem trong [mã nguồn](https://github.com/golang/go/blob/master/src/cmd/go/internal/clean/clean.go)).
 
 **uv:** luật `uv-cache` xoá cả cache bằng `uv cache clean`. [Tài liệu uv](https://docs.astral.sh/uv/concepts/cache/) có `uv cache prune`, chỉ bỏ phần không còn dùng và "safe to run periodically". Đề xuất thêm nó thành luật riêng, để luật cũ cho ai muốn xoá hết. Nhược điểm: không biết trước sẽ lấy lại được bao nhiêu, giống pnpm. Nó vẫn thuộc nhóm REBUILD: theo [mã nguồn](https://github.com/astral-sh/uv/blob/main/crates/uv-cache/src/lib.rs), nó xoá cả môi trường của `uvx` và các gói mà trong cache không còn gì trỏ tới.
 
