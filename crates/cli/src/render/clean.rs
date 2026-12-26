@@ -207,21 +207,50 @@ pub fn outcomes(out: &mut dyn Write, report: &Report<'_>, layout: &Layout<'_>) -
     for outcome in &report.cleaned.outcomes {
         not_done(out, outcome, report.survey, layout)?;
     }
-    let done = report
-        .cleaned
-        .outcomes
-        .iter()
-        .filter(|o| o.status == Status::Done);
-    let done = done.count();
+    let done = report.cleaned.outcomes.iter();
+    let done = done.filter(|o| o.status == Status::Done).count();
+    let all = report.cleaned.outcomes.len();
+    writeln!(out, "Done: {done} of {all} folders.")?;
+    in_the_trash(out, report)?;
+    freed(out, report)?;
+    space(out, report, layout.snapshots)
+}
+
+/// The steps that move to the Trash and ended as `wanted` says.
+fn any_trash_step(report: &Report<'_>, wanted: impl Fn(&Status) -> bool) -> bool {
+    let steps = report.cleaned.outcomes.iter().zip(&report.cleaned.in_trash);
+    steps
+        .into_iter()
+        .any(|(outcome, &in_trash)| in_trash && wanted(&outcome.status))
+}
+
+/// What is in the Trash still takes its room, so it is counted apart from what is gone.
+fn in_the_trash(out: &mut dyn Write, report: &Report<'_>) -> io::Result<()> {
+    if any_trash_step(report, |status| *status == Status::Done) {
+        let (total, _) = done_total(report, true);
+        writeln!(out, "Moved to the Trash: at least {total}")?;
+        writeln!(out, "Empty the Trash to get this space back.")?;
+    }
+    if any_trash_step(report, |status| matches!(status, Status::Failed(_))) {
+        writeln!(out, "What was moved, if anything, is in the Trash.")?;
+    }
+    Ok(())
+}
+
+/// What was expected from the steps that deleted or cleaned, when one of them was done.
+fn freed(out: &mut dyn Write, report: &Report<'_>) -> io::Result<()> {
+    let steps = report.cleaned.outcomes.iter().zip(&report.cleaned.in_trash);
+    let is_gone =
+        |(outcome, in_trash): (&Outcome, &bool)| outcome.status == Status::Done && !in_trash;
+    if !steps.into_iter().any(is_gone) {
+        return Ok(());
+    }
+    let (total, unknown) = done_total(report, false);
+    let rest = not_counted(unknown);
     writeln!(
         out,
-        "Done: {done} of {} folders.",
-        report.cleaned.outcomes.len()
-    )?;
-    if done > 0 {
-        expected(out, report)?;
-    }
-    space(out, report, layout.snapshots)
+        "Expected to be freed by deleting and cleaning: at least {total}{rest}"
+    )
 }
 
 fn not_done(
@@ -262,32 +291,33 @@ fn failure(error: &PortError) -> String {
     }
 }
 
-/// Measured at the scan, and merged, as folders can share data that only removing both
-/// frees.
-fn expected(out: &mut dyn Write, report: &Report<'_>) -> io::Result<()> {
+/// What the done steps of one kind were expected to free, as measured at the scan, and whether
+/// some of them are known only to a tool. Merged, as folders can share data that only removing
+/// both frees.
+fn done_total(report: &Report<'_>, in_trash: bool) -> (Bytes, bool) {
     let mut usage = Usage::default();
     let mut unknown = false;
-    for (item, target) in done_targets(report) {
+    for (item, target) in done_targets(report, in_trash) {
         if item.keeps_a_part() {
             unknown = true;
         } else {
             usage.merge(&target.usage);
         }
     }
-    let total = usage.reclaimable().at_least;
-    let rest = not_counted(unknown);
-    writeln!(
-        out,
-        "Expected from the steps that were done: at least {total}{rest}"
-    )
+    (usage.reclaimable().at_least, unknown)
 }
 
-fn done_targets<'a>(report: &'a Report<'_>) -> impl Iterator<Item = (&'a Item, &'a Target)> {
+fn done_targets<'a>(
+    report: &'a Report<'_>,
+    in_trash: bool,
+) -> impl Iterator<Item = (&'a Item, &'a Target)> {
     let items = report.survey.items.iter();
     let targets = items.flat_map(|item| item.targets.iter().map(move |target| (item, target)));
-    targets.filter(|(item, target)| {
-        report.cleaned.outcomes.iter().any(|outcome| {
-            outcome.status == Status::Done
+    targets.filter(move |(item, target)| {
+        let steps = report.cleaned.outcomes.iter().zip(&report.cleaned.in_trash);
+        steps.into_iter().any(|(outcome, &trashed)| {
+            trashed == in_trash
+                && outcome.status == Status::Done
                 && outcome.rule == item.rule.id
                 && outcome.target.as_path() == target.path.as_path()
         })
@@ -296,12 +326,9 @@ fn done_targets<'a>(report: &'a Report<'_>) -> impl Iterator<Item = (&'a Item, &
 
 /// What was moved to the Trash still takes its room, so then nothing is measured.
 fn space(out: &mut dyn Write, report: &Report<'_>, snapshots: bool) -> io::Result<()> {
-    let is_touched = |outcome: &Outcome| !matches!(outcome.status, Status::Skipped(_));
-    let steps = report.cleaned.outcomes.iter().zip(&report.cleaned.in_trash);
-    if steps.clone().any(|(o, &trash)| trash && is_touched(o)) {
-        return writeln!(out, "Empty the Trash to get this space back.");
-    }
-    if !report.cleaned.outcomes.iter().any(is_touched) {
+    let is_touched = |status: &Status| !matches!(status, Status::Skipped(_));
+    let mut statuses = report.cleaned.outcomes.iter().map(|o| &o.status);
+    if any_trash_step(report, is_touched) || !statuses.any(is_touched) {
         return Ok(());
     }
     let Some((before, after)) = report.cleaned.free else {
@@ -390,18 +417,37 @@ mod tests {
         String::from_utf8(out).unwrap()
     }
 
-    #[test]
-    fn says_to_empty_the_trash_and_measures_nothing() {
-        for status in [Status::Done, Status::Failed(PortError::Denied)] {
-            let told = told(status, true, false);
+    const WHAT_WAS_MOVED: &str = "What was moved, if anything, is in the Trash.\n";
 
-            assert!(told.ends_with(EMPTY_THE_TRASH), "{told}");
+    #[test]
+    fn says_to_empty_the_trash_only_when_something_surely_went_there() {
+        let done = told(Status::Done, true, false);
+        let in_order = format!("Moved to the Trash: at least 0 B\n{EMPTY_THE_TRASH}");
+        assert!(done.ends_with(&in_order), "{done}");
+        assert!(!done.contains("Expected"), "{done}");
+
+        let failed = told(Status::Failed(PortError::Denied), true, false);
+        assert!(failed.ends_with(WHAT_WAS_MOVED), "{failed}");
+        assert!(!failed.contains("Empty the Trash"), "{failed}");
+
+        let skipped = Status::Skipped(Hold::Refused(Refusal::Protected));
+        let skipped = told(skipped, true, false);
+        assert!(!skipped.contains("Trash"), "{skipped}");
+
+        for told in [done, failed, skipped] {
             assert!(!told.contains("Free space"), "{told}");
         }
-        let skipped = Status::Skipped(Hold::Refused(Refusal::Protected));
-        let told = told(skipped, true, false);
-        assert!(!told.contains("Trash"), "{told}");
-        assert!(!told.contains("Free space"), "{told}");
+    }
+
+    #[test]
+    fn counts_what_was_deleted_apart_from_what_is_in_the_trash() {
+        let done = told(Status::Done, false, false);
+
+        assert!(
+            done.contains("Expected to be freed by deleting and cleaning: at least 0 B\n"),
+            "{done}"
+        );
+        assert!(!done.contains("Trash"), "{done}");
     }
 
     #[test]

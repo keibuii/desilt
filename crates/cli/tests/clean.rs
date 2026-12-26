@@ -308,7 +308,7 @@ mod tests {
         let ran = unasked(&fake, vec![cargo_rule()], &["--yes", "--permanent"]);
 
         ran.exits_with(0);
-        ran.says("Expected from the steps that were done: at least 3 MB");
+        ran.says("Expected to be freed by deleting and cleaning: at least 3 MB");
         ran.says("Free space");
         ran.says("other programs change it too");
         ran.never_says("Trash");
@@ -342,7 +342,7 @@ mod tests {
         ));
         assert!(is_there(&fake, ".cargo/registry/src/index/a/lib.rs"));
         assert!(!is_there(&fake, CRATE));
-        ran.says("Expected from the steps that were done: at least 2 MB");
+        ran.says("Expected to be freed by deleting and cleaning: at least 2 MB");
     }
 
     #[test]
