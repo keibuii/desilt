@@ -36,6 +36,7 @@ desilt/
 │   │   ├── rule/               kiểu của luật, phép kiểm tra, đọc TOML
 │   │   ├── guard.rs            chốt chặn an toàn
 │   │   ├── usage.rs            tính "at least" và "likely"
+│   │   ├── checks.rs           các câu hỏi quyết định có được xoá không, dùng chung cho survey và clean
 │   │   ├── survey.rs           use case: khảo sát
 │   │   ├── plan.rs             biến lựa chọn thành kế hoạch
 │   │   ├── clean.rs            use case: thực hiện kế hoạch
