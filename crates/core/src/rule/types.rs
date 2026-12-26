@@ -1,8 +1,8 @@
 //! What a rule is made of, and the only commands one may name.
 
 /// A tool that may report and clean its own cache, with the only arguments it may get. A tool
-/// with several caches has one entry for each, and a rule matches the entry that has both its
-/// `ask` and its `clean`.
+/// with several caches, or several ways to clean one, has one entry for each, and a rule
+/// matches the entry that has both its `ask` and its `clean`.
 #[derive(Debug, Clone, Copy)]
 pub struct OwnerTool {
     pub program: &'static str,
@@ -19,7 +19,7 @@ pub struct OwnerTool {
 }
 
 /// Everything a rule can make this program execute. A rule file cannot extend it.
-pub const OWNER_TOOLS: [OwnerTool; 6] = [
+pub const OWNER_TOOLS: [OwnerTool; 7] = [
     OwnerTool {
         program: "uv",
         ask: &["cache", "dir"],
@@ -27,6 +27,15 @@ pub const OWNER_TOOLS: [OwnerTool; 6] = [
         precheck: Some(Precheck::UvLinkModeNotSymlink),
         subdir: None,
         partial: false,
+        folders: &["{home}/.cache/uv"],
+    },
+    OwnerTool {
+        program: "uv",
+        ask: &["cache", "dir"],
+        clean: &["cache", "prune"],
+        precheck: Some(Precheck::UvLinkModeNotSymlink),
+        subdir: None,
+        partial: true,
         folders: &["{home}/.cache/uv"],
     },
     OwnerTool {

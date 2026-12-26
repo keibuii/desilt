@@ -10,7 +10,8 @@ use desilt_core::rule::Precheck;
 
 use super::port_error;
 
-/// The link mode under which what uv installs keeps pointing into its cache.
+/// The link mode under which what uv installs keeps pointing into its cache, so that neither
+/// `uv cache clean` nor `uv cache prune` is safe.
 const SYMLINK: &str = "symlink";
 
 /// The checks, against what was read from the environment.

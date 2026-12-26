@@ -184,7 +184,7 @@ fn check_partial(required: bool, declared: bool) -> Result<(), RuleError> {
     if declared == required {
         return Ok(());
     }
-    let reason = format!("must be `partial = {required}` for this tool");
+    let reason = format!("must be `partial = {required}` for this command");
     Err(refuse("action.command.partial", reason))
 }
 
@@ -360,7 +360,11 @@ mod tests {
             "npm" => rule,
             "uv" => {
                 let rule = changed(&rule, NPM_SUBDIR, "");
-                changed(&rule, "[safety]\n", &format!("[safety]\n{UV_PRECHECK}"))
+                let rule = changed(&rule, "[safety]\n", &format!("[safety]\n{UV_PRECHECK}"));
+                if clean.contains("prune") {
+                    return changed(&rule, "partial = false", "partial = true");
+                }
+                rule
             }
             "pnpm" => {
                 let rule = changed(&rule, NPM_SUBDIR, "");
@@ -378,6 +382,7 @@ mod tests {
     fn accepts_the_commands_of_every_tool() {
         let tools = [
             ("uv", "cache dir", "cache clean"),
+            ("uv", "cache dir", "cache prune"),
             ("npm", "config get cache", "cache clean --force"),
             ("pip3", "cache dir", "cache purge"),
             ("pnpm", "store path", "store prune"),
@@ -519,15 +524,17 @@ mod tests {
 
     #[test]
     fn a_command_rule_declares_the_precheck_of_its_tool() {
-        let uv = command_rule("uv", "cache dir", "cache clean");
-        let rule = parse("npm-cache", &uv).unwrap();
-        assert_eq!(rule.safety.precheck, Some(Precheck::UvLinkModeNotSymlink));
+        for clean in ["cache clean", "cache prune"] {
+            let uv = command_rule("uv", "cache dir", clean);
+            let rule = parse("npm-cache", &uv).unwrap();
+            assert_eq!(rule.safety.precheck, Some(Precheck::UvLinkModeNotSymlink));
 
-        let without = changed(&uv, UV_PRECHECK, "");
-        let message = parse("npm-cache", &without).unwrap_err().to_string();
-        assert!(message.contains("safety.precheck"), "{message}");
-        let line = "add `precheck = \"uv-link-mode-not-symlink\"`";
-        assert!(message.contains(line), "{message}");
+            let without = changed(&uv, UV_PRECHECK, "");
+            let message = parse("npm-cache", &without).unwrap_err().to_string();
+            assert!(message.contains("safety.precheck"), "{message}");
+            let line = "add `precheck = \"uv-link-mode-not-symlink\"`";
+            assert!(message.contains(line), "{message}");
+        }
 
         for (program, ask, clean) in [
             ("npm", "config get cache", "cache clean --force"),
@@ -580,6 +587,16 @@ mod tests {
             let message = outcome.expect_err(to).to_string();
             assert!(message.contains(field), "{from:?} -> {to:?}: {message}");
         }
+    }
+
+    // One program may clean all of one cache and only a part of the same one.
+    #[test]
+    fn each_command_of_uv_states_its_own_partial() {
+        let unused = command_rule("uv", "cache dir", "cache prune");
+        let whole = changed(&unused, "partial = true", "partial = false");
+        let message = parse("npm-cache", &whole).unwrap_err().to_string();
+        let line = "must be `partial = true` for this command";
+        assert!(message.contains(line), "{message}");
     }
 
     #[test]

@@ -1,0 +1,20 @@
+id = "uv-cache-unused"
+os = "macos"
+tier = "rebuild"
+action.command = { program = "uv", args = ["cache", "prune"], partial = true }
+location.ask = { program = "uv", args = ["cache", "dir"] }
+
+# REBUILD, though uv calls what it removes unused: that takes in the environments of `uvx`, and
+# packages that a project installed with `link-mode = symlink` in its own settings still uses.
+[safety]
+running = ["uv", "uvx"]
+precheck = "uv-link-mode-not-symlink"
+
+[text]
+name = "uv unused cache entries"
+recreated_by = "uv makes the environments of its tools again when you run them"
+cost = "The next uvx run takes longer and may need a network connection"
+
+[evidence]
+source = "https://docs.astral.sh/uv/concepts/cache/"
+verified = "pending"
