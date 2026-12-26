@@ -1,15 +1,16 @@
 //! Looks for build folders below a folder, and lists what is in one. Reads names and kinds only,
 //! never what is in a file.
 
-use std::fs::{self, DirEntry, Metadata};
+use std::fs::{self, File, OpenOptions};
 use std::io;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use desilt_core::evidence::is_candidate;
 use desilt_core::ports::{FoundFolders, Named, NamedKind, PortError, ProjectFinder};
 use desilt_core::rule::FolderSigns;
 
+use super::bulk::{Entry, EntryKind, read_folder};
 use super::crawl::crawl;
 use super::meter::{MacMeter, reads_as_resource_fork};
 use super::port_error;
@@ -29,10 +30,11 @@ impl Default for MacProjects {
 
 impl ProjectFinder for MacProjects {
     fn find(&self, root: &Path, signs: &[FolderSigns]) -> Result<FoundFolders, PortError> {
-        let (root, metadata) = real_folder(root)?;
+        let root = spelled_anew(root);
+        let (_, device) = open_folder(&root).map_err(port_error)?;
         let search = Search {
             root: &root,
-            device: metadata.dev(),
+            device,
             signs,
         };
         let visit = |folder: &Path, gathered: &mut Gathered, subfolders: &mut Vec<PathBuf>| {
@@ -42,55 +44,71 @@ impl ProjectFinder for MacProjects {
     }
 
     fn entries(&self, dir: &Path) -> Result<Vec<Named>, PortError> {
-        let (dir, _) = real_folder(dir)?;
-        list(&dir).map_err(port_error)
+        let (folder, _) = open_folder(&spelled_anew(dir)).map_err(port_error)?;
+        Reader::default().list(&folder)
     }
 }
 
-/// The folder at `path`, which may not be a link. The path is spelled anew first, as the system
-/// follows a link that has a `/` after it.
-fn real_folder(path: &Path) -> Result<(PathBuf, Metadata), PortError> {
-    let path: PathBuf = path.components().collect();
-    let metadata = fs::symlink_metadata(&path).map_err(port_error)?;
-    if !metadata.is_dir() {
-        let text = format!("`{}` is not a folder", path.display());
-        return Err(PortError::Other(text));
-    }
-    Ok((path, metadata))
+/// The path without a `/` at its end, after which the system would follow a link.
+fn spelled_anew(path: &Path) -> PathBuf {
+    path.components().collect()
 }
 
-/// What is directly in `dir`. A listing with a gap is an error, as what is missing from it could
-/// be the very thing that counts.
-fn list(dir: &Path) -> io::Result<Vec<Named>> {
-    let read = |entry: io::Result<DirEntry>| {
-        let entry = entry?;
-        let kind = entry.file_type()?;
-        let kind = if kind.is_dir() {
-            NamedKind::Folder
-        } else if kind.is_file() {
-            NamedKind::File
-        } else {
-            NamedKind::Other
-        };
-        Ok(Named {
-            name: entry.file_name(),
-            kind,
-        })
+/// Opens a folder, through no link in any part of its path, and says which volume it is on.
+fn open_folder(path: &Path) -> io::Result<(File, u64)> {
+    let flags = libc::O_DIRECTORY | libc::O_NOFOLLOW_ANY | libc::O_CLOEXEC;
+    let folder = OpenOptions::new()
+        .read(true)
+        .custom_flags(flags)
+        .open(path)?;
+    let device = folder.metadata()?.dev();
+    Ok((folder, device))
+}
+
+/// What one thread reads folders with, kept from one folder to the next.
+#[derive(Default)]
+struct Reader {
+    buffer: Vec<u8>,
+    entries: Vec<Entry>,
+}
+
+impl Reader {
+    /// What is directly in `folder`, which must not have been read from yet. A listing with a
+    /// gap is an error, as what is missing from it could be the very thing that counts.
+    fn list(&mut self, folder: &File) -> Result<Vec<Named>, PortError> {
+        read_folder(folder, &mut self.buffer, &mut self.entries)?;
+        self.entries.drain(..).map(named).collect()
+    }
+}
+
+fn named(entry: Entry) -> Result<Named, PortError> {
+    let kind = match entry.kind {
+        EntryKind::Folder => NamedKind::Folder,
+        EntryKind::File => NamedKind::File,
+        EntryKind::Other => NamedKind::Other,
+        EntryKind::Unreadable => {
+            let text = "an entry of a folder could not be read";
+            return Err(PortError::Other(text.to_owned()));
+        }
     };
-    fs::read_dir(dir)?.map(read).collect()
+    Ok(Named {
+        name: entry.name,
+        kind,
+    })
 }
 
 /// What one thread has found so far.
 #[derive(Default)]
 struct Gathered {
     found: FoundFolders,
+    reader: Reader,
     /// Why the root could not be listed.
     failed: Option<PortError>,
 }
 
 fn total(gathered: Vec<Gathered>) -> Result<FoundFolders, PortError> {
     let mut total = FoundFolders::default();
-    for Gathered { found, failed } in gathered {
+    for Gathered { found, failed, .. } in gathered {
         if let Some(error) = failed {
             return Err(error);
         }
@@ -111,13 +129,33 @@ struct Search<'a> {
 
 impl Search<'_> {
     fn visit(&self, folder: &Path, gathered: &mut Gathered, subfolders: &mut Vec<PathBuf>) {
-        match list(folder) {
-            Ok(entries) => {
+        match self.look_into(folder, &mut gathered.reader) {
+            Ok(Some(entries)) => {
                 subfolders.extend(self.take_in(folder, &entries, &mut gathered.found));
             }
-            Err(error) if folder == self.root => gathered.failed = Some(port_error(error)),
+            Ok(None) if folder == self.root => {
+                let text = "the folder to search is on another volume now";
+                gathered.failed = Some(PortError::Other(text.to_owned()));
+            }
+            // Another volume is left alone.
+            Ok(None) => {}
+            Err(error) if folder == self.root => gathered.failed = Some(error),
             Err(error) => count_failure(folder, &error, &mut gathered.found),
         }
+    }
+
+    /// What is in `folder`, or `None` when it is on another volume. The volume is that of the
+    /// folder that was opened and is read, whatever its path leads to by now.
+    fn look_into(
+        &self,
+        folder: &Path,
+        reader: &mut Reader,
+    ) -> Result<Option<Vec<Named>>, PortError> {
+        let (opened, device) = open_folder(folder).map_err(port_error)?;
+        if device != self.device {
+            return Ok(None);
+        }
+        reader.list(&opened).map(Some)
     }
 
     /// Reports the subfolders that a rule is about, and returns the others, to be visited.
@@ -125,25 +163,23 @@ impl Search<'_> {
         let mut others = Vec::new();
         for entry in entries.iter().filter(|entry| may_be_searched(entry)) {
             let path = folder.join(&entry.name);
-            if !self.is_on_the_volume(&path, found) {
-                continue;
-            }
             let is_about = |signs: &FolderSigns| is_candidate(signs, &entry.name, folder, entries);
-            if self.signs.iter().any(is_about) {
-                found.folders.push(path);
-            } else {
+            if !self.signs.iter().any(is_about) {
                 others.push(path);
+            } else if self.is_on_the_volume(&path, found) {
+                found.folders.push(path);
             }
         }
         others
     }
 
-    /// Whether `path` is still a folder, on the volume of the root. Asked before it is read.
+    /// Whether `path` is still a folder, on the volume of the root. Asked of a folder that is
+    /// reported and so never opened.
     fn is_on_the_volume(&self, path: &Path, found: &mut FoundFolders) -> bool {
         match fs::symlink_metadata(path) {
             Ok(metadata) => metadata.is_dir() && metadata.dev() == self.device,
             Err(error) => {
-                count_failure(path, &error, found);
+                count_failure(path, &port_error(error), found);
                 false
             }
         }
@@ -157,8 +193,8 @@ fn may_be_searched(entry: &Named) -> bool {
 }
 
 /// One that vanished since its name was read holds nothing to find.
-fn count_failure(path: &Path, error: &io::Error, found: &mut FoundFolders) {
-    let vanished = error.kind() == io::ErrorKind::NotFound && !reads_as_resource_fork(path);
+fn count_failure(path: &Path, error: &PortError, found: &mut FoundFolders) {
+    let vanished = *error == PortError::NotFound && !reads_as_resource_fork(path);
     if !vanished {
         found.unreadable += 1;
     }
@@ -176,7 +212,7 @@ mod tests {
 
     /// A folder `code` to search, with room beside it, all the test's own.
     struct Fixture {
-        temp: TempDir,
+        _temp: TempDir,
         root: PathBuf,
     }
 
@@ -185,7 +221,7 @@ mod tests {
             let temp = tempfile::tempdir().unwrap();
             let root = fs::canonicalize(temp.path()).unwrap().join("code");
             fs::create_dir(&root).unwrap();
-            Fixture { temp, root }
+            Fixture { _temp: temp, root }
         }
 
         /// A path below the root, or beside it for one starting with `..`.
@@ -362,7 +398,7 @@ mod tests {
     fn says_what_is_wrong_with_the_root() {
         let fixture = Fixture::new();
         fixture.file("file");
-        let link = fixture.temp.path().join("link");
+        let link = fixture.root.with_file_name("link");
         symlink(&fixture.root, &link).unwrap();
 
         let missing = fixture.root.join("missing");
@@ -408,7 +444,7 @@ mod tests {
     fn lists_no_link_and_nothing_but_a_folder() {
         let fixture = Fixture::new();
         fixture.file("file");
-        let link = fixture.temp.path().join("link");
+        let link = fixture.root.with_file_name("link");
         symlink(&fixture.root, &link).unwrap();
 
         let missing = fixture.root.join("missing");
@@ -421,5 +457,82 @@ mod tests {
         let closed = entries(&fixture.root);
         set_mode(&fixture.root, 0o700);
         assert_eq!(closed, Err(PortError::Denied));
+    }
+
+    #[test]
+    fn lists_nothing_through_a_link() {
+        let fixture = Fixture::new();
+        fixture.folder("real/inside");
+        symlink(fixture.root.join("real"), fixture.root.join("linked")).unwrap();
+
+        let answer = entries(&fixture.root.join("linked/inside"));
+
+        assert!(matches!(answer, Err(PortError::Other(_))), "{answer:?}");
+    }
+
+    /// One visit of `folder`, as a thread of a search of the root makes it.
+    fn visit(fixture: &Fixture, device: u64, folder: &Path) -> (Gathered, Vec<PathBuf>) {
+        let signs = [beside("node_modules", "package.json")];
+        let search = Search {
+            root: &fixture.root,
+            device,
+            signs: &signs,
+        };
+        let (mut gathered, mut subfolders) = (Gathered::default(), Vec::new());
+        search.visit(folder, &mut gathered, &mut subfolders);
+        (gathered, subfolders)
+    }
+
+    fn device(fixture: &Fixture) -> u64 {
+        fs::metadata(&fixture.root).unwrap().dev()
+    }
+
+    #[test]
+    fn a_visit_reads_nothing_on_another_volume() {
+        let fixture = Fixture::new();
+        fixture.package("app");
+        fixture.folder("app/src");
+        let other = device(&fixture) + 1;
+
+        let (gathered, subfolders) = visit(&fixture, other, &fixture.root.join("app"));
+
+        assert_eq!(gathered.found, FoundFolders::default());
+        assert_eq!(gathered.failed, None);
+        assert!(subfolders.is_empty(), "{subfolders:?}");
+        // For the root itself there is no search to go on with.
+        let (gathered, _) = visit(&fixture, other, &fixture.root);
+        assert!(gathered.failed.is_some());
+    }
+
+    #[test]
+    fn a_visit_of_a_folder_that_vanished_counts_nothing() {
+        let fixture = Fixture::new();
+
+        let (gathered, subfolders) = visit(&fixture, device(&fixture), &fixture.root.join("gone"));
+
+        assert_eq!(gathered.found, FoundFolders::default());
+        assert_eq!(gathered.failed, None);
+        assert!(subfolders.is_empty());
+    }
+
+    #[test]
+    fn a_visit_does_not_read_through_a_parent_that_became_a_link() {
+        let fixture = Fixture::new();
+        fixture.package("../outside/app");
+        fixture.folder("../outside/app/src");
+        symlink(
+            fixture.root.with_file_name("outside"),
+            fixture.root.join("a"),
+        )
+        .unwrap();
+
+        let (gathered, subfolders) = visit(&fixture, device(&fixture), &fixture.root.join("a/app"));
+
+        let expected = FoundFolders {
+            folders: Vec::new(),
+            unreadable: 1,
+        };
+        assert_eq!(gathered.found, expected);
+        assert!(subfolders.is_empty(), "{subfolders:?}");
     }
 }

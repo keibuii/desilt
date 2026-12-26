@@ -34,7 +34,7 @@ pub struct Entry {
     pub kind: EntryKind,
     /// Zero when the system did not say. For a mount point it is the device below it.
     pub device: u64,
-    /// `None` when the entry is not a file, or the system did not say enough about it.
+    /// `None` for a folder, or when the system did not say enough about the entry.
     pub record: Option<FileRecord>,
 }
 
@@ -42,8 +42,10 @@ pub struct Entry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryKind {
     Folder,
-    /// Also a symlink, a socket and anything else that holds no entries.
+    /// A regular file.
     File,
+    /// A symlink, a socket and anything else that is neither, and holds no entries.
+    Other,
     /// What it is, or how much a file holds, could not be read.
     Unreadable,
 }
@@ -274,7 +276,7 @@ fn read_contents(
             record => (EntryKind::File, record),
         }),
         Some(other) if TYPES_WITHOUT_DATA.contains(&other) => {
-            Ok((EntryKind::File, file_record(fields, returned)?))
+            Ok((EntryKind::Other, file_record(fields, returned)?))
         }
         // No type, or one that does not say whether it is a folder with anything in it.
         Some(_) | None => Ok((EntryKind::Unreadable, None)),
@@ -607,7 +609,7 @@ mod tests {
             let entry = of_type(vtype);
             assert_eq!(
                 (entry.kind, entry.record),
-                (EntryKind::File, None),
+                (EntryKind::Other, None),
                 "{vtype}"
             );
         }

@@ -116,7 +116,8 @@ fn take_in(folder: &Path, scanner: &mut Scanner, subfolders: &mut Vec<PathBuf>) 
     for entry in entries.drain(..) {
         match entry.kind {
             EntryKind::Folder => subfolders.push(folder.join(entry.name)),
-            EntryKind::File => {
+            // A link and its like may take room of their own.
+            EntryKind::File | EntryKind::Other => {
                 if let Some(record) = entry.record {
                     found.usage.add(&record);
                 }
