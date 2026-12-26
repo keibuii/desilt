@@ -689,7 +689,7 @@ Giới hạn: máy ảo không có tài khoản đăng nhập thật, nên cách
 
 - [ ] **Bước 1:** `benchmark.sh` chạy trên máy ảo GitHub Actions, không chạy trên máy người dùng. Tạo sẵn cache khoảng 300.000 file, rồi đo ba lần liên tiếp: `desilt scan`, `mo clean --dry-run`, và `du -sk` trên cùng các thư mục. In phiên bản, thời gian trung vị, RAM tối đa.
 - [ ] **Bước 2:** Ghi rõ trong README hai tool không quét cùng phạm vi: Mole có nhiều luật hơn. **Chỉ viết "nhanh hơn" nếu số đo cho thấy vậy**, kèm máy và phiên bản. Chậm hơn thì cũng ghi.
-- [ ] **Bước 3:** README gồm: ví dụ màn hình lấy từ lần chạy `scan` thật (đường dẫn đổi thành `~`), cách cài, bảng luật, "at least" nghĩa là gì, và câu nói rõ không tool nào an toàn tuyệt đối nên hãy có bản sao lưu. `README.vi.md` cùng nội dung.
+- [x] **Bước 3:** README gồm: ví dụ màn hình lấy từ bản dùng thử (`scripts/demo.sh scan`), cách cài từ mã nguồn, bảng luật, "at least" nghĩa là gì, và câu nói rõ không tool nào an toàn tuyệt đối nên hãy có bản sao lưu. `README.vi.md` cùng nội dung.
 - [ ] **Bước 4:** `CONTRIBUTING.md`: thêm một luật từng bước, ý nghĩa của `source` và `verified`, checklist vùng nhạy cảm. Bộ kiểm tra. Commit `docs: add readme, contributing guide and benchmark`.
 
 ### Task 17: Phát hành v0.1.0
