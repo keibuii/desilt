@@ -74,7 +74,7 @@ const ERRORS_WAIT: Duration = Duration::from_millis(500);
 /// The most characters of an error line that are shown.
 const LINE_LIMIT: usize = 200;
 /// How `npm` starts the lines it ends every failure with. They are about its own log, which
-/// [`QUIET`] sends nowhere, and would hide why it failed. From `exitErrorMessage` in its
+/// [`QUIET`] sends nowhere, and say nothing of the failure. From `exitErrorMessage` in its
 /// `lib/npm.js`.
 const NPM_CLOSING: [&str; 3] = [
     "Log files were not written",
@@ -207,7 +207,7 @@ impl Tools {
         if status.success() {
             return Ok(());
         }
-        let reason = last_line(&errors).unwrap_or_else(|| status.to_string());
+        let reason = error_line(&errors).unwrap_or_else(|| status.to_string());
         Err(failure(program, reason))
     }
 
@@ -320,16 +320,29 @@ fn keep_the_end(mut stderr: ChildStderr, kept: &Mutex<Vec<u8>>) {
     }
 }
 
-/// The last line of `errors` that says something, fit to be shown in a sentence.
-fn last_line(errors: &[u8]) -> Option<String> {
+/// The line of `errors` that says why the tool failed, fit to be shown in a sentence. It is
+/// the last one that says something, except for `npm`: that ends with advice, such as to run it
+/// as root, so its first error line is taken.
+fn error_line(errors: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(errors);
-    let lines = text.split(['\n', '\r']).map(plain);
-    let line = lines
-        // Nothing but the path of a log comes after the first of them.
-        .take_while(|line| !closes_a_failure_of_npm(line))
-        // `npm` also writes lines that hold nothing but its mark.
-        .filter(|line| !line.is_empty() && said_by_npm(line) != Some(""))
-        .last()?;
+    let lines: Vec<String> = text
+        .split(['\n', '\r'])
+        // A full buffer may begin in the middle of a line.
+        .skip(usize::from(errors.len() >= ERRORS_KEPT))
+        .map(plain)
+        .collect();
+    let line = if lines.iter().any(|line| said_by_npm(line).is_some()) {
+        lines
+            .iter()
+            // Nothing but the path of a log comes after the first of them.
+            .take_while(|line| !closes_a_failure_of_npm(line))
+            .find(|line| said_by_npm(line).is_some_and(|said| !said.is_empty()))?
+    } else {
+        let warns = |line: &str| line.starts_with("npm warn") || line.starts_with("npm WARN");
+        lines
+            .iter()
+            .rfind(|line| !line.is_empty() && !warns(line))?
+    };
     let mut shown: String = line.chars().take(LINE_LIMIT).collect();
     if shown.len() < line.len() {
         shown.push_str("...");
@@ -1235,6 +1248,22 @@ npm error   sudo chown -R 501:20 "/Users/u/.npm"
 npm error Log files were not written due to an error writing to the directory: /dev/null
 npm error You can rerun the command with `--loglevel=verbose` to see the logs in your terminal"#;
 
+    /// The same error for a folder outside the cache, whose advice ends by naming root.
+    const NPM_DENIED_ELSEWHERE: &str = r#"npm error code EACCES
+npm error syscall open
+npm error path /Users/u/project/package-lock.json
+npm error errno -13
+npm error Error: EACCES: permission denied, open '/Users/u/project/package-lock.json'
+npm error
+npm error The operation was rejected by your operating system.
+npm error It is likely you do not have the permissions to access this file as the current user
+npm error
+npm error If you believe this might be a permissions issue, please double-check the
+npm error permissions of the file and its containing directories, or try running
+npm error the command again as root/Administrator.
+npm error Log files were not written due to an error writing to the directory: /dev/null
+npm error You can rerun the command with `--loglevel=verbose` to see the logs in your terminal"#;
+
     /// The same from an older `npm`, which marks its lines `ERR!` and names a log on a line of
     /// its own.
     const OLD_NPM_DENIED: &str = "npm ERR! code EACCES
@@ -1253,13 +1282,28 @@ npm ERR!     /Users/u/.npm/_logs/debug-0.log
     }
 
     #[test]
-    fn says_why_npm_failed_rather_than_how_it_ends_every_failure() {
-        let expected = failed(r#"npm error   sudo chown -R 501:20 "/Users/u/.npm""#);
-        assert_eq!(failed_with(NPM_DENIED), expected);
-        assert_eq!(failed_with(OLD_NPM_DENIED), failed("npm ERR! the cause"));
-        let limited = "npm error cause\n\
-                       npm error Log files were not written due to the config logs-max=0";
-        assert_eq!(failed_with(limited), failed("npm error cause"));
+    fn says_why_npm_failed_by_its_first_error_line() {
+        for errors in [NPM_DENIED, NPM_DENIED_ELSEWHERE] {
+            assert_eq!(failed_with(errors), failed("npm error code EACCES"));
+        }
+        assert_eq!(failed_with(OLD_NPM_DENIED), failed("npm ERR! code EACCES"));
+        let uncoded = "npm error\nnpm error Exit handler never called!\n\
+                       npm error This is an error with npm itself.";
+        assert_eq!(
+            failed_with(uncoded),
+            failed("npm error Exit handler never called!")
+        );
+    }
+
+    #[test]
+    fn passes_over_the_warnings_of_npm() {
+        let warning = "npm warn using --force Recommended protections disabled.";
+        let errors = format!("{warning}\n{NPM_DENIED}");
+        assert_eq!(failed_with(&errors), failed("npm error code EACCES"));
+        let older = "npm WARN using --force I sure hope you know what you are doing.";
+        for warnings in [warning, older] {
+            assert_eq!(failed_with(warnings), failed("exit status: 243"));
+        }
     }
 
     #[test]
@@ -1267,6 +1311,17 @@ npm ERR!     /Users/u/.npm/_logs/debug-0.log
         let closing: Vec<&str> = NPM_DENIED.lines().rev().take(2).collect();
         let only = format!("npm error\n{}\n{}", closing[1], closing[0]);
         assert_eq!(failed_with(&only), failed("exit status: 243"));
+        let closing = &OLD_NPM_DENIED[OLD_NPM_DENIED.find("npm ERR! A complete").unwrap()..];
+        assert_eq!(failed_with(closing), failed("exit status: 243"));
+    }
+
+    // Only the end of stderr is kept.
+    #[test]
+    fn does_not_show_half_a_line_as_a_whole_one() {
+        let long = "x".repeat(5000);
+        assert_eq!(failed_with(&long), failed("exit status: 243"));
+        let errors = format!("{long}\nwhole");
+        assert_eq!(failed_with(&errors), failed("whole"));
     }
 
     // Only npm's own lines are passed over.
