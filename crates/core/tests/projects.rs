@@ -82,6 +82,24 @@ known = ["classes/"]
         rule("other", folder, &again("other compile", "", TRIED))
     }
 
+    /// In the shape of a Python environment: nothing has to be beside it.
+    fn environment() -> ProjectRule {
+        let folder = r#"
+names = [".venv", "venv"]
+marks = ["pyvenv.cfg"]
+known = ["pyvenv.cfg", "bin/", "lib/"]
+"#;
+        let needs = "file = \"requirements.txt\"";
+        rule("environment", folder, &again("pip install", needs, TRIED))
+    }
+
+    /// In the shape of the packages of Node: no mark, and anything may be inside.
+    fn packages() -> ProjectRule {
+        let folder = "names = [\"node_modules\"]\nbeside = [[\"package.json\"]]";
+        let needs = "file = \"package-lock.json\"";
+        rule("packages", folder, &again("npm ci", needs, TRIED))
+    }
+
     fn file(name: &str) -> Named {
         Named {
             name: name.into(),
@@ -137,24 +155,39 @@ known = ["classes/"]
             site
         }
 
+        /// `app/<name>` under this rule, which holds `inside` and has `beside` next to it.
+        fn of(rule: ProjectRule, name: &str, beside: &[Named], inside: &[Named]) -> Site {
+            let mut site = Site::empty();
+            site.rules = vec![rule];
+            site.put(&app().join(name), beside, inside);
+            site
+        }
+
         /// Adds `<project>/build` with all evidence, in a repository of its own.
         fn add(&mut self, project: &str) -> PathBuf {
-            let (parent, build) = (code(project), code(project).join("build"));
-            self.find(&build);
-            let disk = &mut self.fakes.disk;
-            let beside = vec![file("tool.toml"), file("tool.lock"), folder("build")];
-            disk.entries.insert(parent.clone(), Ok(beside));
-            let inside = vec![file(".tool"), folder("out"), file("state")];
-            disk.entries.insert(build.clone(), Ok(inside));
-            disk.facts.insert(build.clone(), Ok(facts(&build)));
-            let measured = Ok(measurement(1_000_000));
-            disk.measurements.insert(build.clone(), measured);
-            let repository = Ok(Some(parent.clone()));
-            disk.repositories.insert(build.clone(), repository);
-            disk.seen_by_git.insert(build.clone(), Ok(false));
-            self.fakes.system.used.insert(build.clone(), Ok(false));
-            self.fakes.system.working.insert(parent, Ok(false));
+            let build = code(project).join("build");
+            let beside = [file("tool.toml"), file("tool.lock"), folder("build")];
+            let inside = [file(".tool"), folder("out"), file("state")];
+            self.put(&build, &beside, &inside);
             build
+        }
+
+        /// Has `path` found. The folder around it is a repository, and nothing speaks against
+        /// removing it but what the names say.
+        fn put(&mut self, path: &Path, beside: &[Named], inside: &[Named]) {
+            self.find(path);
+            let (path, parent) = (path.to_owned(), path.parent().unwrap().to_owned());
+            let disk = &mut self.fakes.disk;
+            disk.entries.insert(parent.clone(), Ok(beside.to_vec()));
+            disk.entries.insert(path.clone(), Ok(inside.to_vec()));
+            disk.facts.insert(path.clone(), Ok(facts(&path)));
+            let measured = Ok(measurement(1_000_000));
+            disk.measurements.insert(path.clone(), measured);
+            let repository = Ok(Some(parent.clone()));
+            disk.repositories.insert(path.clone(), repository);
+            disk.seen_by_git.insert(path.clone(), Ok(false));
+            self.fakes.system.used.insert(path, Ok(false));
+            self.fakes.system.working.insert(parent, Ok(false));
         }
 
         fn find(&mut self, folder: &Path) {
@@ -453,6 +486,81 @@ known = ["classes/"]
 
             assert_eq!(is_measured, piece.step >= Step::Evidence, "piece {number}");
         }
+    }
+
+    // As when the disk spells the folder otherwise than the search did. Nothing else is
+    // prepared for the path that was found, so a question about it would panic.
+    #[test]
+    fn goes_by_the_path_that_was_approved_and_not_the_one_found() {
+        let mut site = Site::empty();
+        let approved = site.add("real");
+        let found = FoundFolders {
+            folders: vec![build()],
+            unreadable: 0,
+        };
+        site.fakes.disk.found.insert(ROOT.into(), Ok(found));
+        let facts = site.fakes.disk.facts.remove(&approved).unwrap();
+        site.fakes.disk.facts.insert(build(), facts);
+
+        let only = site.only();
+
+        assert_eq!((&only.path, only.hold), (&approved, None));
+        assert_eq!(only.target.unwrap().path.as_path(), approved);
+        let (project, just_it) = (code("real"), vec![approved.clone()]);
+        let expected = [
+            Call::Find(ROOT.into()),
+            Call::Facts(build()),
+            Call::Measure(approved.clone()),
+            Call::Entries(project.clone()),
+            Call::Entries(approved.clone()),
+            Call::RepositoryOf(approved),
+            Call::SeesAny(project.clone(), just_it.clone()),
+            Call::AnyRunningFrom(just_it),
+            Call::AnyWorkingIn(vec!["tool-app".to_owned()], project),
+        ];
+        assert_eq!(site.fakes.calls(), expected);
+    }
+
+    #[test]
+    fn judges_an_environment_that_needs_nothing_beside_it() {
+        let inside = [file("pyvenv.cfg"), folder("bin"), folder("lib")];
+        let ready = || Site::of(environment(), "venv", &[file("requirements.txt")], &inside);
+        let venv = app().join("venv");
+        assert_eq!(ready().only().hold, None);
+        assert_eq!(ready().only().rule, environment());
+
+        let mut unmarked = ready();
+        unmarked.lose(&venv, "pyvenv.cfg");
+        assert_eq!(unmarked.only().hold, Some(Hold::NoMark));
+
+        let mut mixed = ready();
+        mixed.listing(&venv).push(folder("samples"));
+        assert_eq!(mixed.only().hold, foreign("samples"));
+
+        let mut unrecorded = ready();
+        unrecorded.lose(&app(), "requirements.txt");
+        assert_eq!(unrecorded.only().hold, Some(Hold::NoRecord));
+    }
+
+    #[test]
+    fn judges_packages_by_what_is_beside_them_alone() {
+        let beside = [file("package.json"), file("package-lock.json")];
+        let ready = |inside: &[Named]| Site::of(packages(), "node_modules", &beside, inside);
+        for inside in [
+            vec![],
+            vec![folder("left-pad"), file("notes.txt"), link("x")],
+        ] {
+            let found = ready(&inside).only();
+            assert_eq!((found.rule, found.hold), (packages(), None), "{inside:?}");
+        }
+
+        let mut unrecorded = ready(&[]);
+        unrecorded.lose(&app(), "package-lock.json");
+        assert_eq!(unrecorded.only().hold, Some(Hold::NoRecord));
+
+        let mut of_nobody = ready(&[]);
+        of_nobody.lose(&app(), "package.json");
+        assert!(of_nobody.folders().is_empty());
     }
 
     #[test]
@@ -973,6 +1081,32 @@ known = ["classes/"]
             assert_eq!(found, Some(RootProblem::InBuildFolder), "{root:?}");
         }
         assert!(searched(&site).is_empty());
+    }
+
+    // One rule asks for nothing beside its folder, and the other for no mark in it.
+    #[test]
+    fn does_not_search_in_an_environment_or_in_packages() {
+        let marked = [file("pyvenv.cfg"), folder("lib")];
+        let mut environment = Site::of(environment(), "venv", &[], &marked);
+        let of_node = [file("package.json")];
+        let mut packages = Site::of(packages(), "node_modules", &of_node, &[]);
+        let in_it = |folder: &str| {
+            let roots = ["", "/lib", "/lib/deep"];
+            roots.map(|below| format!("{ROOT}/app/{folder}{below}"))
+        };
+        let in_build_folder = Some(RootProblem::InBuildFolder);
+        for root in in_it("venv") {
+            assert_eq!(problem(&mut environment, &root), in_build_folder, "{root}");
+        }
+        for root in in_it("node_modules") {
+            assert_eq!(problem(&mut packages, &root), in_build_folder, "{root}");
+        }
+
+        environment.lose(&app().join("venv"), "pyvenv.cfg");
+        assert_eq!(problem(&mut environment, "/Users/u/code/app/venv"), None);
+        packages.lose(&app(), "package.json");
+        let root = "/Users/u/code/app/node_modules";
+        assert_eq!(problem(&mut packages, root), None);
     }
 
     #[test]

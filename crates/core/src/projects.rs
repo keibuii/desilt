@@ -71,8 +71,9 @@ pub enum RootProblem {
     InBuildFolder,
 }
 
-/// Looks for build folders in the project roots of `policy`. The error names the root that
-/// cannot be searched.
+/// Looks for build folders in the project roots of `policy`. Every one of them must have passed
+/// [`check_project_root`](crate::guard::check_project_root): this does not ask again. The error
+/// names the root that cannot be searched.
 pub fn survey(
     rules: &[ProjectRule],
     policy: &Policy,

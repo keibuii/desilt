@@ -53,7 +53,7 @@ pub enum Refusal {
     OutsideHome,
     Protected,
     NotACacheFolder,
-    /// Not inside a folder that the user named for its projects.
+    /// Not inside a folder that the user named for its projects, or in a cache there.
     OutsideProjects,
     Symlink,
     OtherVolume,
@@ -162,9 +162,12 @@ pub fn check_project_root(facts: &PathFacts, policy: &Policy) -> Result<(), Refu
 
 /// Decides whether the folder the facts describe may be removed as a build folder. That it is
 /// one takes evidence, which this does not look for.
+///
+/// What [`approve`] takes for a cache is never one, whatever folder the user named. So no path
+/// is approved as both, and [`clear`] refuses every one that is approved here.
 pub fn approve_build_folder(facts: PathFacts, policy: &Policy) -> Result<ApprovedPath, Refusal> {
     check_reach(&facts.path, policy)?;
-    if !is_in_project(&facts.path, policy) {
+    if !is_in_project(&facts.path, policy) || is_in_cache(&facts.path, policy) {
         return Err(Refusal::OutsideProjects);
     }
     check_itself(&facts, policy)?;
@@ -656,6 +659,27 @@ mod tests {
         }
     }
 
+    // Named are folders around the caches, a cache itself and a folder in one.
+    #[test]
+    fn refuses_a_build_folder_in_a_cache_whatever_folder_is_named() {
+        let caches = "/Users/u/Library/Caches";
+        let roots = ["/Users/u/.npm", "/Users/u/.cargo", caches, CACHE];
+        let policy = with_project_roots(&roots);
+        let refused = |path: &str| approve_build_folder(facts(path), &policy).err();
+        for path in [
+            CACHE,
+            "/Users/u/Library/Caches/X/app/target",
+            "/Users/u/.npm/_cacache",
+            "/Users/u/.npm/_cacache/app/node_modules",
+            "/Users/u/.cargo/registry/src/x/target",
+        ] {
+            assert_eq!(refused(path), Some(Refusal::OutsideProjects), "{path}");
+        }
+        for path in ["/Users/u/.npm/app/node_modules", "/Users/u/.cargo/registry"] {
+            assert_eq!(refused(path), None, "{path}");
+        }
+    }
+
     #[test]
     fn refuses_every_build_folder_when_no_project_root_is_named() {
         for path in [BUILD, CACHE] {
@@ -690,6 +714,17 @@ mod tests {
         let refused = Some(Refusal::NotACacheFolder);
         assert_eq!(refusal(facts(BUILD)), refused);
         assert_eq!(clear(&build, facts(BUILD), &policy()).err(), refused);
+
+        // Named around a cache: what lies beside it cannot be cleared, and what lies in it is
+        // no build folder.
+        let around = with_project_roots(&["/Users/u/.npm"]);
+        let beside = facts("/Users/u/.npm/app/node_modules");
+        let build = approve_build_folder(beside.clone(), &around)?;
+        assert_eq!(clear(&build, beside, &around).err(), refused);
+        let inside = facts("/Users/u/.npm/_cacache/node_modules");
+        let refused = approve_build_folder(inside.clone(), &around).err();
+        assert_eq!(refused, Some(Refusal::OutsideProjects));
+        assert_eq!(approve(inside, &around).err(), None);
 
         // An odd one takes nothing away from a cache either.
         for roots in [&[][..], &["", "/", "SourceCode", CACHE]] {
@@ -860,10 +895,12 @@ mod tests {
             let mut policy = policy_protecting_inside_a_cache_root();
             let without = approve(facts(&path), &policy).err();
             policy.project_roots = ["Library", "a b"].map(|name| policy.home.join(name)).into();
+            let as_a_cache = approve(facts(&path), &policy).err();
             if approve_build_folder(facts(&path), &policy).is_ok() {
                 prop_assert!(is_safe_to_approve_as_a_build_folder(&path, &policy), "{path}");
+                prop_assert!(as_a_cache.is_some(), "{path} is both");
             }
-            prop_assert_eq!(approve(facts(&path), &policy).err(), without, "{}", path);
+            prop_assert_eq!(as_a_cache, without, "{}", path);
         }
     }
 }
