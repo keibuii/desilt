@@ -169,13 +169,70 @@ mod tests {
         clean(fake, rules, arguments, &mut Script::default())
     }
 
-    /// The real rule of the Cargo registry, as if it had been tested.
+    /// A real rule, as if it had been tested.
+    fn tried(id: &str) -> Rule {
+        let mut tried = rule::find(&rule::embedded(), id).unwrap().clone();
+        tried.evidence.verified = Verified::On("test".to_owned());
+        tried
+    }
+
     fn cargo_rule() -> Rule {
-        let mut cargo = rule::find(&rule::embedded(), "cargo-registry")
-            .unwrap()
-            .clone();
-        cargo.evidence.verified = Verified::On("test".to_owned());
-        cargo
+        tried("cargo-registry")
+    }
+
+    /// A `uv` that names its cache in home, and only notes what it is told to clean.
+    fn with_uv() -> Fake {
+        let fake = Fake::new();
+        fake.file(".cache/uv/archive-v0/x", 1_000_000);
+        let body = "case \"$*\" in 'cache dir') echo \"$HOME/.cache/uv\";; \
+                    *) echo \"$*\" >> \"$HOME/told\";; esac";
+        fake.tool("uv", body);
+        fake
+    }
+
+    const BOTH_OF_UV: &str = "uv-cache,uv-cache-unused";
+
+    #[test]
+    fn a_plan_with_both_rules_of_uv_says_that_one_covers_the_other() {
+        let fake = with_uv();
+        let mut rules = vec![tried("uv-cache"), tried("uv-cache-unused")];
+        for _ in 0..2 {
+            let arguments = ["--only", BOTH_OF_UV, "--dry-run"];
+
+            let ran = unasked(&fake, rules.clone(), &arguments);
+
+            ran.exits_with(0);
+            let cache = fake.home.join(".cache/uv");
+            let uv = fake.bin.join("uv");
+            ran.says(&format!(
+                "  uv download cache: would free at least 1 MB\n    {}\n    \
+                 Covers: uv unused cache entries\n    runs: {} cache clean\n",
+                cache.display(),
+                uv.display()
+            ));
+            ran.says("In all: would free at least 1 MB\n");
+            ran.never_says("cache prune");
+            ran.never_says("not counting");
+            rules.reverse();
+        }
+    }
+
+    #[test]
+    fn cleaning_with_both_rules_of_uv_runs_only_the_full_one() {
+        let fake = with_uv();
+        let rules = vec![tried("uv-cache"), tried("uv-cache-unused")];
+        let arguments = ["--only", BOTH_OF_UV, "--yes", "--permanent"];
+
+        let ran = unasked(&fake, rules, &arguments);
+
+        ran.exits_with(0);
+        ran.says("    Covers: uv unused cache entries\n");
+        ran.says("Cleaned 1 of 1 folders.\n");
+        ran.says("Expected to be freed by deleting and cleaning: at least 1 MB\n");
+        ran.never_says("not counting");
+        ran.never_says("Not done");
+        let told = fs::read_to_string(fake.home.join("told")).unwrap();
+        assert_eq!(told, "cache clean\n");
     }
 
     /// A home with a file in each folder of the Cargo registry.

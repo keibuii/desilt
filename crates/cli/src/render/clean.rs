@@ -222,10 +222,23 @@ fn planned(
         let path = step.target.as_path().display().to_string();
         writeln!(out, "    {}", printable(&path))?;
     }
+    covers(out, item, view)?;
     if let Operation::Command(command) = &first.operation {
         runs(out, command, view.tools)?;
     }
     consequences(out, item)
+}
+
+/// Names each rule that has no step of its own, as the step of `item` cleans its folder.
+fn covers(out: &mut dyn Write, item: &Item, view: &PlanView<'_>) -> io::Result<()> {
+    let covered = view.plan.covered().iter();
+    for left_out in covered.filter(|covered| covered.by == item.rule.id) {
+        let mut items = view.survey.items.iter();
+        if let Some(other) = items.find(|other| other.rule.id == left_out.rule) {
+            writeln!(out, "    Covers: {}", printable(&other.rule.text.name))?;
+        }
+    }
+    Ok(())
 }
 
 fn runs(

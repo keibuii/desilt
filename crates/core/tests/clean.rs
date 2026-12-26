@@ -14,7 +14,7 @@ use desilt_core::survey::{Hold, Survey, survey};
 use desilt_core::usage::{Bytes, CloneInfo, FileRecord, Reclaimable, Usage};
 use support::{
     Call, Fakes, cache, facts, measurement, npm_rule, pnpm_rule, policy, trash_rule, unverified,
-    uv_rule,
+    uv_rule, uv_unused_rule,
 };
 
 /// What a test about cleaning has to hold for, whichever way the user chose.
@@ -613,4 +613,17 @@ fn one_failure_does_not_stop_the_rest() {
     assert_eq!(removals(&fakes), tried);
     let ended = |call: &&Call| matches!(call, Call::Finished(..));
     assert_eq!(logged(&fakes).iter().filter(ended).count(), 3);
+}
+
+#[test]
+fn both_rules_of_a_folder_clean_it_in_one_step() {
+    let rules = [uv_rule(), uv_unused_rule()];
+    let mut fakes = found(&rules[..1]);
+    fakes.answers_running(&rules[1], Ok(false));
+    let plan = planned(&fakes, &rules, Removal::Trash);
+
+    assert_eq!(run(&fakes, plan), [Status::Done]);
+
+    let full = Call::Run(command_of(&rules[0]), cache("uv-cache"));
+    assert_eq!(removals(&fakes), [full]);
 }

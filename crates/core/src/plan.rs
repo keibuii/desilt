@@ -52,6 +52,13 @@ pub struct Step {
     pub expected: Option<Reclaimable>,
 }
 
+/// A rule left out of a plan, as a step of another one cleans all of its folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Covered {
+    pub rule: RuleId,
+    pub by: RuleId,
+}
+
 /// Everything a cleaning will do, in order.
 ///
 /// Only [`build`] makes the steps, and no other crate can change them:
@@ -73,6 +80,7 @@ pub struct Step {
 /// ```
 pub struct Plan {
     pub(crate) steps: Vec<Step>,
+    covered: Vec<Covered>,
     /// What all steps free together. A step whose `expected` is `None` adds nothing to it.
     pub expected: Reclaimable,
 }
@@ -81,6 +89,11 @@ impl Plan {
     /// The steps, in the order they are carried out.
     pub fn steps(&self) -> &[Step] {
         &self.steps
+    }
+
+    /// The chosen rules that have no step of their own for a folder.
+    pub fn covered(&self) -> &[Covered] {
+        &self.covered
     }
 }
 
@@ -91,22 +104,43 @@ pub fn preselected(survey: &Survey) -> Vec<RuleId> {
 }
 
 /// One step for each folder of each chosen item, in the order of the survey. A held item is
-/// left out, chosen or not.
+/// left out, chosen or not. So is a partial cleaning of a folder that another chosen item
+/// cleans in full: the full one covers it, and may remove the folder before its turn.
 pub fn build(survey: &Survey, chosen: &[RuleId], removal: Removal) -> Plan {
     let is_planned = |item: &&Item| item.hold.is_none() && chosen.contains(&item.rule.id);
+    let planned: Vec<&Item> = survey.items.iter().filter(is_planned).collect();
     let mut steps = Vec::new();
+    let mut covered = Vec::new();
     // Merged before it is added up, as items can share data that only removing both frees.
     let mut usage = Usage::default();
-    for item in survey.items.iter().filter(is_planned) {
+    for &item in &planned {
         for target in &item.targets {
+            if let Some(by) = covering(&planned, item, target) {
+                covered.push(Covered {
+                    rule: item.rule.id.clone(),
+                    by: by.rule.id.clone(),
+                });
+                continue;
+            }
             usage.merge(&target.usage);
             steps.push(step(item, target, removal));
         }
     }
     Plan {
         steps,
+        covered,
         expected: usage.reclaimable(),
     }
+}
+
+/// The item of `planned` that cleans all of this folder, of which `item` cleans only a part.
+fn covering<'a>(planned: &[&'a Item], item: &Item, target: &Target) -> Option<&'a Item> {
+    if !item.keeps_a_part() {
+        return None;
+    }
+    let same = |other: &Target| other.path.as_path() == target.path.as_path();
+    let mut full = planned.iter().filter(|other| !other.keeps_a_part());
+    full.find(|other| other.targets.iter().any(same)).copied()
 }
 
 fn step(item: &Item, target: &Target, removal: Removal) -> Step {

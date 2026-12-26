@@ -320,7 +320,7 @@ fn overlaps(one: &Path, other: &Path) -> bool {
 
 /// Whether two rules that found the very same folder may both keep it: one program cleans it
 /// for both, and exactly one of them keeps a part. That one is not measured, so no file is
-/// counted twice.
+/// counted twice, and a plan with both has no step for it.
 fn may_share(one: &Rule, other: &Rule) -> bool {
     match (&one.action, &other.action) {
         (

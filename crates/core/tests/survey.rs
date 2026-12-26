@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use desilt_core::guard::{PathFacts, Refusal};
-use desilt_core::plan::{Operation, Removal, build};
+use desilt_core::plan::{Covered, Operation, Plan, Removal, Step, build};
 use desilt_core::ports::{DisplaySize, Measurement, PortError};
 use desilt_core::rule::{Location, Precheck, Rule, RuleId, Tier};
 use desilt_core::survey::{Hold, Item, Survey, Unrecognized, has_snapshots, survey};
@@ -682,26 +682,60 @@ fn a_folder_inside_a_shared_one_is_held_on_both_sides() {
     assert!(fakes.measured().is_empty());
 }
 
+/// What the plan for these chosen rules runs, and the plan itself.
+fn planned(survey: &Survey, chosen: &[Rule]) -> (Vec<String>, Plan) {
+    let chosen: Vec<RuleId> = chosen.iter().map(|rule| rule.id.clone()).collect();
+    let plan = build(survey, &chosen, Removal::Trash);
+    let command = |step: &Step| match &step.operation {
+        Operation::Command(command) => command.args.join(" "),
+        other => panic!("{other:?}"),
+    };
+    (plan.steps().iter().map(command).collect(), plan)
+}
+
 #[test]
-fn a_plan_with_both_rules_of_a_folder_counts_it_once() {
+fn a_plan_with_both_rules_of_a_folder_has_only_the_full_step() {
+    for reversed in [false, true] {
+        let (mut rules, fakes) = both_uv(&[cache("uv")]);
+        if reversed {
+            rules.reverse();
+        }
+        let (survey, _) = run(&fakes, &rules);
+
+        let (commands, plan) = planned(&survey, &rules);
+
+        assert_eq!(commands, ["cache clean"]);
+        assert_eq!(plan.expected.likely, Bytes(1_000_000));
+        let left_out = Covered {
+            rule: RuleId("uv-cache-unused".to_owned()),
+            by: RuleId("uv-cache".to_owned()),
+        };
+        assert_eq!(plan.covered(), [left_out]);
+    }
+}
+
+#[test]
+fn a_partial_cleaning_chosen_alone_keeps_its_step() {
     let (rules, fakes) = both_uv(&[cache("uv")]);
     let (survey, _) = run(&fakes, &rules);
-    let chosen: Vec<RuleId> = rules.iter().map(|rule| rule.id.clone()).collect();
 
-    let plan = build(&survey, &chosen, Removal::Trash);
+    let (commands, plan) = planned(&survey, &rules[1..]);
 
-    let commands: Vec<String> = plan
-        .steps()
-        .iter()
-        .map(|step| match &step.operation {
-            Operation::Command(command) => command.args.join(" "),
-            other => panic!("{other:?}"),
-        })
-        .collect();
-    assert_eq!(commands, ["cache clean", "cache prune"]);
-    assert_eq!(plan.expected, survey.items[0].usage().reclaimable());
-    assert_eq!(plan.expected.likely, Bytes(1_000_000));
-    assert_eq!(plan.steps()[1].expected, None);
+    assert_eq!(commands, ["cache prune"]);
+    assert_eq!(plan.steps()[0].expected, None);
+    assert!(plan.covered().is_empty());
+}
+
+#[test]
+fn a_held_full_cleaning_covers_nothing() {
+    let (rules, mut fakes) = both_uv(&[cache("uv")]);
+    fakes.answers_running(&rules[0], Ok(true));
+    let (survey, _) = run(&fakes, &rules);
+
+    let (commands, plan) = planned(&survey, &rules);
+
+    assert_eq!(commands, ["cache prune"]);
+    assert!(plan.covered().is_empty());
 }
 
 #[test]
