@@ -14,5 +14,7 @@ cost = "Pages load slower the first time"
 
 [evidence]
 # The page does not name Brave, which is built on Chromium and finds its cache in the same way.
+# The page says where the cache is. That it may go is Apple's rule for Library/Caches: an application
+# has to be able to make again what it keeps there.
 source = "https://chromium.googlesource.com/chromium/src/+/main/docs/user_data_dir.md"
 verified = "Brave Browser 159.1.101.68, macOS 26.7.3, 2026-12-26"

@@ -13,5 +13,7 @@ recreated_by = "Chrome fills it again as you browse"
 cost = "Pages load slower the first time"
 
 [evidence]
+# The page says where the cache is. That it may go is Apple's rule for Library/Caches: an application
+# has to be able to make again what it keeps there.
 source = "https://chromium.googlesource.com/chromium/src/+/main/docs/user_data_dir.md"
 verified = "Google Chrome 159.0.8154.59, macOS 26.7.3, 2026-12-26"
