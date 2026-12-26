@@ -1,8 +1,9 @@
 //! Keeps the log of removals: one JSON object on each line.
 
+use std::cell::Cell;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -16,14 +17,18 @@ use serde_json::{Value, json};
 const FILE_NAME: &str = "operations.jsonl";
 
 /// The log in one folder. Each event is one line, added at the end in one write, so that two
-/// runs at once do not mix their lines.
+/// runs at once do not mix their lines. A line that was cut, as a full disk does, is left to
+/// stand alone.
 pub struct FileJournal {
     file: File,
+    /// Whether the log may end inside a line, so that the next one needs a break first.
+    cut: Cell<bool>,
 }
 
 impl FileJournal {
     /// Opens the log in `folder`. Both are made when they are missing, the log readable by the
-    /// user alone. A link in the place of the log is refused.
+    /// user alone. Anything but a regular file in the place of the log is refused, a link
+    /// too. The folder may be a link.
     pub fn open(folder: &Path) -> Result<FileJournal, PortError> {
         let path = folder.join(FILE_NAME);
         let unusable = |error: io::Error| {
@@ -32,20 +37,43 @@ impl FileJournal {
         };
         fs::create_dir_all(folder).map_err(unusable)?;
         let file = OpenOptions::new()
+            // To see how it ends.
+            .read(true)
             .append(true)
             .create(true)
             .mode(0o600)
-            // A link could lead the log into any file of the user.
-            .custom_flags(libc::O_NOFOLLOW)
+            // A link could lead the log into any file of the user. A FIFO would be waited
+            // for, for ever.
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(&path)
             .map_err(unusable)?;
-        Ok(FileJournal { file })
+        let cut = Cell::new(ends_inside_a_line(&file).map_err(unusable)?);
+        Ok(FileJournal { file, cut })
     }
 
     fn append(&self, event: &Value) -> io::Result<()> {
-        let line = format!("{event}\n");
-        (&self.file).write_all(line.as_bytes())
+        let start = if self.cut.get() { "\n" } else { "" };
+        let line = format!("{start}{event}\n");
+        let written = (&self.file).write_all(line.as_bytes());
+        // A write that failed may have left a part of the line.
+        self.cut.set(written.is_err());
+        written
     }
+}
+
+/// Whether `file` ends in something else than a line break. Fails unless it is a regular
+/// file.
+fn ends_inside_a_line(file: &File) -> io::Result<bool> {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::Error::other("it is not a regular file"));
+    }
+    let Some(last) = metadata.len().checked_sub(1) else {
+        return Ok(false);
+    };
+    let mut byte = [0];
+    file.read_exact_at(&mut byte, last)?;
+    Ok(byte != *b"\n")
 }
 
 impl Journal for FileJournal {
@@ -134,8 +162,13 @@ mod tests {
     use std::fs::{self, Permissions};
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::sync::mpsc;
     use std::thread;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    use std::cell::Cell;
+    use std::fs::File;
 
     use desilt_core::clean::{Outcome, Status};
     use desilt_core::guard::Refusal;
@@ -352,5 +385,112 @@ mod tests {
         });
 
         assert_eq!(lines(&logs).len(), 400);
+    }
+
+    /// A log whose file can only be read, so that no line can be written.
+    fn unwritable(file: &Path) -> FileJournal {
+        FileJournal {
+            file: File::open(file).unwrap(),
+            cut: Cell::new(false),
+        }
+    }
+
+    // Nothing is removed when the line cannot be written, so this has to say so.
+    #[test]
+    fn says_when_a_step_cannot_be_logged() {
+        let home = Home::new();
+        let plan = home.plan(Removal::Trash);
+        let (temp, _logs) = folder();
+        let file = temp.path().join("log");
+        fs::write(&file, "").unwrap();
+        let journal = unwritable(&file);
+
+        let started = journal.started(&plan.steps()[0]);
+        journal.finished(&outcome(&plan.steps()[0], Status::Done));
+
+        let message = started.unwrap_err().to_string();
+        assert!(message.contains("cannot write the log"), "{message}");
+        assert_eq!(fs::read_to_string(file).unwrap(), "");
+    }
+
+    /// The lines of the log, as they are.
+    fn raw_lines(logs: &Path) -> Vec<String> {
+        let text = fs::read_to_string(logs.join("operations.jsonl")).unwrap();
+        text.lines().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn starts_a_new_line_after_one_that_was_cut() {
+        let home = Home::new();
+        let plan = home.plan(Removal::Trash);
+        let (_temp, logs) = folder();
+        fs::create_dir_all(&logs).unwrap();
+        fs::write(logs.join("operations.jsonl"), "{\"at\":1,\"ev").unwrap();
+        let journal = FileJournal::open(&logs).unwrap();
+
+        journal.started(&plan.steps()[0]).unwrap();
+        journal.started(&plan.steps()[0]).unwrap();
+
+        let written = raw_lines(&logs);
+        assert_eq!(written.len(), 3, "{written:?}");
+        assert_eq!(written[0], "{\"at\":1,\"ev");
+        for line in &written[1..] {
+            serde_json::from_str::<Value>(line).unwrap();
+        }
+    }
+
+    // A write that failed may have left a part of its line.
+    #[test]
+    fn starts_a_new_line_after_a_write_that_failed() {
+        let home = Home::new();
+        let plan = home.plan(Removal::Trash);
+        let (_temp, logs) = folder();
+        fs::create_dir_all(&logs).unwrap();
+        let file = logs.join("operations.jsonl");
+        fs::write(&file, "part").unwrap();
+        let mut journal = unwritable(&file);
+        journal.started(&plan.steps()[0]).unwrap_err();
+        journal.file = File::options().append(true).open(&file).unwrap();
+
+        journal.started(&plan.steps()[0]).unwrap();
+        journal.started(&plan.steps()[0]).unwrap();
+
+        let written = raw_lines(&logs);
+        assert_eq!(written.len(), 3, "{written:?}");
+        assert_eq!(written[0], "part");
+    }
+
+    #[expect(clippy::disallowed_methods, reason = "a test makes its own FIFO")]
+    fn make_fifo(path: &Path) {
+        let made = Command::new("/usr/bin/mkfifo").arg(path).status();
+        assert!(made.unwrap().success());
+    }
+
+    // Opening one for writing waits for a reader, for ever.
+    #[test]
+    fn refuses_a_fifo_in_the_place_of_the_log_at_once() {
+        let (_temp, logs) = folder();
+        fs::create_dir_all(&logs).unwrap();
+        make_fifo(&logs.join("operations.jsonl"));
+        let (sender, opened) = mpsc::channel();
+        thread::spawn(move || sender.send(FileJournal::open(&logs).map(drop)));
+
+        let opened = opened.recv_timeout(Duration::from_secs(5));
+
+        let message = opened.expect("still waiting").unwrap_err().to_string();
+        assert!(message.contains("not a regular file"), "{message}");
+    }
+
+    // A folder for logs that is kept elsewhere stays usable.
+    #[test]
+    fn opens_the_log_in_a_linked_folder() {
+        let (temp, _logs) = folder();
+        let real = temp.path().join("real");
+        fs::create_dir(&real).unwrap();
+        symlink(&real, temp.path().join("linked")).unwrap();
+
+        FileJournal::open(&temp.path().join("linked")).unwrap();
+
+        assert!(real.join("operations.jsonl").is_file());
     }
 }
