@@ -1,0 +1,220 @@
+//! What a search in the folders of the user's projects finds: the build folders there, and
+//! whether each may be selected.
+//!
+//! One missing, unclear or unreadable piece of evidence holds a folder. The first reason is
+//! reported, and what is held is asked nothing further: the guard, the size, the names in and
+//! around the folder, Git, the running programs. Only what the measuring saw inside is told
+//! last, when nothing else holds the folder.
+
+mod roots;
+
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::slice;
+use std::time::SystemTime;
+
+use crate::checks::{git_hold, inside_hold, project_hold, use_hold};
+use crate::evidence::{judge, rule_about};
+use crate::guard::{ApprovedPath, Policy, approve_build_folder};
+use crate::ports::{Measurement, PortError, ReadPorts};
+use crate::rule::{ProjectRule, Recipe};
+use crate::survey::{Hold, Target};
+use crate::usage::Bytes;
+
+/// A folder that a tool built in a project.
+#[derive(Debug, Clone)]
+pub struct BuildFolder {
+    pub rule: ProjectRule,
+    pub path: PathBuf,
+    /// `None` when the guard refused it, or it could not be measured.
+    pub target: Option<Target>,
+    /// How to make it again. A held folder may have one, for display: only `hold` decides
+    /// whether the folder may be selected.
+    pub recipe: Option<Recipe>,
+    /// The Git repository around it. Also `None` when the folder was held before anybody looked
+    /// for one, or that failed.
+    pub repository: Option<PathBuf>,
+    /// Only for display: see [`Measurement::last_changed`].
+    pub last_changed: Option<SystemTime>,
+    /// `None` when the user may select the folder.
+    pub hold: Option<Hold>,
+}
+
+impl BuildFolder {
+    fn at_least(&self) -> Bytes {
+        let target = self.target.as_ref();
+        target.map_or(Bytes(0), |target| target.usage.reclaimable().at_least)
+    }
+
+    /// Where a program that works on what this folder is built from would be.
+    fn project(&self) -> &Path {
+        let around = || self.path.parent().unwrap_or(&self.path);
+        self.repository.as_deref().unwrap_or_else(around)
+    }
+}
+
+/// The result of one search.
+#[derive(Debug, Clone)]
+pub struct ProjectSurvey {
+    /// The one that frees most first, then by path.
+    pub folders: Vec<BuildFolder>,
+    /// How many folders on the way could not be looked into.
+    pub unreadable: u64,
+}
+
+/// Why a folder that the user named cannot be searched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RootProblem {
+    Unreadable(PortError),
+    /// It is a build folder itself, or lies in one.
+    InBuildFolder,
+}
+
+/// Looks for build folders in the project roots of `policy`. The error names the root that
+/// cannot be searched.
+pub fn survey(
+    rules: &[ProjectRule],
+    policy: &Policy,
+    read: &ReadPorts<'_>,
+) -> Result<ProjectSurvey, (PathBuf, RootProblem)> {
+    let found = roots::search(rules, policy, read)?;
+    let inspect = |path: &PathBuf| inspect(path, rules, policy, read);
+    let mut inspected: Vec<Inspected> = found.folders.iter().filter_map(inspect).collect();
+    hold_by_git(&mut inspected, read);
+    hold_by_programs(&mut inspected, read);
+    let mut folders: Vec<_> = inspected.into_iter().map(Inspected::finish).collect();
+    folders.sort_by_cached_key(|folder| (Reverse(folder.at_least()), folder.path.clone()));
+    Ok(ProjectSurvey {
+        folders,
+        unreadable: found.unreadable,
+    })
+}
+
+/// A folder on its way through the questions.
+struct Inspected {
+    folder: BuildFolder,
+    /// Why what is inside forbids removing it. Told last.
+    inside: Option<Hold>,
+}
+
+impl Inspected {
+    fn finish(self) -> BuildFolder {
+        let Inspected { mut folder, inside } = self;
+        folder.hold = folder.hold.or(inside);
+        folder
+    }
+}
+
+/// Everything up to the names in and around the folder. `None` when it is gone, or no rule is
+/// about it any more.
+fn inspect(
+    path: &Path,
+    rules: &[ProjectRule],
+    policy: &Policy,
+    read: &ReadPorts<'_>,
+) -> Option<Inspected> {
+    let (path, found) = match approve_and_measure(path, policy, read) {
+        Ok(found) => found?,
+        Err(hold) => return Some(unmeasured(rule_about(rules, path, read)?, path, hold)),
+    };
+    let judged = judge(rules, path.as_path(), read)?;
+    let inside = inside_hold(&found);
+    let folder = BuildFolder {
+        rule: judged.rule.clone(),
+        path: path.as_path().to_owned(),
+        target: Some(Target {
+            path,
+            usage: found.usage,
+            unreadable: found.unreadable,
+        }),
+        recipe: judged.recipe.cloned(),
+        repository: None,
+        last_changed: found.last_changed,
+        hold: judged.hold,
+    };
+    Some(Inspected { folder, inside })
+}
+
+/// `None` when the folder is gone.
+fn approve_and_measure(
+    path: &Path,
+    policy: &Policy,
+    read: &ReadPorts<'_>,
+) -> Result<Option<(ApprovedPath, Measurement)>, Hold> {
+    let facts = match read.paths.facts(path) {
+        Err(PortError::NotFound) => return Ok(None),
+        facts => facts.map_err(Hold::Unreadable)?,
+    };
+    let path = approve_build_folder(facts, policy).map_err(Hold::Refused)?;
+    match read.meter.measure(&path) {
+        Err(PortError::NotFound) => Ok(None),
+        found => Ok(Some((path, found.map_err(Hold::Unreadable)?))),
+    }
+}
+
+/// A folder that the guard refused, or that could not be measured.
+fn unmeasured(rule: &ProjectRule, path: &Path, hold: Hold) -> Inspected {
+    let folder = BuildFolder {
+        rule: rule.clone(),
+        path: path.to_owned(),
+        target: None,
+        recipe: None,
+        repository: None,
+        last_changed: None,
+        hold: Some(hold),
+    };
+    Inspected {
+        folder,
+        inside: None,
+    }
+}
+
+/// The folders that nothing holds yet.
+fn unheld(inspected: &mut [Inspected]) -> impl Iterator<Item = &mut BuildFolder> {
+    let folders = inspected.iter_mut().map(|inspected| &mut inspected.folder);
+    folders.filter(|folder| folder.hold.is_none())
+}
+
+/// Finds the repository of each folder, and asks Git about all the folders in one together.
+fn hold_by_git(inspected: &mut [Inspected], read: &ReadPorts<'_>) {
+    let mut by_repository: BTreeMap<PathBuf, Vec<&mut BuildFolder>> = BTreeMap::new();
+    for folder in unheld(inspected) {
+        match read.git.repository_of(&folder.path) {
+            Ok(None) => {}
+            Ok(Some(repository)) => {
+                folder.repository = Some(repository.clone());
+                by_repository.entry(repository).or_default().push(folder);
+            }
+            Err(error) => folder.hold = Some(Hold::GitUnknown(error)),
+        }
+    }
+    for (repository, folders) in by_repository {
+        hold_each(folders, &|paths| git_hold(&repository, paths, read));
+    }
+}
+
+/// Asks whether a program uses a folder, or works in its project.
+fn hold_by_programs(inspected: &mut [Inspected], read: &ReadPorts<'_>) {
+    hold_each(unheld(inspected).collect(), &|paths| use_hold(paths, read));
+    for folder in unheld(inspected) {
+        folder.hold = project_hold(&folder.rule.running, folder.project(), read);
+    }
+}
+
+/// Asks about all folders at once. When that does not clear them, asks about each alone, so that
+/// only the ones with a fault of their own are held.
+fn hold_each(mut folders: Vec<&mut BuildFolder>, ask: &dyn Fn(&[PathBuf]) -> Option<Hold>) {
+    let paths: Vec<PathBuf> = folders.iter().map(|folder| folder.path.clone()).collect();
+    let together = ask(&paths);
+    if together.is_none() {
+        return;
+    }
+    if let [only] = folders.as_mut_slice() {
+        only.hold = together;
+        return;
+    }
+    for (folder, path) in folders.into_iter().zip(&paths) {
+        folder.hold = ask(slice::from_ref(path));
+    }
+}

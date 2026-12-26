@@ -178,7 +178,8 @@ pub struct Disk {
     pub entries: Answers<Vec<Named>>,
     /// The repository around a folder, by the folder.
     pub repositories: Answers<Option<PathBuf>>,
-    /// Whether Git sees a file, by the repository.
+    /// Whether Git sees a file in a folder, by the folder. An error about one folder is the
+    /// answer about all that are asked together.
     pub seen_by_git: Answers<bool>,
 }
 
@@ -186,11 +187,13 @@ pub struct Disk {
 pub struct System {
     /// Whether any of these names is running, by the names asked about.
     pub running: HashMap<Vec<String>, Result<bool, PortError>>,
-    /// Whether a program runs from inside any folder asked about.
-    pub in_use: Result<bool, PortError>,
+    /// Whether a program runs from inside a folder that `used` does not name. `None`, here and
+    /// below, makes the call unexpected.
+    pub in_use: Option<Result<bool, PortError>>,
+    /// Whether a program runs from inside a folder, by the folder.
+    pub used: Answers<bool>,
     /// Whether a program works in a project, by the project.
     pub working: Answers<bool>,
-    /// `None`, here and below, makes the call unexpected.
     pub precheck: Option<Result<bool, PortError>>,
     pub snapshots: Option<Result<bool, PortError>>,
     pub available: Option<Result<Bytes, PortError>>,
@@ -218,7 +221,8 @@ impl Fakes {
             disk,
             system: System {
                 running: HashMap::new(),
-                in_use: Ok(false),
+                in_use: Some(Ok(false)),
+                used: HashMap::new(),
                 working: HashMap::new(),
                 precheck: None,
                 snapshots: Some(Ok(false)),
@@ -322,6 +326,17 @@ fn answer<T: Clone>(answers: &Answers<T>, path: &Path, call: &str) -> Result<T, 
     answer.clone()
 }
 
+/// Whether one of the folders is, unless nobody can tell about one of them.
+fn any(
+    folders: &[PathBuf],
+    is: impl Fn(&Path) -> Result<bool, PortError>,
+) -> Result<bool, PortError> {
+    let answers = folders.iter().map(|folder| is(folder));
+    answers
+        .collect::<Result<Vec<_>, _>>()
+        .map(|all| all.contains(&true))
+}
+
 impl PathInspector for Fakes {
     fn facts(&self, path: &Path) -> Result<PathFacts, PortError> {
         self.record(Call::Facts(path.to_owned()));
@@ -364,7 +379,9 @@ impl Git for Fakes {
 
     fn sees_any(&self, repository: &Path, folders: &[PathBuf]) -> Result<bool, PortError> {
         self.record(Call::SeesAny(repository.to_owned(), folders.to_vec()));
-        answer(&self.disk.seen_by_git, repository, "sees_any")
+        any(folders, |folder| {
+            answer(&self.disk.seen_by_git, folder, "sees_any")
+        })
     }
 }
 
@@ -392,7 +409,10 @@ impl RunningApps for Fakes {
 
     fn any_running_from(&self, folders: &[PathBuf]) -> Result<bool, PortError> {
         self.record(Call::AnyRunningFrom(folders.to_vec()));
-        self.system.in_use.clone()
+        any(folders, |folder| match &self.system.in_use {
+            Some(others) if !self.system.used.contains_key(folder) => others.clone(),
+            _ => answer(&self.system.used, folder, "any_running_from"),
+        })
     }
 
     fn any_working_in(&self, names: &[String], project: &Path) -> Result<bool, PortError> {

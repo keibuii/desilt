@@ -98,6 +98,12 @@ fn reason(hold: &Hold) -> &'static str {
         Hold::NotVerified => "not_verified",
         Hold::ToolMissing(_) => "tool_missing",
         Hold::ToolFailed(..) => "tool_failed",
+        Hold::NoMark => "no_mark",
+        Hold::Foreign(_) => "foreign_entry",
+        Hold::NoRecord => "no_record",
+        Hold::SeenByGit => "seen_by_git",
+        Hold::GitUnknown(_) => "git_unknown",
+        Hold::ProjectInUse => "project_in_use",
     }
 }
 
@@ -286,9 +292,47 @@ verified = "pending"
         ]
     }
 
+    /// The reasons that only a build folder in a project has.
+    fn of_a_build_folder() -> Vec<(Hold, &'static str, &'static str)> {
+        let unknown = |text: &str| Hold::GitUnknown(PortError::Other(text.to_owned()));
+        vec![
+            (
+                Hold::NoMark,
+                "skipped: nothing in it shows which tool made it",
+                "no_mark",
+            ),
+            (
+                Hold::Foreign("a\u{1b}[2J".to_owned()),
+                "skipped: it also holds `a\\u{1b}[2J`, which its tool is not known to make",
+                "foreign_entry",
+            ),
+            (
+                Hold::NoRecord,
+                "skipped: nothing beside it says what to install again",
+                "no_record",
+            ),
+            (
+                Hold::SeenByGit,
+                "skipped: Git does not ignore everything in it",
+                "seen_by_git",
+            ),
+            (
+                unknown("odd\u{1b}[2J"),
+                "skipped: Git could not say whether it ignores this: odd\\u{1b}[2J",
+                "git_unknown",
+            ),
+            (
+                Hold::ProjectInUse,
+                "skipped while a program works in its project",
+                "project_in_use",
+            ),
+        ]
+    }
+
     #[test]
     fn writes_every_hold_with_its_sentence_and_reason() {
-        for (hold, message, reason) in [others(), rule_wide(), refusals(), failures()].concat() {
+        let of_caches = [others(), rule_wide(), refusals(), failures()].concat();
+        for (hold, message, reason) in [of_caches, of_a_build_folder()].concat() {
             let expected = json!({ "reason": reason, "message": message });
             assert_eq!(held(hold.clone())["hold"], expected, "{hold:?}");
         }

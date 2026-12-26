@@ -38,8 +38,9 @@ pub struct Measurement {
     pub contains_git: bool,
     /// The newest time at which the folder itself, or a file or folder inside, was changed, as
     /// the disk says it. `None` when nothing said a time. Folders count, as tools such as pnpm
-    /// and uv copy files with the old times they had. Only to be shown to the user: it must
-    /// decide nothing about what may be removed.
+    /// and uv copy files with the old times they had. It can be older than the truth when
+    /// something inside could not be read, and it leaves out other volumes. Only to be shown to
+    /// the user: it must decide nothing about what may be removed.
     pub last_changed: Option<SystemTime>,
 }
 

@@ -143,6 +143,12 @@ fn reason(hold: &Hold) -> String {
         Hold::NotVerified => "not_verified".to_owned(),
         Hold::ToolMissing(tool) => format!("tool_missing: {tool}"),
         Hold::ToolFailed(tool, error) => format!("tool_failed: {tool}: {error}"),
+        Hold::NoMark => "no_mark".to_owned(),
+        Hold::Foreign(name) => format!("foreign_entry: {name}"),
+        Hold::NoRecord => "no_record".to_owned(),
+        Hold::SeenByGit => "seen_by_git".to_owned(),
+        Hold::GitUnknown(error) => format!("git_unknown: {error}"),
+        Hold::ProjectInUse => "project_in_use".to_owned(),
     }
 }
 
@@ -307,9 +313,35 @@ mod tests {
             let failed = Hold::PrecheckFailed(check);
             assert_eq!(super::reason(&failed), "precheck_failed");
         }
+        reasons.extend(of_a_build_folder().map(|(_, reason)| reason.to_owned()));
         reasons.sort();
         reasons.dedup();
-        assert_eq!(reasons.len(), holds.len());
+        assert_eq!(reasons.len(), holds.len() + of_a_build_folder().len());
+    }
+
+    /// The holds that only a build folder in a project has.
+    fn of_a_build_folder() -> [(Hold, &'static str); 6] {
+        [
+            (Hold::NoMark, "no_mark"),
+            (
+                Hold::Foreign("samples".to_owned()),
+                "foreign_entry: samples",
+            ),
+            (Hold::NoRecord, "no_record"),
+            (Hold::SeenByGit, "seen_by_git"),
+            (
+                Hold::GitUnknown(PortError::Denied),
+                "git_unknown: permission denied",
+            ),
+            (Hold::ProjectInUse, "project_in_use"),
+        ]
+    }
+
+    #[test]
+    fn says_why_a_build_folder_was_held() {
+        for (hold, expected) in of_a_build_folder() {
+            assert_eq!(super::reason(&hold), expected);
+        }
     }
 
     #[test]

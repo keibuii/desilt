@@ -1,22 +1,205 @@
-//! Judges what was read about a build folder. Never touches the disk itself.
+//! Judges by names whether a tool made a folder and can make it again. Never touches the disk
+//! itself.
+//!
+//! A name counts only with its case and for what it is on the disk: a link stands for nothing.
+//! When something is missing, unknown or cannot be read, the folder is held.
 
 use std::ffi::OsStr;
 use std::path::Path;
 
-use crate::ports::{Named, NamedKind};
-use crate::rule::{FolderSigns, Sign, SignKind, level_matches};
+use crate::ports::{Named, NamedKind, PortError, ReadPorts};
+use crate::rule::{
+    FolderSigns, Known, ProjectRule, Recipe, Sign, SignKind, Verified, level_matches,
+};
+use crate::survey::Hold;
+
+/// What Finder leaves in any folder that it shows.
+const LEFT_BY_FINDER: &str = ".DS_Store";
+
+/// What the names in and around a build folder say about it.
+pub(crate) struct Judged<'r> {
+    pub rule: &'r ProjectRule,
+    /// The way to make it again that counts. Next to [`Hold::NotVerified`], one that nobody has
+    /// tried but that would do, to be shown and not to be relied on.
+    pub recipe: Option<&'r Recipe>,
+    /// `None` when all of this evidence is there.
+    pub hold: Option<Hold>,
+}
+
+/// `None` when no rule is about the folder.
+pub(crate) fn judge<'r>(
+    rules: &'r [ProjectRule],
+    folder: &Path,
+    read: &ReadPorts<'_>,
+) -> Option<Judged<'r>> {
+    let Beside { about, listing } = look_beside(rules, folder, read)?;
+    let first = *about.first()?;
+    let listings = listing.and_then(|beside| Ok((beside, read.projects.entries(folder)?)));
+    let (beside, inside) = match listings {
+        Ok(listings) => listings,
+        Err(error) => return Some(held(first, Hold::Unreadable(error))),
+    };
+    let mut marked = about.into_iter();
+    let Some(rule) = marked.find(|rule| holds_a_mark(&rule.folder, &inside)) else {
+        return Some(held(first, Hold::NoMark));
+    };
+    let foreign = match find_foreign(&rule.folder, folder, &inside, read) {
+        Ok(foreign) => foreign.map(Hold::Foreign),
+        Err(error) => Some(Hold::Unreadable(error)),
+    };
+    Some(match foreign {
+        Some(hold) => held(rule, hold),
+        None => weigh_recipes(rule, &beside, &inside),
+    })
+}
+
+/// The rule to call a folder by when it is held before anything in it is looked at. `None` when
+/// no rule is about the folder.
+pub(crate) fn rule_about<'r>(
+    rules: &'r [ProjectRule],
+    folder: &Path,
+    read: &ReadPorts<'_>,
+) -> Option<&'r ProjectRule> {
+    let beside = look_beside(rules, folder, read)?;
+    beside.about.first().copied()
+}
+
+/// Whether a rule is about `folder`, and the folder has a mark of that rule's tool.
+pub(crate) fn is_build_folder(
+    rules: &[ProjectRule],
+    folder: &Path,
+    read: &ReadPorts<'_>,
+) -> Result<bool, PortError> {
+    let Some(Beside { about, listing }) = look_beside(rules, folder, read) else {
+        return Ok(false);
+    };
+    listing?;
+    if about.is_empty() {
+        return Ok(false);
+    }
+    let inside = read.projects.entries(folder)?;
+    let is_marked = |rule: &&ProjectRule| holds_a_mark(&rule.folder, &inside);
+    Ok(about.iter().any(is_marked))
+}
+
+/// What is beside a folder.
+struct Beside<'r> {
+    /// The rules that are about the folder, in their order. When the listing failed, all that
+    /// know its name.
+    about: Vec<&'r ProjectRule>,
+    listing: Result<Vec<Named>, PortError>,
+}
+
+/// `None`, without a look, when no rule knows the name of the folder.
+fn look_beside<'r>(
+    rules: &'r [ProjectRule],
+    folder: &Path,
+    read: &ReadPorts<'_>,
+) -> Option<Beside<'r>> {
+    let (name, parent) = (folder.file_name()?, folder.parent()?);
+    let knows_it = |rule: &&ProjectRule| is_called(&rule.folder, name);
+    let mut about: Vec<_> = rules.iter().filter(knows_it).collect();
+    if about.is_empty() {
+        return None;
+    }
+    let listing = read.projects.entries(parent);
+    if let Ok(beside) = &listing {
+        about.retain(|rule| is_candidate(&rule.folder, name, parent, beside));
+    }
+    Some(Beside { about, listing })
+}
+
+fn held(rule: &ProjectRule, hold: Hold) -> Judged<'_> {
+    Judged {
+        rule,
+        recipe: None,
+        hold: Some(hold),
+    }
+}
+
+/// The first entry of `folder`, in the order of their names, that its tool is not known to make.
+fn find_foreign(
+    signs: &FolderSigns,
+    folder: &Path,
+    inside: &[Named],
+    read: &ReadPorts<'_>,
+) -> Result<Option<String>, PortError> {
+    let Some(known) = &signs.known else {
+        return Ok(None);
+    };
+    let mut foreign = Vec::new();
+    for entry in inside.iter().filter(|entry| !is_known(known, entry)) {
+        if !is_known_by_content(known, folder, entry, read)? {
+            foreign.push(&entry.name);
+        }
+    }
+    let first = foreign.into_iter().min();
+    Ok(first.map(|name| name.to_string_lossy().into_owned()))
+}
+
+fn is_known(known: &Known, entry: &Named) -> bool {
+    is_file(entry, LEFT_BY_FINDER) || known.entries.iter().any(|sign| is_named_by(sign, entry))
+}
+
+/// Whether `entry` is a folder that directly holds something which only the tool puts there.
+fn is_known_by_content(
+    known: &Known,
+    folder: &Path,
+    entry: &Named,
+    read: &ReadPorts<'_>,
+) -> Result<bool, PortError> {
+    if entry.kind != NamedKind::Folder || known.folders_with.is_empty() {
+        return Ok(false);
+    }
+    let inside = read.projects.entries(&folder.join(&entry.name))?;
+    Ok(known
+        .folders_with
+        .iter()
+        .any(|sign| is_among(sign, &inside)))
+}
+
+/// Looks for a way to make the folder again. Only one that was tried counts.
+fn weigh_recipes<'r>(rule: &'r ProjectRule, beside: &[Named], inside: &[Named]) -> Judged<'r> {
+    let holds = |listing: &[Named], file: &Option<String>| {
+        let is_there = |name: &String| listing.iter().any(|named| is_file(named, name));
+        file.as_ref().is_none_or(is_there)
+    };
+    let recorded = |recipe: &&Recipe| holds(beside, &recipe.file);
+    let recorded: Vec<&Recipe> = rule.again.iter().filter(recorded).collect();
+    if recorded.is_empty() {
+        return held(rule, Hold::NoRecord);
+    }
+    let would_do = |recipe: &&Recipe| holds(inside, &recipe.mark);
+    let mut would_do = recorded.into_iter().filter(would_do);
+    let tried = would_do.clone().find(|recipe| was_tried(recipe));
+    Judged {
+        rule,
+        hold: tried.is_none().then_some(Hold::NotVerified),
+        recipe: tried.or_else(|| would_do.next()),
+    }
+}
+
+fn was_tried(recipe: &Recipe) -> bool {
+    match recipe.evidence.verified {
+        Verified::On(_) => true,
+        Verified::Pending => false,
+    }
+}
 
 /// Whether `signs` are about a folder called `name` in `parent`, which holds `beside`.
 pub fn is_candidate(signs: &FolderSigns, name: &OsStr, parent: &Path, beside: &[Named]) -> bool {
     let holds = |group: &Vec<Sign>| group.iter().any(|sign| is_beside(sign, parent, beside));
-    signs.names.iter().any(|known| is_spelled(known, name)) && signs.beside.iter().all(holds)
+    is_called(signs, name) && signs.beside.iter().all(holds)
+}
+
+fn is_called(signs: &FolderSigns, name: &OsStr) -> bool {
+    signs.names.iter().any(|known| is_spelled(known, name))
 }
 
 /// Whether a folder that holds `inside` has a mark of the tool that `signs` are about. A rule
 /// without marks asks for none.
 pub fn holds_a_mark(signs: &FolderSigns, inside: &[Named]) -> bool {
-    let is_inside = |mark: &Sign| inside.iter().any(|named| is_named_by(mark, named));
-    signs.marks.is_empty() || signs.marks.iter().any(is_inside)
+    signs.marks.is_empty() || signs.marks.iter().any(|mark| is_among(mark, inside))
 }
 
 /// Whether what `sign` asks for is in the listing of `parent`.
@@ -25,7 +208,16 @@ fn is_beside(sign: &Sign, parent: &Path, beside: &[Named]) -> bool {
         let name = parent.file_name();
         name.is_some_and(|name| name == within)
     });
-    is_within && beside.iter().any(|named| is_named_by(sign, named))
+    is_within && is_among(sign, beside)
+}
+
+/// Whether the listing has what `sign` asks for, whatever the folder that was listed is called.
+fn is_among(sign: &Sign, listing: &[Named]) -> bool {
+    listing.iter().any(|named| is_named_by(sign, named))
+}
+
+fn is_file(named: &Named, name: &str) -> bool {
+    named.kind == NamedKind::File && named.name == name
 }
 
 /// Whether `named` has the name and the kind that `sign` asks for. A link is neither of the

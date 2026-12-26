@@ -69,7 +69,7 @@ pub struct Recipe {
     /// The file beside the folder that says what to install. `None` when the project's own files
     /// do.
     pub file: Option<String>,
-    /// Has to be directly inside as well, where one file name serves two tools.
+    /// A file that has to be directly inside as well, where one file name serves two tools.
     pub mark: Option<String>,
     pub evidence: Evidence,
 }

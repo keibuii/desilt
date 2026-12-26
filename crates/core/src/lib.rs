@@ -9,6 +9,7 @@ pub mod evidence;
 pub mod guard;
 pub mod plan;
 pub mod ports;
+pub mod projects;
 pub mod rule;
 pub mod survey;
 pub mod usage;

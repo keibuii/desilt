@@ -459,7 +459,7 @@ fn skips_an_app_opened_after_the_scan() {
 fn skips_a_program_started_from_the_cache_after_the_scan() {
     for answer in [Ok(true), Err(PortError::Denied)] {
         for rule in [trash_rule("a"), npm_rule()] {
-            let change = |fakes: &mut Fakes| fakes.system.in_use = answer.clone();
+            let change = |fakes: &mut Fakes| fakes.system.in_use = Some(answer.clone());
             assert_skipped_early(rule, change, skipped(Hold::InUse));
         }
     }

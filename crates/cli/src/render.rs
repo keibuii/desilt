@@ -79,8 +79,24 @@ fn hold_message(hold: &Hold, item: &Item, rules: &[Rule]) -> String {
         },
         Hold::PrecheckFailed(check) => precheck_message(*check),
         Hold::NotVerified => "shown only: removing it has not been tested yet",
+        Hold::NoMark => "skipped: nothing in it shows which tool made it",
+        Hold::Foreign(name) => return foreign_message(name),
+        Hold::NoRecord => "skipped: nothing beside it says what to install again",
+        Hold::SeenByGit => "skipped: Git does not ignore everything in it",
+        Hold::GitUnknown(error) => return git_message(error),
+        Hold::ProjectInUse => "skipped while a program works in its project",
     };
     fixed.to_owned()
+}
+
+fn foreign_message(name: &str) -> String {
+    let name = printable(name);
+    format!("skipped: it also holds `{name}`, which its tool is not known to make")
+}
+
+fn git_message(error: &PortError) -> String {
+    let cause = printable(&error.to_string());
+    format!("skipped: Git could not say whether it ignores this: {cause}")
 }
 
 /// Each check has its own sentence, so that a new one cannot borrow another's.

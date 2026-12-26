@@ -1,9 +1,9 @@
-//! The questions that decide whether a cache may be removed. The survey asks them, and they
-//! are asked again right before a removal.
+//! The questions that decide whether a cache or a build folder may be removed. The survey asks
+//! them, and they are asked again right before a removal.
 //!
 //! When something is unknown, the answer counts against removal.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::guard::{ApprovedPath, Refusal};
 use crate::ports::{Measurement, PortError, ReadPorts};
@@ -35,6 +35,11 @@ pub(crate) fn content_hold(rule: &Rule, found: &Measurement) -> Option<Hold> {
     if !holds_by_content(rule) {
         return None;
     }
+    inside_hold(found)
+}
+
+/// Why what is inside forbids removing a folder that should hold no repository.
+pub(crate) fn inside_hold(found: &Measurement) -> Option<Hold> {
     if found.contains_git {
         return Some(Hold::Refused(Refusal::ContainsRepository));
     }
@@ -68,6 +73,30 @@ pub(crate) fn use_hold(folders: &[PathBuf], read: &ReadPorts<'_>) -> Option<Hold
     // Not knowing counts as in use.
     let in_use = read.apps.any_running_from(folders).unwrap_or(true);
     in_use.then_some(Hold::InUse)
+}
+
+/// Whether Git sees something in one of the build folders, which lie in `repository`.
+pub(crate) fn git_hold(
+    repository: &Path,
+    folders: &[PathBuf],
+    read: &ReadPorts<'_>,
+) -> Option<Hold> {
+    match read.git.sees_any(repository, folders) {
+        Ok(false) => None,
+        Ok(true) => Some(Hold::SeenByGit),
+        Err(error) => Some(Hold::GitUnknown(error)),
+    }
+}
+
+/// Whether one of these programs works in the project of a build folder.
+pub(crate) fn project_hold(
+    programs: &[String],
+    project: &Path,
+    read: &ReadPorts<'_>,
+) -> Option<Hold> {
+    // Not knowing counts as in use.
+    let in_use = read.apps.any_working_in(programs, project).unwrap_or(true);
+    in_use.then_some(Hold::ProjectInUse)
 }
 
 /// Why a cache that could not be located is held.

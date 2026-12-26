@@ -1,0 +1,1028 @@
+//! The survey of build folders against fake ports.
+
+#[expect(
+    dead_code,
+    reason = "the fakes for caches and cleaning are not used here"
+)]
+mod support;
+
+// Clippy allows `unwrap` in test helpers only inside an item marked like this.
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, SystemTime};
+
+    use super::support::{Call, Fakes, facts, measurement, policy};
+    use desilt_core::guard::{PathFacts, Policy, Refusal};
+    use desilt_core::ports::{FoundFolders, Measurement, Named, NamedKind, PortError};
+    use desilt_core::projects::{BuildFolder, ProjectSurvey, RootProblem, survey};
+    use desilt_core::rule::{ProjectRule, Verified, parse_project};
+    use desilt_core::survey::Hold;
+    use desilt_core::usage::Bytes;
+
+    const ROOT: &str = "/Users/u/code";
+
+    fn code(below: &str) -> PathBuf {
+        Path::new(ROOT).join(below)
+    }
+
+    fn rule(id: &str, folder: &str, again: &str) -> ProjectRule {
+        let text = format!(
+            r#"
+id = "{id}"
+
+[folder]
+{folder}
+
+[safety]
+running = ["{id}-app"]
+
+[text]
+name = "A build folder"
+made_by = "A tool"
+recreated_by = "It is built again"
+cost = "The next build takes longer"
+{again}
+"#
+        );
+        parse_project(id, &text).unwrap_or_else(|error| panic!("bad sample rule {id}: {error}"))
+    }
+
+    /// One `[[again]]` table. `needs` are its `file` and its `mark`.
+    fn again(command: &str, needs: &str, verified: &str) -> String {
+        format!(
+            "\n[[again]]\ncommand = \"{command}\"\n{needs}\nsource = \"https://example.com\"\n\
+             verified = \"{verified}\"\n"
+        )
+    }
+
+    const TRIED: &str = "Tool 1.0, macOS 27, 2026-12-27";
+
+    /// `build` beside `tool.toml`, which asks for every kind of evidence.
+    fn tool() -> ProjectRule {
+        let folder = r#"
+names = ["build"]
+beside = [["tool.toml"]]
+marks = [".tool"]
+known = [".tool", "state", "out/", "lib-*/"]
+known_folders_with = [".lock"]
+"#;
+        let needs = "file = \"tool.lock\"\nmark = \"state\"";
+        rule("tool", folder, &again("tool install", needs, TRIED))
+    }
+
+    /// Another tool that calls its folder `build`, beside `other.xml`.
+    fn other() -> ProjectRule {
+        let folder = r#"
+names = ["build"]
+beside = [["other.xml"]]
+marks = ["classes/"]
+known = ["classes/"]
+"#;
+        rule("other", folder, &again("other compile", "", TRIED))
+    }
+
+    fn file(name: &str) -> Named {
+        Named {
+            name: name.into(),
+            kind: NamedKind::File,
+        }
+    }
+
+    fn folder(name: &str) -> Named {
+        Named {
+            name: name.into(),
+            kind: NamedKind::Folder,
+        }
+    }
+
+    fn link(name: &str) -> Named {
+        Named {
+            name: name.into(),
+            kind: NamedKind::Other,
+        }
+    }
+
+    /// A Mac with projects in the only folder that the user named, and the rules to look with.
+    struct Site {
+        fakes: Fakes,
+        rules: Vec<ProjectRule>,
+        policy: Policy,
+    }
+
+    type Surveyed = Result<ProjectSurvey, (PathBuf, RootProblem)>;
+
+    impl Site {
+        /// Nothing is found, and a question that is not prepared for a folder panics.
+        fn empty() -> Site {
+            let mut fakes = Fakes::new();
+            fakes.system.in_use = None;
+            let policy = Policy {
+                project_roots: vec![PathBuf::from(ROOT)],
+                ..policy()
+            };
+            let nothing = Ok(FoundFolders::default());
+            fakes.disk.found.insert(PathBuf::from(ROOT), nothing);
+            Site {
+                fakes,
+                rules: vec![tool()],
+                policy,
+            }
+        }
+
+        /// `app/build`, for which all evidence is there.
+        fn ready() -> Site {
+            let mut site = Site::empty();
+            site.add("app");
+            site
+        }
+
+        /// Adds `<project>/build` with all evidence, in a repository of its own.
+        fn add(&mut self, project: &str) -> PathBuf {
+            let (parent, build) = (code(project), code(project).join("build"));
+            self.find(&build);
+            let disk = &mut self.fakes.disk;
+            let beside = vec![file("tool.toml"), file("tool.lock"), folder("build")];
+            disk.entries.insert(parent.clone(), Ok(beside));
+            let inside = vec![file(".tool"), folder("out"), file("state")];
+            disk.entries.insert(build.clone(), Ok(inside));
+            disk.facts.insert(build.clone(), Ok(facts(&build)));
+            let measured = Ok(measurement(1_000_000));
+            disk.measurements.insert(build.clone(), measured);
+            let repository = Ok(Some(parent.clone()));
+            disk.repositories.insert(build.clone(), repository);
+            disk.seen_by_git.insert(build.clone(), Ok(false));
+            self.fakes.system.used.insert(build.clone(), Ok(false));
+            self.fakes.system.working.insert(parent, Ok(false));
+            build
+        }
+
+        fn find(&mut self, folder: &Path) {
+            let found = self.fakes.disk.found.get_mut(Path::new(ROOT)).unwrap();
+            found.as_mut().unwrap().folders.push(folder.to_owned());
+        }
+
+        fn change_facts(&mut self, change: impl FnOnce(&mut PathFacts)) {
+            let mut changed = facts(&build());
+            change(&mut changed);
+            self.fakes.disk.facts.insert(build(), Ok(changed));
+        }
+
+        fn change_measurement(&mut self, change: impl FnOnce(&mut Measurement)) {
+            let measured = self.fakes.disk.measurements.get_mut(&build()).unwrap();
+            change(measured.as_mut().unwrap());
+        }
+
+        fn listing(&mut self, dir: &Path) -> &mut Vec<Named> {
+            let listing = self.fakes.disk.entries.get_mut(dir).unwrap();
+            listing.as_mut().unwrap()
+        }
+
+        fn lose(&mut self, dir: &Path, name: &str) {
+            let listing = self.listing(dir);
+            let before = listing.len();
+            listing.retain(|named| named.name != name);
+            assert_eq!(listing.len() + 1, before, "{name}");
+        }
+
+        fn cannot_list(&mut self, dir: &Path, error: PortError) {
+            self.fakes.disk.entries.insert(dir.to_owned(), Err(error));
+        }
+
+        fn survey(&self) -> Surveyed {
+            survey(&self.rules, &self.policy, &self.fakes.read())
+        }
+
+        fn folders(&self) -> Vec<BuildFolder> {
+            self.survey().unwrap().folders
+        }
+
+        /// The only folder of the survey.
+        fn only(&self) -> BuildFolder {
+            let mut folders = self.folders();
+            assert_eq!(folders.len(), 1);
+            folders.remove(0)
+        }
+
+        /// The hold of each folder, by its project, in the order of their names.
+        fn holds(&self) -> Vec<(String, Option<Hold>)> {
+            let project = |path: &Path| {
+                let project = path.parent().unwrap().strip_prefix(ROOT).unwrap();
+                project.to_str().unwrap().to_owned()
+            };
+            let folders = self.folders().into_iter();
+            let mut holds: Vec<_> = folders
+                .map(|folder| (project(&folder.path), folder.hold))
+                .collect();
+            holds.sort_by(|one, other| one.0.cmp(&other.0));
+            holds
+        }
+    }
+
+    fn app() -> PathBuf {
+        code("app")
+    }
+
+    fn build() -> PathBuf {
+        code("app/build")
+    }
+
+    fn denied() -> Hold {
+        Hold::Unreadable(PortError::Denied)
+    }
+
+    fn odd() -> PortError {
+        PortError::Other("odd".to_owned())
+    }
+
+    /// The questions about a folder, in their order.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    enum Step {
+        Approve,
+        Measure,
+        Evidence,
+        Git,
+        Use,
+        Project,
+    }
+
+    /// One piece of evidence, by how it can be missing.
+    #[derive(Clone)]
+    struct Piece {
+        /// The last question that is asked when it is missing.
+        step: Step,
+        lose: fn(&mut Site),
+        hold: Hold,
+    }
+
+    fn piece(step: Step, hold: Hold, lose: fn(&mut Site)) -> Piece {
+        Piece { step, lose, hold }
+    }
+
+    fn pieces_about_the_path() -> Vec<Piece> {
+        let refused = |refusal, lose| piece(Step::Approve, Hold::Refused(refusal), lose);
+        vec![
+            refused(Refusal::OutsideProjects, |site| {
+                site.change_facts(|facts| facts.path = PathBuf::from("/Users/u/elsewhere/build"));
+            }),
+            refused(Refusal::Symlink, |site| {
+                site.change_facts(|facts| facts.crosses_symlink = true);
+            }),
+            refused(Refusal::OtherVolume, |site| {
+                site.change_facts(|facts| facts.identity.device = 2);
+            }),
+            refused(Refusal::NotOwned, |site| {
+                site.change_facts(|facts| facts.owned_by_user = false);
+            }),
+            piece(Step::Approve, denied(), |site| {
+                let denied = Err(PortError::Denied);
+                site.fakes.disk.facts.insert(build(), denied);
+            }),
+            piece(Step::Measure, denied(), |site| {
+                let denied = Err(PortError::Denied);
+                site.fakes.disk.measurements.insert(build(), denied);
+            }),
+        ]
+    }
+
+    fn pieces_beside_and_inside() -> Vec<Piece> {
+        let missing = |hold, lose| piece(Step::Evidence, hold, lose);
+        vec![
+            missing(denied(), |site| site.cannot_list(&app(), PortError::Denied)),
+            missing(denied(), |site| {
+                site.cannot_list(&build(), PortError::Denied);
+            }),
+            missing(Hold::NoMark, |site| site.lose(&build(), ".tool")),
+            missing(denied(), |site| {
+                site.listing(&build()).push(folder("closed"));
+                site.cannot_list(&code("app/build/closed"), PortError::Denied);
+            }),
+            missing(Hold::Foreign("samples".to_owned()), |site| {
+                site.listing(&build()).push(file("samples"));
+            }),
+            missing(Hold::NoRecord, |site| site.lose(&app(), "tool.lock")),
+            missing(Hold::NotVerified, |site| site.lose(&build(), "state")),
+            missing(Hold::NotVerified, |site| {
+                site.rules[0].again[0].evidence.verified = Verified::Pending;
+            }),
+        ]
+    }
+
+    fn pieces_from_git_and_programs() -> Vec<Piece> {
+        let git = |hold, lose| piece(Step::Git, hold, lose);
+        vec![
+            git(Hold::GitUnknown(odd()), |site| {
+                site.fakes.disk.repositories.insert(build(), Err(odd()));
+            }),
+            git(Hold::GitUnknown(odd()), |site| {
+                site.fakes.disk.seen_by_git.insert(build(), Err(odd()));
+            }),
+            git(Hold::SeenByGit, |site| {
+                site.fakes.disk.seen_by_git.insert(build(), Ok(true));
+            }),
+            piece(Step::Use, Hold::InUse, |site| {
+                site.fakes.system.used.insert(build(), Ok(true));
+            }),
+            piece(Step::Use, Hold::InUse, |site| {
+                site.fakes.system.used.insert(build(), Err(odd()));
+            }),
+            piece(Step::Project, Hold::ProjectInUse, |site| {
+                site.fakes.system.working.insert(app(), Ok(true));
+            }),
+            piece(Step::Project, Hold::ProjectInUse, |site| {
+                site.fakes.system.working.insert(app(), Err(odd()));
+            }),
+            piece(
+                Step::Project,
+                Hold::Refused(Refusal::ContainsRepository),
+                |site| site.change_measurement(|found| found.contains_git = true),
+            ),
+            // Git passes over a folder that it cannot open, so its answer is not enough.
+            piece(Step::Project, denied(), |site| {
+                site.change_measurement(|found| found.unreadable = 1);
+            }),
+        ]
+    }
+
+    /// Every way in which one piece can be missing, in the order in which the reasons are given.
+    fn pieces() -> Vec<Piece> {
+        [
+            pieces_about_the_path(),
+            pieces_beside_and_inside(),
+            pieces_from_git_and_programs(),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn offers_a_build_folder_with_all_evidence() {
+        let mut site = Site::ready();
+        let changed = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        site.change_measurement(|found| found.last_changed = Some(changed));
+
+        let found = site.only();
+
+        assert_eq!(found.hold, None);
+        assert_eq!(found.rule, tool());
+        assert_eq!(found.path, build());
+        assert_eq!(found.recipe.unwrap().command, "tool install");
+        assert_eq!(found.repository, Some(app()));
+        assert_eq!(found.last_changed, Some(changed));
+        let target = found.target.unwrap();
+        assert_eq!(target.path.as_path(), build());
+        assert_eq!(target.usage.reclaimable().at_least, Bytes(1_000_000));
+    }
+
+    #[test]
+    fn one_missing_piece_is_enough_to_hold() {
+        assert_eq!(Site::ready().only().hold, None);
+        for (number, piece) in pieces().into_iter().enumerate() {
+            let mut site = Site::ready();
+
+            (piece.lose)(&mut site);
+
+            assert_eq!(site.only().hold, Some(piece.hold), "piece {number}");
+        }
+    }
+
+    // Losing the later pieces first leaves the earlier fault in place where two share an answer.
+    #[test]
+    fn reports_the_first_missing_piece() {
+        let pieces = pieces();
+        for (number, first) in pieces.iter().enumerate() {
+            let mut site = Site::ready();
+
+            for piece in pieces[number..].iter().rev() {
+                (piece.lose)(&mut site);
+            }
+
+            let hold = site.only().hold;
+            assert_eq!(hold, Some(first.hold.clone()), "piece {number}");
+        }
+    }
+
+    /// Makes every question after `step` one that panics.
+    fn forget_after(step: Step, site: &mut Site) {
+        let Fakes { disk, system, .. } = &mut site.fakes;
+        if step < Step::Measure {
+            disk.measurements.clear();
+        }
+        if step < Step::Evidence {
+            disk.entries.remove(&build());
+        }
+        if step < Step::Git {
+            disk.repositories.clear();
+            disk.seen_by_git.clear();
+        }
+        if step < Step::Use {
+            system.used.clear();
+        }
+        if step < Step::Project {
+            system.working.clear();
+        }
+    }
+
+    #[test]
+    fn asks_nothing_more_about_a_folder_that_is_held() {
+        for (number, piece) in pieces().into_iter().enumerate() {
+            let mut site = Site::ready();
+            (piece.lose)(&mut site);
+
+            forget_after(piece.step, &mut site);
+
+            assert_eq!(site.only().hold, Some(piece.hold), "piece {number}");
+        }
+    }
+
+    #[test]
+    fn does_not_ask_git_about_a_folder_whose_repository_is_unknown() {
+        let mut site = Site::ready();
+        site.fakes.disk.repositories.insert(build(), Err(odd()));
+        site.fakes.disk.seen_by_git.clear();
+
+        assert_eq!(site.only().hold, Some(Hold::GitUnknown(odd())));
+    }
+
+    #[test]
+    fn shows_the_size_of_every_folder_that_the_guard_approved() {
+        for (number, piece) in pieces().into_iter().enumerate() {
+            let mut site = Site::ready();
+            (piece.lose)(&mut site);
+
+            let is_measured = site.only().target.is_some();
+
+            assert_eq!(is_measured, piece.step >= Step::Evidence, "piece {number}");
+        }
+    }
+
+    #[test]
+    fn leaves_out_a_folder_that_no_rule_is_about_any_more() {
+        let mut site = Site::ready();
+        site.lose(&app(), "tool.toml");
+
+        assert!(site.folders().is_empty());
+
+        // Also when the guard refuses it.
+        site.change_facts(|facts| facts.owned_by_user = false);
+        assert!(site.folders().is_empty());
+    }
+
+    #[test]
+    fn leaves_out_a_folder_that_is_gone() {
+        let mut before = Site::ready();
+        let gone = Err(PortError::NotFound);
+        before.fakes.disk.facts.insert(build(), gone);
+        assert!(before.folders().is_empty());
+
+        let mut meanwhile = Site::ready();
+        let gone = Err(PortError::NotFound);
+        meanwhile.fakes.disk.measurements.insert(build(), gone);
+        assert!(meanwhile.folders().is_empty());
+    }
+
+    #[test]
+    fn holds_a_folder_that_vanishes_while_its_names_are_listed() {
+        for dir in [app(), build()] {
+            let mut site = Site::ready();
+            site.cannot_list(&dir, PortError::NotFound);
+
+            let expected = Hold::Unreadable(PortError::NotFound);
+            assert_eq!(site.only().hold, Some(expected), "{dir:?}");
+        }
+    }
+
+    /// `app/build` beside the files of both tools, holding `inside`.
+    fn shared(inside: &[Named]) -> BuildFolder {
+        let mut site = Site::ready();
+        site.rules = vec![other(), tool()];
+        site.listing(&app()).push(file("other.xml"));
+        *site.listing(&build()) = inside.to_vec();
+        site.only()
+    }
+
+    #[test]
+    fn takes_the_first_rule_that_has_its_mark_inside() {
+        let of_tool = shared(&[file(".tool"), file("state")]);
+        assert_eq!((of_tool.rule, of_tool.hold), (tool(), None));
+
+        let of_other = shared(&[folder("classes")]);
+        assert_eq!((of_other.rule, of_other.hold), (other(), None));
+
+        let of_nobody = shared(&[file("notes.txt")]);
+        assert_eq!(of_nobody.rule, other());
+        assert_eq!(of_nobody.hold, Some(Hold::NoMark));
+    }
+
+    #[test]
+    fn holds_a_folder_that_two_tools_share() {
+        let both = shared(&[file(".tool"), file("state"), folder("classes")]);
+
+        assert_eq!(both.rule, other());
+        assert_eq!(both.hold, Some(Hold::Foreign(".tool".to_owned())));
+    }
+
+    /// The hold of `app/build` with these entries added.
+    fn hold_with(entries: &[Named]) -> Option<Hold> {
+        let mut site = Site::ready();
+        site.listing(&build()).extend_from_slice(entries);
+        site.only().hold
+    }
+
+    fn foreign(name: &str) -> Option<Hold> {
+        Some(Hold::Foreign(name.to_owned()))
+    }
+
+    #[test]
+    fn names_the_first_foreign_entry_in_the_order_of_their_names() {
+        let entries = [file("notes.txt"), file("data.db"), link("zoo")];
+        assert_eq!(hold_with(&entries), foreign("data.db"));
+    }
+
+    #[test]
+    fn passes_over_the_file_that_finder_leaves() {
+        assert_eq!(hold_with(&[file(".DS_Store")]), None);
+        assert_eq!(hold_with(&[file(".DS_Store"), file("x")]), foreign("x"));
+        assert_eq!(hold_with(&[link(".DS_Store")]), foreign(".DS_Store"));
+    }
+
+    #[test]
+    fn takes_a_known_name_only_for_the_kind_it_should_be() {
+        assert_eq!(hold_with(&[folder("lib-1")]), None);
+        for entry in [link("lib-1"), file("lib-1"), file("lib-")] {
+            let name = entry.name.to_str().unwrap().to_owned();
+            assert_eq!(hold_with(&[entry]), foreign(&name));
+        }
+        // One that is there with the right kind does not vouch for the other.
+        let mut site = Site::ready();
+        site.lose(&build(), "out");
+        site.listing(&build()).push(link("out"));
+        assert_eq!(site.only().hold, foreign("out"));
+    }
+
+    /// `app/build` with a folder `custom` of its own, which holds `inside`.
+    fn with_custom(inside: &[Named]) -> Site {
+        let mut site = Site::ready();
+        site.listing(&build()).push(folder("custom"));
+        let custom = code("app/build/custom");
+        site.fakes.disk.entries.insert(custom, Ok(inside.to_vec()));
+        site
+    }
+
+    #[test]
+    fn knows_a_folder_by_what_it_holds() {
+        let known = with_custom(&[folder("deps"), file(".lock")]);
+        assert_eq!(known.only().hold, None);
+        for inside in [vec![], vec![link(".lock")], vec![folder(".lock")]] {
+            let unknown = with_custom(&inside);
+            assert_eq!(unknown.only().hold, foreign("custom"), "{inside:?}");
+        }
+    }
+
+    /// The folders that were listed, in order.
+    fn listed(site: &Site) -> Vec<PathBuf> {
+        let listed = |call| match call {
+            Call::Entries(dir) => Some(dir),
+            _ => None,
+        };
+        site.fakes.calls().into_iter().filter_map(listed).collect()
+    }
+
+    #[test]
+    fn looks_only_into_folders_whose_name_it_does_not_know() {
+        let mut site = with_custom(&[file(".lock")]);
+        site.listing(&build()).push(folder("lib-1"));
+
+        site.only();
+
+        assert_eq!(listed(&site), [app(), build(), code("app/build/custom")]);
+    }
+
+    #[test]
+    fn looks_into_no_folder_when_the_rule_knows_none_by_what_it_holds() {
+        let mut site = Site::ready();
+        site.rules[0].folder.known.as_mut().unwrap().folders_with = Vec::new();
+        site.listing(&build()).push(folder("custom"));
+
+        assert_eq!(site.only().hold, foreign("custom"));
+        assert_eq!(listed(&site), [app(), build()]);
+    }
+
+    #[test]
+    fn takes_anything_inside_when_the_rule_names_nothing() {
+        let mut site = Site::ready();
+        site.rules[0].folder.known = None;
+        let odd = [file("notes.txt"), folder("samples"), link("odd")];
+        site.listing(&build()).extend(odd);
+
+        assert_eq!(site.only().hold, None);
+    }
+
+    /// `app/build` under a rule with these ways to make it again, beside `files`. It holds
+    /// `.tool`, `state` and `out`.
+    fn made_again(ways: &[String], files: &[Named]) -> (Option<String>, Option<Hold>) {
+        let folder = "names = [\"build\"]\nbeside = [[\"tool.toml\"]]\nmarks = [\".tool\"]";
+        let mut site = Site::ready();
+        site.rules = vec![rule("ways", folder, &ways.concat())];
+        let mut beside = files.to_vec();
+        beside.push(file("tool.toml"));
+        *site.listing(&app()) = beside;
+        let found = site.only();
+        (found.recipe.map(|recipe| recipe.command), found.hold)
+    }
+
+    #[test]
+    fn prefers_a_way_that_was_tried() {
+        let ways = [
+            again("pending", "file = \"a.lock\"", "pending"),
+            again("tried", "file = \"b.lock\"", TRIED),
+            again("tried too", "file = \"c.lock\"", TRIED),
+        ];
+        let (a, b, c) = (file("a.lock"), file("b.lock"), file("c.lock"));
+
+        let tried = |name: &str| (Some(name.to_owned()), None);
+        assert_eq!(
+            made_again(&ways, &[c.clone(), b, a.clone()]),
+            tried("tried")
+        );
+        assert_eq!(made_again(&ways, &[a.clone(), c]), tried("tried too"));
+        let pending = (Some("pending".to_owned()), Some(Hold::NotVerified));
+        assert_eq!(made_again(&ways, &[a]), pending);
+    }
+
+    #[test]
+    fn asks_for_the_mark_of_the_way_as_well() {
+        let ways = [
+            again("one", "file = \"a.lock\"\nmark = \"missing\"", TRIED),
+            again("two", "file = \"a.lock\"\nmark = \"out\"", TRIED),
+        ];
+        let nothing = (None, Some(Hold::NotVerified));
+        // `out` is there, but a mark is a file.
+        assert_eq!(made_again(&ways, &[file("a.lock")]), nothing);
+
+        let third = again("three", "file = \"a.lock\"\nmark = \"state\"", TRIED);
+        let ways = [&ways[..], &[third]].concat();
+        let found = (Some("three".to_owned()), None);
+        assert_eq!(made_again(&ways, &[file("a.lock")]), found);
+    }
+
+    #[test]
+    fn takes_only_a_file_beside_for_the_record() {
+        let ways = [again("one", "file = \"a.lock\"", TRIED)];
+        assert_eq!(made_again(&ways, &[file("a.lock")]).1, None);
+        for beside in [
+            vec![],
+            vec![link("a.lock")],
+            vec![folder("a.lock")],
+            vec![file("A.lock")],
+        ] {
+            let nothing = (None, Some(Hold::NoRecord));
+            assert_eq!(made_again(&ways, &beside), nothing, "{beside:?}");
+        }
+    }
+
+    #[test]
+    fn a_way_without_a_file_needs_its_mark_alone() {
+        let found = |command: &str| (Some(command.to_owned()), None);
+        assert_eq!(made_again(&[again("one", "", TRIED)], &[]), found("one"));
+        let marked = [again("one", "mark = \"state\"", TRIED)];
+        assert_eq!(made_again(&marked, &[]), found("one"));
+        let unmarked = [again("one", "mark = \"missing\"", TRIED)];
+        let nothing = (None, Some(Hold::NotVerified));
+        assert_eq!(made_again(&unmarked, &[]), nothing);
+    }
+
+    /// Three folders in one repository, and a fourth in another.
+    fn monorepo() -> Site {
+        let mut site = Site::empty();
+        for project in ["mono/a", "mono/b", "mono/c"] {
+            let build = site.add(project);
+            let mono = Ok(Some(code("mono")));
+            site.fakes.disk.repositories.insert(build, mono);
+        }
+        site.fakes.system.working.insert(code("mono"), Ok(false));
+        site.add("solo");
+        site
+    }
+
+    /// The questions for Git, in order: the repository, and the folders in it.
+    fn asked_git(site: &Site) -> Vec<(PathBuf, Vec<PathBuf>)> {
+        let asked = |call| match call {
+            Call::SeesAny(repository, folders) => Some((repository, folders)),
+            _ => None,
+        };
+        site.fakes.calls().into_iter().filter_map(asked).collect()
+    }
+
+    fn builds(projects: &[&str]) -> Vec<PathBuf> {
+        projects
+            .iter()
+            .map(|project| code(project).join("build"))
+            .collect()
+    }
+
+    fn held(holds: &[(&str, Option<Hold>)]) -> Vec<(String, Option<Hold>)> {
+        let held = holds.iter().cloned();
+        held.map(|(name, hold)| (name.to_owned(), hold)).collect()
+    }
+
+    #[test]
+    fn asks_git_once_for_all_folders_of_a_repository() {
+        let site = monorepo();
+
+        let holds = site.holds();
+
+        let free = ["mono/a", "mono/b", "mono/c", "solo"].map(|project| (project, None));
+        assert_eq!(holds, held(&free));
+        let together = (code("mono"), builds(&["mono/a", "mono/b", "mono/c"]));
+        let alone = (code("solo"), builds(&["solo"]));
+        assert_eq!(asked_git(&site), [together, alone]);
+    }
+
+    #[test]
+    fn holds_only_the_folder_that_git_sees_something_in() {
+        let answers = [
+            (Ok(true), Hold::SeenByGit),
+            (Err(odd()), Hold::GitUnknown(odd())),
+        ];
+        for (answer, hold) in answers {
+            let mut site = monorepo();
+            let seen = code("mono/b/build");
+            site.fakes.disk.seen_by_git.insert(seen, answer);
+
+            let holds = site.holds();
+
+            let expected = [
+                ("mono/a", None),
+                ("mono/b", Some(hold)),
+                ("mono/c", None),
+                ("solo", None),
+            ];
+            assert_eq!(holds, held(&expected));
+            assert_eq!(asked_git(&site).len(), 5);
+        }
+    }
+
+    #[test]
+    fn does_not_ask_git_twice_about_the_only_folder_of_a_repository() {
+        let mut site = Site::ready();
+        site.fakes.disk.seen_by_git.insert(build(), Ok(true));
+
+        assert_eq!(site.only().hold, Some(Hold::SeenByGit));
+        assert_eq!(asked_git(&site), [(app(), vec![build()])]);
+    }
+
+    #[test]
+    fn leaves_a_held_folder_out_of_the_question_for_the_others() {
+        let mut site = monorepo();
+        site.listing(&code("mono/b/build")).push(file("samples"));
+
+        site.holds();
+
+        let others = builds(&["mono/a", "mono/c"]);
+        assert_eq!(asked_git(&site)[0], (code("mono"), others));
+    }
+
+    #[test]
+    fn offers_a_folder_that_is_in_no_repository() {
+        let mut site = Site::ready();
+        site.fakes.disk.repositories.insert(build(), Ok(None));
+        site.fakes.disk.seen_by_git.clear();
+
+        let found = site.only();
+
+        assert_eq!((found.hold, found.repository), (None, None));
+    }
+
+    /// The projects that programs were asked about, with the names of the programs.
+    fn asked_projects(site: &Site) -> Vec<(Vec<String>, PathBuf)> {
+        let asked = |call| match call {
+            Call::AnyWorkingIn(names, project) => Some((names, project)),
+            _ => None,
+        };
+        site.fakes.calls().into_iter().filter_map(asked).collect()
+    }
+
+    #[test]
+    fn takes_the_repository_for_the_project_or_else_the_folder_around() {
+        let mut site = Site::empty();
+        let inside = site.add("mono/apps/shop");
+        let mono = Ok(Some(code("mono")));
+        site.fakes.disk.repositories.insert(inside, mono);
+        let alone = site.add("alone");
+        site.fakes.disk.repositories.insert(alone, Ok(None));
+        site.fakes.system.working.clear();
+        site.fakes.system.working.insert(code("mono"), Ok(true));
+        site.fakes.system.working.insert(code("alone"), Ok(false));
+
+        let holds = site.holds();
+
+        let expected = [
+            ("alone", None),
+            ("mono/apps/shop", Some(Hold::ProjectInUse)),
+        ];
+        assert_eq!(holds, held(&expected));
+        let mut asked = asked_projects(&site);
+        asked.sort();
+        let names = || vec!["tool-app".to_owned()];
+        assert_eq!(asked, [(names(), code("alone")), (names(), code("mono"))]);
+    }
+
+    /// The folders that programs were asked about, one list for each time.
+    fn asked_use(site: &Site) -> Vec<Vec<PathBuf>> {
+        let asked = |call| match call {
+            Call::AnyRunningFrom(folders) => Some(folders),
+            _ => None,
+        };
+        site.fakes.calls().into_iter().filter_map(asked).collect()
+    }
+
+    #[test]
+    fn asks_once_whether_programs_run_from_the_folders() {
+        let site = monorepo();
+
+        site.holds();
+
+        let all = builds(&["mono/a", "mono/b", "mono/c", "solo"]);
+        assert_eq!(asked_use(&site), [all]);
+    }
+
+    #[test]
+    fn holds_only_the_folder_that_a_program_runs_from() {
+        for answer in [Ok(true), Err(odd())] {
+            let mut site = monorepo();
+            let used = code("mono/b/build");
+            site.fakes.system.used.insert(used, answer);
+
+            let expected = [
+                ("mono/a", None),
+                ("mono/b", Some(Hold::InUse)),
+                ("mono/c", None),
+                ("solo", None),
+            ];
+            assert_eq!(site.holds(), held(&expected));
+        }
+    }
+
+    #[test]
+    fn gives_the_folder_that_frees_most_first() {
+        let mut site = Site::empty();
+        let sizes = [("a", 5), ("b", 7), ("c", 7), ("d", 9)];
+        for (project, size) in sizes {
+            let build = site.add(project);
+            let measured = Ok(measurement(size));
+            site.fakes.disk.measurements.insert(build, measured);
+        }
+        // Refused, so nothing says how much it would free.
+        let mut foreign = facts(&code("d/build"));
+        foreign.owned_by_user = false;
+        let foreign = Ok(foreign);
+        site.fakes.disk.facts.insert(code("d/build"), foreign);
+
+        let paths = site.folders().into_iter().map(|folder| folder.path);
+
+        let expected = builds(&["b", "c", "a", "d"]);
+        assert_eq!(paths.collect::<Vec<_>>(), expected);
+    }
+
+    /// Names these folders for the projects. Nothing is found in them.
+    fn name_roots(site: &mut Site, roots: &[&str]) {
+        site.policy.project_roots = roots.iter().map(PathBuf::from).collect();
+        for root in &site.policy.project_roots {
+            let nothing = Ok(FoundFolders::default());
+            site.fakes.disk.found.insert(root.clone(), nothing);
+        }
+    }
+
+    /// The folders that were searched, in order.
+    fn searched(site: &Site) -> Vec<PathBuf> {
+        let searched = |call| match call {
+            Call::Find(root) => Some(root),
+            _ => None,
+        };
+        site.fakes
+            .calls()
+            .into_iter()
+            .filter_map(searched)
+            .collect()
+    }
+
+    #[test]
+    fn searches_no_place_twice() {
+        let mut site = Site::empty();
+        let roots = [
+            "/Users/u/code/deep/er",
+            "/Users/u/work",
+            "/Users/u/code",
+            "/Users/u/work",
+            "/Users/u/code/deep",
+            "/Users/u/code2",
+        ];
+        name_roots(&mut site, &roots);
+
+        site.survey().unwrap();
+
+        let expected = ["/Users/u/work", "/Users/u/code", "/Users/u/code2"];
+        assert_eq!(searched(&site), expected.map(PathBuf::from));
+    }
+
+    #[test]
+    fn finds_nothing_when_no_folder_is_named() {
+        let mut site = Site::empty();
+        site.policy.project_roots = Vec::new();
+
+        assert!(site.folders().is_empty());
+        assert!(site.fakes.calls().is_empty());
+    }
+
+    #[test]
+    fn puts_what_every_root_holds_together() {
+        let mut site = Site::ready();
+        let elsewhere = site.add("/Users/u/work/app");
+        name_roots(&mut site, &["/Users/u/code", "/Users/u/work"]);
+        for (root, folder, unreadable) in [
+            ("/Users/u/code", build(), 2),
+            ("/Users/u/work", elsewhere, 3),
+        ] {
+            let found = FoundFolders {
+                folders: vec![folder],
+                unreadable,
+            };
+            site.fakes.disk.found.insert(root.into(), Ok(found));
+        }
+
+        let survey = site.survey().unwrap();
+
+        assert_eq!(survey.unreadable, 5);
+        assert_eq!(survey.folders.len(), 2);
+    }
+
+    /// What is wrong with the only named folder, which is `root`.
+    fn problem(site: &mut Site, root: &str) -> Option<RootProblem> {
+        name_roots(site, &[root]);
+        let (named, problem) = site.survey().err()?;
+        assert_eq!(named, Path::new(root));
+        Some(problem)
+    }
+
+    #[test]
+    fn does_not_search_in_a_build_folder() {
+        let mut site = Site::ready();
+        for root in ["app/build", "app/build/out", "app/build/out/deep"] {
+            let root = code(root);
+            let found = problem(&mut site, root.to_str().unwrap());
+            assert_eq!(found, Some(RootProblem::InBuildFolder), "{root:?}");
+        }
+        assert!(searched(&site).is_empty());
+    }
+
+    #[test]
+    fn searches_in_a_folder_that_is_only_called_like_a_build_folder() {
+        let inside = "/Users/u/code/app/build/out";
+        let mut unmarked = Site::ready();
+        unmarked.lose(&build(), ".tool");
+        assert_eq!(problem(&mut unmarked, inside), None);
+        assert_eq!(searched(&unmarked), [PathBuf::from(inside)]);
+
+        // Nobody lists it without a rule for its name and what is beside it.
+        let mut other = Site::ready();
+        other.lose(&app(), "tool.toml");
+        other.fakes.disk.entries.remove(&build());
+        assert_eq!(problem(&mut other, inside), None);
+    }
+
+    #[test]
+    fn refuses_a_root_when_it_cannot_tell_whether_it_is_in_a_build_folder() {
+        for dir in [app(), build()] {
+            let mut site = Site::ready();
+            site.cannot_list(&dir, PortError::Denied);
+
+            let found = problem(&mut site, "/Users/u/code/app/build/out");
+
+            let expected = RootProblem::Unreadable(PortError::Denied);
+            assert_eq!(found, Some(expected), "{dir:?}");
+        }
+    }
+
+    #[test]
+    fn says_which_root_cannot_be_searched() {
+        let mut site = Site::empty();
+        name_roots(&mut site, &["/Users/u/code", "/Users/u/work"]);
+        let gone = Err(PortError::NotFound);
+        site.fakes.disk.found.insert("/Users/u/work".into(), gone);
+
+        let (root, problem) = site.survey().unwrap_err();
+
+        assert_eq!(root, Path::new("/Users/u/work"));
+        assert_eq!(problem, RootProblem::Unreadable(PortError::NotFound));
+    }
+
+    // Nothing is prepared for the folder around home, so a look there would panic.
+    #[test]
+    fn does_not_look_at_home_or_above_for_a_build_folder() {
+        let mut site = Site::empty();
+        site.policy.home = PathBuf::from("/Users/build");
+
+        assert_eq!(problem(&mut site, "/Users/build/code"), None);
+        assert!(listed(&site).is_empty());
+    }
+}

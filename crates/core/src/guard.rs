@@ -239,7 +239,7 @@ fn is_plain(path: &Path) -> bool {
 }
 
 /// A home of nothing or of `/` would take in the whole disk, so nothing is below it.
-fn is_below_home(path: &Path, home: &Path) -> bool {
+pub(crate) fn is_below_home(path: &Path, home: &Path) -> bool {
     home.components().count() > 1 && is_strictly_within(path, home)
 }
 

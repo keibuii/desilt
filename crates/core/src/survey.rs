@@ -27,8 +27,20 @@ pub enum Hold {
     /// The check that the rule names did not pass, or could not be made.
     PrecheckFailed(Precheck),
     NotVerified,
-    /// A running program works from inside the cache.
+    /// A running program works from inside the cache or the build folder.
     InUse,
+    /// Nothing inside a build folder shows that the tool made it.
+    NoMark,
+    /// A build folder holds something of this name, which its tool is not known to make.
+    Foreign(String),
+    /// Nothing beside a build folder says what to install to have it again.
+    NoRecord,
+    /// Git tracks something in a build folder, or does not ignore all of it.
+    SeenByGit,
+    /// Git could not say whether it sees something in a build folder.
+    GitUnknown(PortError),
+    /// A program that the rule names works in the project of a build folder.
+    ProjectInUse,
 }
 
 /// One folder that a rule found, approved and measured.
@@ -344,7 +356,8 @@ fn unlocated(rule: &Rule, error: PortError) -> Item {
     }
 }
 
-/// Of several reasons, the one with the smallest number is reported.
+/// Of several reasons, the one with the smallest number is reported. Some are only ever given
+/// for a build folder, where the order of the questions decides: see [`crate::projects`].
 fn precedence(hold: &Hold) -> u8 {
     match hold {
         Hold::Refused(_) => 0,
@@ -353,9 +366,15 @@ fn precedence(hold: &Hold) -> u8 {
         Hold::ToolMissing(_) => 3,
         Hold::ToolFailed(..) => 4,
         Hold::PrecheckFailed(_) => 5,
-        Hold::NotVerified => 6,
-        Hold::AppRunning => 7,
-        Hold::InUse => 8,
+        Hold::NoMark => 6,
+        Hold::Foreign(_) => 7,
+        Hold::NoRecord => 8,
+        Hold::NotVerified => 9,
+        Hold::GitUnknown(_) => 10,
+        Hold::SeenByGit => 11,
+        Hold::AppRunning => 12,
+        Hold::InUse => 13,
+        Hold::ProjectInUse => 14,
     }
 }
 

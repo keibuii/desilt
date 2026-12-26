@@ -117,7 +117,7 @@ fn holds_a_cache_that_a_program_runs_from() {
     let rule = trash_rule("a");
     let mut fakes = Fakes::new();
     fakes.finds(&rule, &[cache("x"), cache("y")]);
-    fakes.system.in_use = Ok(true);
+    fakes.system.in_use = Some(Ok(true));
 
     let (survey, _) = run(&fakes, &[rule]);
 
@@ -130,7 +130,7 @@ fn holds_a_cache_that_a_program_runs_from() {
 #[test]
 fn holds_when_it_cannot_tell_whether_a_program_runs_from_it() {
     let (item, _) = one(trash_rule("a"), |fakes| {
-        fakes.system.in_use = Err(PortError::Denied);
+        fakes.system.in_use = Some(Err(PortError::Denied));
     });
 
     assert_eq!(item.hold, Some(Hold::InUse));
@@ -139,7 +139,7 @@ fn holds_when_it_cannot_tell_whether_a_program_runs_from_it() {
 #[test]
 fn does_not_ask_without_targets() {
     let (item, fakes) = one(trash_rule("a"), |fakes| {
-        fakes.system.in_use = Ok(true);
+        fakes.system.in_use = Some(Ok(true));
         let denied = Err(PortError::Denied);
         fakes.disk.facts.insert(cache("x"), denied);
     });
@@ -152,7 +152,7 @@ fn does_not_ask_without_targets() {
 fn running_app_is_reported_before_in_use() {
     let (item, _) = one(trash_rule("a"), |fakes| {
         fakes.answers_running(&trash_rule("a"), Ok(true));
-        fakes.system.in_use = Ok(true);
+        fakes.system.in_use = Some(Ok(true));
     });
 
     assert_eq!(item.hold, Some(Hold::AppRunning));
