@@ -33,15 +33,14 @@ pub enum Operation {
 /// }
 /// ```
 ///
-/// The same names and types compile when they are put into a step that [`build`] made:
+/// The same names and types compile when a step is only read:
 ///
 /// ```
 /// use desilt_core::guard::ApprovedPath;
 /// use desilt_core::plan::{Operation, Step};
 /// use desilt_core::rule::Rule;
-/// fn change(mut step: Step, rule: Rule, operation: Operation, target: ApprovedPath) -> Step {
-///     (step.rule, step.operation, step.target, step.expected) = (rule, operation, target, None);
-///     step
+/// fn read(step: &Step) -> (&Rule, &Operation, &ApprovedPath) {
+///     (&step.rule, &step.operation, &step.target)
 /// }
 /// ```
 #[non_exhaustive]
@@ -55,31 +54,34 @@ pub struct Step {
 
 /// Everything a cleaning will do, in order.
 ///
-/// Only [`build`] makes a plan or a step, as no other crate can write either one out:
+/// Only [`build`] makes the steps, and no other crate can change them:
 ///
 /// ```compile_fail
-/// use desilt_core::plan::{Plan, Step};
-/// use desilt_core::usage::Reclaimable;
-/// fn make(steps: Vec<Step>, expected: Reclaimable) -> Plan {
-///     Plan { steps, expected }
+/// use desilt_core::plan::{Operation, Plan};
+/// fn delete_instead(plan: &mut Plan) {
+///     plan.steps[0].operation = Operation::Delete;
 /// }
 /// ```
 ///
-/// The same names and types compile when they are put into a plan that [`build`] made:
+/// What [`Plan::steps`] gives can be read:
 ///
 /// ```
-/// use desilt_core::plan::{Plan, Step};
-/// use desilt_core::usage::Reclaimable;
-/// fn change(mut plan: Plan, steps: Vec<Step>, expected: Reclaimable) -> Plan {
-///     (plan.steps, plan.expected) = (steps, expected);
-///     plan
+/// use desilt_core::plan::{Operation, Plan};
+/// fn deletes(plan: &mut Plan) -> bool {
+///     plan.steps()[0].operation == Operation::Delete
 /// }
 /// ```
-#[non_exhaustive]
 pub struct Plan {
-    pub steps: Vec<Step>,
-    /// What all steps free together.
+    pub(crate) steps: Vec<Step>,
+    /// What all steps free together. A step whose `expected` is `None` adds nothing to it.
     pub expected: Reclaimable,
+}
+
+impl Plan {
+    /// The steps, in the order they are carried out.
+    pub fn steps(&self) -> &[Step] {
+        &self.steps
+    }
 }
 
 /// The items that are selected before the user chooses.

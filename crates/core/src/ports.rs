@@ -62,7 +62,7 @@ pub trait CacheLocator {
 /// Adds up sizes.
 pub trait UsageMeter {
     /// Looks at everything inside an approved path. [`PortError::NotFound`] means the path
-    /// itself is gone, and the survey then leaves it out.
+    /// itself is gone: the survey then leaves it out, and cleaning skips its step.
     fn measure(&self, target: &ApprovedPath) -> Result<Measurement, PortError>;
     /// The size of any folder, to show it and for nothing else.
     fn size_for_display(&self, dir: &Path) -> Result<DisplaySize, PortError>;

@@ -13,7 +13,7 @@ use crate::usage::{Bytes, Usage};
 /// The smallest folder without a rule that is worth showing.
 const UNRECOGNIZED_MINIMUM: Bytes = Bytes(100_000_000);
 
-/// Why an item may not be selected.
+/// Why an item may not be selected, or why cleaning skipped a step.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Hold {
     AppRunning,

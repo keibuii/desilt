@@ -53,7 +53,7 @@ pub enum Refusal {
     Symlink,
     OtherVolume,
     NotOwned,
-    /// Given by the survey after looking inside a folder, never by the guard.
+    /// Given after looking inside a folder, never by the guard.
     ContainsRepository,
     ChangedSinceScan,
 }

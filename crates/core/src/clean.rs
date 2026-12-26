@@ -31,6 +31,9 @@ pub struct Outcome {
 
 /// Removes what the plan names, one step after another, and returns one outcome for each.
 /// A step that is skipped or fails does not stop the next.
+///
+/// Build `policy` after the user has confirmed, not before the scan, so that it holds what is
+/// protected now.
 pub fn execute(
     plan: Plan,
     policy: &Policy,
@@ -58,12 +61,7 @@ struct Run<'a> {
 impl Run<'_> {
     /// A step is logged from the moment nothing but the last look at its path is left.
     fn run_step(&self, step: Step) -> Outcome {
-        let started = self.check(&step).map_err(Status::Skipped);
-        let started = started.and_then(|folder| {
-            let written = self.write.journal.started(&step);
-            written.map(|()| folder).map_err(Status::Failed)
-        });
-        match started {
+        match self.start(&step) {
             Err(status) => outcome(step, status),
             Ok(folder) => {
                 let status = self.remove(&step, &folder);
@@ -74,8 +72,18 @@ impl Run<'_> {
         }
     }
 
+    /// Checks the step and then logs it. Returns the folder to read right before the removal.
+    fn start(&self, step: &Step) -> Result<PathBuf, Status> {
+        let folder = self.check(step).map_err(Status::Skipped)?;
+        self.write.journal.started(step).map_err(Status::Failed)?;
+        Ok(folder)
+    }
+
     /// Asks again what the survey asked, the slow walk first. Returns the folder to read
     /// right before the removal.
+    ///
+    /// [`Hold::Overlaps`] is not asked again: a step's folder is fixed by its path and
+    /// identity, and [`build`](crate::plan::build) leaves out every item that is held.
     fn check(&self, step: &Step) -> Result<PathBuf, Hold> {
         self.check_content(step)?;
         if let Some(hold) = rule_holds(&step.rule, self.read).next() {

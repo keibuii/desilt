@@ -56,7 +56,7 @@ fn found(rules: &[Rule]) -> Fakes {
 /// The plan for all the rules. The calls of the survey are forgotten.
 fn planned(fakes: &Fakes, rules: &[Rule], removal: Removal) -> Plan {
     let plan = build(&scanned(fakes, rules), &ids(rules), removal);
-    assert!(!plan.steps.is_empty(), "nothing was planned");
+    assert!(!plan.steps().is_empty(), "nothing was planned");
     fakes.forget_calls();
     plan
 }
@@ -120,7 +120,7 @@ fn assert_refused_late(rule: Rule, change: impl Fn(&mut Fakes), expected: Status
 
 fn planned_paths(plan: &Plan) -> Vec<PathBuf> {
     let path = |step: &desilt_core::plan::Step| step.target.as_path().to_owned();
-    plan.steps.iter().map(path).collect()
+    plan.steps().iter().map(path).collect()
 }
 
 fn frees(bytes: u64) -> Reclaimable {
@@ -140,7 +140,7 @@ fn building_a_plan_removes_nothing() {
 
     let plan = build(&survey, &ids(&rules), Removal::Permanent);
 
-    assert_eq!(plan.steps.len(), 2);
+    assert_eq!(plan.steps().len(), 2);
     assert!(fakes.calls().is_empty());
 }
 
@@ -158,7 +158,7 @@ fn plans_each_folder_of_the_chosen_items_once_in_survey_order() {
     let plan = build(&scanned(&fakes, &rules), &chosen, Removal::Trash);
 
     assert_eq!(planned_paths(&plan), [cache("a1"), cache("a2"), cache("c")]);
-    assert_eq!(plan.steps[0].expected, Some(frees(1_000_000)));
+    assert_eq!(plan.steps()[0].expected, Some(frees(1_000_000)));
 }
 
 #[test]
@@ -168,7 +168,7 @@ fn plans_nothing_that_was_not_chosen() {
 
     let plan = build(&scanned(&fakes, &rules), &[], Removal::Permanent);
 
-    assert!(plan.steps.is_empty());
+    assert!(plan.steps().is_empty());
     assert_eq!(plan.expected, frees(0));
 }
 
@@ -237,7 +237,7 @@ fn an_item_held_for_one_of_its_folders_keeps_the_others_out_of_a_plan() {
 
     let plan = build(&survey, &ids(&rules), Removal::Permanent);
 
-    assert!(plan.steps.is_empty());
+    assert!(plan.steps().is_empty());
 }
 
 /// One of two clones of 100 bytes, which only removing both frees.
@@ -268,7 +268,7 @@ fn the_total_counts_a_clone_group_shared_by_two_items() {
 
     let plan = build(&survey, &ids(&rules), Removal::Trash);
 
-    let alone: Vec<_> = plan.steps.iter().map(|step| step.expected).collect();
+    let alone: Vec<_> = plan.steps().iter().map(|step| step.expected).collect();
     assert_eq!(alone, [Some(frees(0)), Some(frees(0))]);
     assert_eq!(plan.expected.likely, Bytes(100));
     let one = build(&survey, &ids(&rules[..1]), Removal::Trash);
@@ -282,7 +282,7 @@ fn promises_nothing_for_a_command_that_keeps_a_part() {
 
     let plan = planned(&fakes, &rules, Removal::Trash);
 
-    assert_eq!(plan.steps[0].expected, None);
+    assert_eq!(plan.steps()[0].expected, None);
     assert_eq!(plan.expected, frees(0));
 }
 
@@ -291,15 +291,15 @@ fn permanent_changes_trash_but_not_owner_commands() {
     let rules = [trash_rule("a"), npm_rule()];
     let fakes = found(&rules);
     let survey = scanned(&fakes, &rules);
-    let operations = |removal| {
+    let npm = Operation::Command(command_of(&rules[1]));
+    for (removal, first) in [
+        (Removal::Trash, Operation::Trash),
+        (Removal::Permanent, Operation::Delete),
+    ] {
         let plan = build(&survey, &ids(&rules), removal);
-        let steps = plan.steps.into_iter();
-        steps.map(|step| step.operation).collect::<Vec<_>>()
-    };
-    let npm = || Operation::Command(command_of(&rules[1]));
-
-    assert_eq!(operations(Removal::Trash), [Operation::Trash, npm()]);
-    assert_eq!(operations(Removal::Permanent), [Operation::Delete, npm()]);
+        let operations: Vec<_> = plan.steps().iter().map(|step| &step.operation).collect();
+        assert_eq!(operations, [&first, &npm]);
+    }
 }
 
 #[test]
