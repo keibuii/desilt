@@ -242,6 +242,7 @@ visit() {
 is_told_in_one_way() {
   local reports
   reports=$(jq -cS --arg visit "$VISIT" 'select(.visit == $visit).found' "$SEEN" | sort -u)
+  [ -n "$reports" ] || fail "visit $VISIT told nothing"
   [ "$(wc -l <<< "$reports")" -eq 1 ] ||
     fail "visit $VISIT was told in different ways:"$'\n'"$reports"
 }
