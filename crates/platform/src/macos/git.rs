@@ -60,6 +60,10 @@ const TRACKED: &[&str] = &[
     "--stage",
     "--sparse",
 ];
+/// Is there a branch, a tag or any other ref? Nothing is tracked in a repository just made, which
+/// has none. One that has a ref and tracks nothing has most likely lost its index, and with it
+/// the list of what is committed.
+const ANY_REF: &[&str] = &["for-each-ref", "--count=1"];
 /// Git takes no lock to refresh its index, and does not fetch what a partial clone lacks, which
 /// would run programs that the settings of the repository name. It gives no advice, which it would
 /// write to stderr, where every word counts as a failure.
@@ -106,6 +110,10 @@ impl Git for MacGit {
             return untracked;
         }
         let listed = git.read_all(TRACKED, LIST_LIMIT)?;
+        if listed.is_empty() && git.prints_anything(ANY_REF, &[])? {
+            let text = "Git tracks nothing in the repository, although it has a history";
+            return Err(PortError::Other(text.to_owned()));
+        }
         // A tracked file is a yes, also when the question before it got no answer.
         let tracked = Folders::new(below.into_iter()).holds_any(&listed)?;
         Ok(tracked || untracked?)
@@ -803,6 +811,32 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "damages the test's own repository"
+    )]
+    fn fails_for_a_repository_that_lost_its_index() {
+        let fixture = Fixture::new();
+        let (repository, target) = with_target(&fixture);
+        fixture.run(&repository, &["add", "-f", "target/debug/app"]);
+        fixture.run(&repository, &["commit", "-qm", "kept"]);
+        fs::remove_file(repository.join(".git/index")).unwrap();
+
+        let text = reason(fixture.git().sees_any(&repository, &[target]));
+
+        assert!(text.contains("tracks nothing"), "{text}");
+    }
+
+    #[test]
+    fn sees_nothing_in_an_ignored_folder_of_a_repository_just_made() {
+        let fixture = Fixture::new();
+        let (repository, target) = with_target(&fixture);
+        assert!(!repository.join(".git/index").exists());
+
+        assert!(!fixture.sees(&repository, &[target]));
+    }
+
+    #[test]
     fn answers_for_a_sparse_checkout() {
         let fixture = Fixture::new();
         let repository = sparse(&fixture);
@@ -969,6 +1003,7 @@ case "$*" in
 "{others}") [ "$#" = 16 ] || exit 3 ;;
 "{asked} --cached --stage --sparse")
     [ "$#" = 12 ] && {listed} ;;
+"{common} for-each-ref --count=1") [ "$#" = 7 ] && echo ref ;;
 *) exit 3 ;;
 esac"#
             )
@@ -977,6 +1012,9 @@ esac"#
 
         assert_eq!(answer(r"printf '100644 %040d 0\tb c/kept\0' 0"), Ok(true));
         assert_eq!(answer(r"printf '100644 %040d 0\td/kept\0' 0"), Ok(false));
+        // Only an empty list leads to the last question.
+        let text = reason(answer("true"));
+        assert!(text.contains("tracks nothing"), "{text}");
     }
 
     /// The answer of a `git` that knows a repository just made, and runs `complaint` on top when
@@ -991,7 +1029,7 @@ case "$*" in *rev-parse*) echo true; echo ;; esac"#
     #[test]
     fn takes_no_answer_to_any_question_with_a_message_beside_it() {
         assert_eq!(with_complaint("no such question", "exit 3"), Ok(false));
-        for question in ["rev-parse", "--others", "--cached"] {
+        for question in ["rev-parse", "--others", "--cached", "for-each-ref"] {
             let text = reason(with_complaint(question, "echo 'warning: odd' >&2"));
             assert_eq!(text, "`git` failed: warning: odd", "{question}");
         }
