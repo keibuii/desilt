@@ -288,6 +288,34 @@ mod tests {
     }
 
     #[test]
+    fn a_yes_counts_only_with_enter() {
+        for yes in [["y", "\r"], ["ye", "s\r"]] {
+            let mut session = at_the_question();
+
+            session.types(yes[0]);
+            thread::sleep(Duration::from_millis(500));
+            assert!(session.is_running() && session.kept_the_files(), "{yes:?}");
+            session.types(yes[1]);
+
+            session.ends();
+            assert!(!session.kept_the_files(), "{yes:?}");
+        }
+    }
+
+    // Esc takes the answer back, and Enter then leaves without one.
+    #[test]
+    fn esc_and_then_enter_is_a_cancel() {
+        let mut session = at_the_question();
+
+        session.types("y");
+        session.types("\x1b");
+        thread::sleep(Duration::from_millis(300));
+        session.types("\r");
+
+        session.was_cancelled();
+    }
+
+    #[test]
     fn enter_alone_is_a_no() {
         let mut session = at_the_question();
 

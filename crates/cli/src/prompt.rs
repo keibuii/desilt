@@ -42,6 +42,8 @@ impl Prompt for Terminal {
             Confirm::new()
                 .with_prompt(question)
                 .default(false)
+                // A single key, as one that was meant for something else, removes nothing.
+                .wait_for_newline(true)
                 .interact_on_opt(term)
         })
     }
