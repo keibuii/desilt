@@ -66,6 +66,7 @@ sequenceDiagram
     Note over C: Sai id, hoặc không có terminal mà thiếu --yes và --dry-run: mã 2, chưa quét gì
     C->>K: survey::survey, giống hệt scan, luôn đủ mọi luật
     K-->>C: Survey
+    C->>U: render::about_named, luật được nêu tên mà bị giữ hoặc không có trên máy
     opt không có --only, --yes, --dry-run
         C->>U: prompt::choose
         U-->>C: các mục đã chọn
@@ -81,6 +82,7 @@ sequenceDiagram
             C->>U: prompt::confirm, mặc định là không
             U-->>C: đồng ý
         end
+        C->>U: "Cleaning...", không in được thì dừng, chưa xoá gì
         C->>W: platform.open_writers, giờ mới có quyền ghi
         C->>R: space.available, trước khi xoá
         C->>K: clean::execute(plan, policy, read, write)
@@ -111,7 +113,7 @@ Ba điểm quan trọng:
 - **Kiểm tra lại nằm sát lúc xoá.** Giữa `guard::clear` và `perform` không được chen thêm việc gì.
 - **`clean::execute` là hàm duy nhất dẫn tới việc xoá.** Muốn rà soát an toàn thì bắt đầu đọc từ đây.
 
-Trước mỗi câu hỏi, `terminal::discard_typed_input` bỏ mọi phím đã gõ trong lúc quét. Nếu không, Enter rồi `y` gõ sớm sẽ tự trả lời cả hai câu hỏi.
+Trước mỗi câu hỏi, `terminal::discard_typed_input` bỏ mọi phím đã gõ trong lúc quét. Nếu không, Enter, `y`, Enter gõ sớm sẽ tự trả lời cả hai câu hỏi. Trong lúc một câu hỏi đang mở, `terminal::InterruptIgnored` bỏ qua `SIGINT`, nên Ctrl-C là huỷ (mã `0`) và con trỏ được hiện lại. Tín hiệu được trả về như cũ trước khi chạy bất kỳ công cụ nào. Câu xác nhận phải có Enter.
 
 ## `explain`
 
