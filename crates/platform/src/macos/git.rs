@@ -1,5 +1,7 @@
 //! Asks Git about folders.
 
+mod tracked;
+
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -10,27 +12,35 @@ use std::time::Duration;
 
 use desilt_core::ports::{Git, PortError};
 
+use self::tracked::Folders;
 use super::port_error;
 use crate::tools::{Question, Tools};
 
-/// How long Git may take to answer.
+/// How long Git may take to answer one question.
 const LIMIT: Duration = Duration::from_secs(10);
-/// What Git is asked, after `-C <repository>` and before the folders: the command of section 4.3
-/// of the design. `core.fsmonitor` may name any program in the settings of a repository, which
-/// Git would run. The pathspecs are literal, so that `*` or `[` in a name is no pattern.
+/// The longest list of tracked files that is read.
+const LIST_LIMIT: usize = 256 << 20;
+/// What both questions of section 4.3 of the design begin with, after `-C <repository>`.
+/// `core.fsmonitor` may name any program in the settings of a repository, which Git would run.
+/// The pathspecs are literal, so that `*` or `[` in a name is no pattern.
 const LS_FILES: &[&str] = &[
     "--literal-pathspecs",
     "-c",
     "core.fsmonitor=false",
     "ls-files",
     "-z",
-    "--cached",
+];
+/// Which files in the folders that follow are neither tracked nor ignored?
+const UNTRACKED: &[&str] = &[
     "--others",
     "--exclude-standard",
     "--directory",
     "--no-empty-directory",
     "--",
 ];
+/// Which files are tracked, in the whole repository? Git is not asked about the folders, as it
+/// compares paths byte by byte: see [`tracked`].
+const TRACKED: &[&str] = &["--cached"];
 /// Git takes no lock to refresh its index, and does not fetch what a partial clone lacks, which
 /// would run programs that the settings of the repository name.
 const VARIABLES: &[(&str, &str)] = &[("GIT_OPTIONAL_LOCKS", "0"), ("GIT_NO_LAZY_FETCH", "1")];
@@ -61,31 +71,50 @@ impl Git for MacGit {
         if folders.is_empty() {
             return Ok(false);
         }
-        check_spelling(repository, folders)?;
-        let mut args: Vec<OsString> = vec!["-C".into(), repository.into()];
-        args.extend(LS_FILES.iter().map(OsString::from));
-        args.extend(folders.iter().map(OsString::from));
-        let mut with: Vec<(&str, &OsStr)> = VARIABLES
-            .iter()
-            .map(|&(name, value)| (name, OsStr::new(value)))
-            .collect();
-        if let Some(above) = ceiling(repository)? {
-            with.push((CEILING, above));
-        }
-        let question = Question {
+        let below = paths_below(repository, folders)?;
+        let without = inherited_from_git(env::vars_os().map(|(name, _)| name));
+        let with = variables(repository)?;
+        let question = |args| Question {
             program: "git",
-            args: &args,
-            without: &inherited_from_git(env::vars_os().map(|(name, _)| name)),
+            args,
+            without: &without,
             with: &with,
         };
-        self.tools.prints_anything(&question, LIMIT)
+        let mut args = arguments(repository, UNTRACKED);
+        args.extend(folders.iter().map(OsString::from));
+        if self.tools.prints_anything(&question(&args), LIMIT)? {
+            return Ok(true);
+        }
+        let args = arguments(repository, TRACKED);
+        let listed = self.tools.read_all(&question(&args), LIMIT, LIST_LIMIT)?;
+        Ok(Folders::new(below.into_iter()).holds_any(&listed))
     }
 }
 
-/// Fails unless the repository and each folder are spelled as the disk has them, with no link
-/// on the way, and each folder lies below the repository. What Git prints is held against these
-/// paths, and another spelling of one would find nothing.
-fn check_spelling(repository: &Path, folders: &[PathBuf]) -> Result<(), PortError> {
+/// The arguments of one question about `repository`.
+fn arguments(repository: &Path, question: &[&str]) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec!["-C".into(), repository.into()];
+    args.extend(LS_FILES.iter().chain(question).map(OsString::from));
+    args
+}
+
+/// What Git gets on top of the environment of this program.
+fn variables(repository: &Path) -> Result<Vec<(&str, &OsStr)>, PortError> {
+    let mut with: Vec<(&str, &OsStr)> = VARIABLES
+        .iter()
+        .map(|&(name, value)| (name, OsStr::new(value)))
+        .collect();
+    if let Some(above) = ceiling(repository)? {
+        with.push((CEILING, above));
+    }
+    Ok(with)
+}
+
+/// The paths of `folders` below `repository`. Fails unless the repository and each folder are
+/// spelled as the disk has them, with no link on the way, and each folder lies below the
+/// repository. What Git prints is held against these paths, and another spelling of one would
+/// find nothing.
+fn paths_below<'a>(repository: &Path, folders: &'a [PathBuf]) -> Result<Vec<&'a Path>, PortError> {
     let as_on_disk = |path: &Path| {
         let real = fs::canonicalize(path).map_err(port_error)?;
         if real.as_os_str() == path.as_os_str() {
@@ -95,14 +124,17 @@ fn check_spelling(repository: &Path, folders: &[PathBuf]) -> Result<(), PortErro
         Err(PortError::Other(text.to_owned()))
     };
     as_on_disk(repository)?;
-    for folder in folders {
+    let below = |folder: &'a PathBuf| {
         as_on_disk(folder)?;
-        if folder == repository || !folder.starts_with(repository) {
-            let text = "Git cannot be asked about a folder that is not in the repository";
-            return Err(PortError::Other(text.to_owned()));
-        }
-    }
-    Ok(())
+        let below = folder.strip_prefix(repository).ok();
+        below
+            .filter(|below| !below.as_os_str().is_empty())
+            .ok_or_else(|| {
+                let text = "Git cannot be asked about a folder that is not in the repository";
+                PortError::Other(text.to_owned())
+            })
+    };
+    folders.iter().map(below).collect()
 }
 
 /// Where Git is to stop, so that it answers for `repository` or not at all: it passes over a
@@ -168,9 +200,9 @@ mod tests {
             }
         }
 
-        /// Runs `git` in `folder` to make what a test looks at.
+        /// Runs `git` in `folder` to make what a test looks at, and returns what it prints.
         #[expect(clippy::disallowed_methods, reason = "a test makes its repository")]
-        fn run(&self, folder: &Path, arguments: &[&str]) {
+        fn run(&self, folder: &Path, arguments: &[&str]) -> Vec<u8> {
             let mut git = Command::new("/usr/bin/git");
             git.current_dir(folder)
                 .env_clear()
@@ -184,6 +216,7 @@ mod tests {
             let ran = git.output().unwrap();
             let errors = String::from_utf8_lossy(&ran.stderr);
             assert!(ran.status.success(), "git {arguments:?}: {errors}");
+            ran.stdout
         }
 
         /// A new repository named `name` that ignores what `ignored` says.
@@ -446,6 +479,82 @@ mod tests {
         }
     }
 
+    /// Git's name for a file with nothing in it.
+    const EMPTY: &str = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
+
+    /// A repository that ignores `dist` and tracks `<on_disk>/dist/kept`, which its index
+    /// spells `<in_index>/dist/kept`, as after a rename that came in with a pull.
+    fn spelled_otherwise(fixture: &Fixture, on_disk: &str, in_index: &str) -> (PathBuf, PathBuf) {
+        let repository = fixture.repository("project", "dist/\n");
+        let folder = repository.join(on_disk).join("dist");
+        write(&folder.join("kept"), "");
+        // With this on, Git would compose the names that it is given here.
+        let exact = ["-c", "core.precomposeunicode=false"];
+        let git = |arguments: &[&str]| fixture.run(&repository, &[&exact, arguments].concat());
+        let (on_disk, in_index) = (
+            format!("{on_disk}/dist/kept"),
+            format!("{in_index}/dist/kept"),
+        );
+        git(&["add", "-f", &on_disk]);
+        git(&["update-index", "--force-remove", &on_disk]);
+        let entry = format!("100644,{EMPTY},{in_index}");
+        git(&["update-index", "--add", "--cacheinfo", &entry]);
+        git(&["add", ".gitignore"]);
+        git(&["commit", "-qm", "renamed"]);
+        let listed = git(&["ls-files", "-z"]);
+        assert_eq!(listed, format!(".gitignore\0{in_index}\0").into_bytes());
+        (repository, folder)
+    }
+
+    #[test]
+    fn sees_a_tracked_file_that_the_index_spells_in_another_case() {
+        let fixture = Fixture::new();
+        let (repository, folder) = spelled_otherwise(&fixture, "Apps/web", "apps/web");
+        let renamed = repository.join("apps/web/dist/kept");
+        assert!(
+            renamed.exists(),
+            "this test needs a volume that ignores case"
+        );
+
+        assert!(fixture.sees(&repository, &[folder]));
+    }
+
+    #[test]
+    fn sees_a_tracked_file_that_the_index_spells_in_the_other_unicode_form() {
+        let (composed, decomposed) = ("donn\u{e9}es", "donne\u{301}es");
+        for (on_disk, in_index) in [(composed, decomposed), (decomposed, composed)] {
+            for precompose in ["true", "false"] {
+                let fixture = Fixture::new();
+                let (repository, folder) = spelled_otherwise(&fixture, on_disk, in_index);
+                let setting = ["config", "core.precomposeunicode", precompose];
+                fixture.run(&repository, &setting);
+
+                let seen = fixture.git().sees_any(&repository, &[folder]);
+
+                assert_eq!(seen, Ok(true), "{on_disk:?} on disk, {precompose}");
+            }
+        }
+    }
+
+    /// Git does not look below the entry of a submodule, also when nothing is checked out there.
+    #[test]
+    fn sees_a_folder_below_the_entry_of_a_submodule() {
+        let fixture = Fixture::new();
+        let repository = fixture.repository("project", "target/\n");
+        let entry = format!("160000,{},part", "1".repeat(40));
+        fixture.run(
+            &repository,
+            &["update-index", "--add", "--cacheinfo", &entry],
+        );
+        let target = repository.join("part/target");
+        write(&target.join("app"), "built");
+
+        let found = fixture.git().repository_of(&target).unwrap();
+
+        assert_eq!(found, Some(repository.clone()));
+        assert!(fixture.sees(&repository, &[target]));
+    }
+
     /// Names the repository for the run of this test that asks with `GIT_DIR` set.
     const ASKED: &str = "DC_TEST_REPOSITORY";
 
@@ -559,18 +668,40 @@ mod tests {
         let folders = [repository.join("a"), repository.join("b c")];
         folders.iter().for_each(|one| fs::create_dir(one).unwrap());
         let (r, root) = (repository.display(), fixture.root.display());
-        let words = format!(
-            "-C {r} --literal-pathspecs -c core.fsmonitor=false ls-files -z --cached --others \
-             --exclude-standard --directory --no-empty-directory -- {r}/a {r}/b c"
+        let asked = format!("-C {r} --literal-pathspecs -c core.fsmonitor=false ls-files -z");
+        let others = format!(
+            "{asked} --others --exclude-standard --directory --no-empty-directory -- \
+             {r}/a {r}/b c"
         );
         let body = format!(
-            r#"[ "$*" = "{words}" ] || exit 3
-[ "$#" = 15 ] || exit 3
-[ "$GIT_OPTIONAL_LOCKS$GIT_NO_LAZY_FETCH" = 01 ] || exit 3
-[ "$GIT_CEILING_DIRECTORIES" = "{root}" ] && echo yes"#
+            r#"[ "$GIT_OPTIONAL_LOCKS$GIT_NO_LAZY_FETCH" = 01 ] || exit 3
+[ "$GIT_CEILING_DIRECTORIES" = "{root}" ] || exit 3
+case "$*" in
+"{others}") [ "$#" = 14 ] || exit 3 ;;
+"{asked} --cached") [ "$#" = 8 ] && printf 'b c/kept\\0' ;;
+*) exit 3 ;;
+esac"#
         );
 
         assert_eq!(answered(&fixture, (&repository, &folders), &body), Ok(true));
+    }
+
+    /// Answers the first question with nothing, and the second as `cached` says.
+    fn listed_by(cached: &str) -> Result<bool, PortError> {
+        answered_by(&format!(r#"case "$*" in *--cached*) {cached} ;; esac"#))
+    }
+
+    #[test]
+    fn takes_no_list_that_git_did_not_finish_with_success() {
+        assert_eq!(listed_by("printf 'target/x\\0'"), Ok(true));
+        assert_eq!(listed_by("printf 'src/x\\0'"), Ok(false));
+        for cached in ["exit 3", "printf 'src/x\\0'; exit 3", "printf x; kill $$"] {
+            let answer = listed_by(cached);
+            assert!(
+                matches!(answer, Err(PortError::Other(_))),
+                "{cached}: {answer:?}"
+            );
+        }
     }
 
     #[test]

@@ -149,7 +149,7 @@ impl Tools {
     ) -> Result<String, PortError> {
         let program = &command.program;
         let child = self.start(command, sandbox)?;
-        let (status, output) = finish(child, program, limit)?;
+        let (status, output) = finish(child, program, limit, OUTPUT_LIMIT)?;
         if !status.success() {
             let reason = format!(
                 "{status}; it was asked where it may not write or connect, which some older \
@@ -169,19 +169,42 @@ impl Tools {
         limit: Duration,
     ) -> Result<bool, PortError> {
         let program = question.program;
-        let mut run = self.sandboxed(program, Path::new(SANDBOX))?;
-        run.args(question.args);
-        for name in question.without {
-            run.env_remove(name);
-        }
-        run.envs(question.with.iter().copied());
-        let child = start_asked(run, program)?;
+        let child = self.ask(question)?;
         let (status, printed) =
             finish_with(child, program, |child| first_byte(child, program, limit))?;
         if !printed && !status.success() {
             return Err(failure(program, status));
         }
         Ok(printed)
+    }
+
+    /// Everything the program prints, up to `most` bytes, asked where [`Tools::capture`] asks.
+    /// An error unless it then exits with success within `limit`.
+    pub(crate) fn read_all(
+        &self,
+        question: &Question<'_>,
+        limit: Duration,
+        most: usize,
+    ) -> Result<Vec<u8>, PortError> {
+        let program = question.program;
+        let child = self.ask(question)?;
+        let (status, printed) = finish(child, program, limit, most)?;
+        if !status.success() {
+            return Err(failure(program, status));
+        }
+        Ok(printed)
+    }
+
+    /// Starts the program of `question` in its sandbox.
+    fn ask(&self, question: &Question<'_>) -> Result<Child, PortError> {
+        let program = question.program;
+        let mut run = self.sandboxed(program, Path::new(SANDBOX))?;
+        run.args(question.args);
+        for name in question.without {
+            run.env_remove(name);
+        }
+        run.envs(question.with.iter().copied());
+        start_asked(run, program)
     }
 
     /// Starts `command` in home, inside `sandbox`, as the leader of its own process group.
@@ -341,7 +364,7 @@ fn has_developer_tools(xcode_select: &Path) -> bool {
         .spawn();
     let finished = asked
         .ok()
-        .map(|child| finish(child, "xcode-select", XCODE_SELECT_LIMIT));
+        .map(|child| finish(child, "xcode-select", XCODE_SELECT_LIMIT, OUTPUT_LIMIT));
     matches!(finished, Some(Ok((status, _))) if status.success())
 }
 
@@ -355,13 +378,15 @@ fn start_asked(mut run: Command, program: &str) -> Result<Child, PortError> {
 }
 
 /// Waits at most `limit` for `child`, which must lead a process group of its own, and returns how
-/// it exited and what it printed. In every case it and its group are killed, and it is reaped.
+/// it exited and what it printed, at most `most` bytes. In every case it and its group are
+/// killed, and it is reaped.
 fn finish(
     child: Child,
     program: &str,
     limit: Duration,
+    most: usize,
 ) -> Result<(ExitStatus, Vec<u8>), PortError> {
-    finish_with(child, program, |child| listen(child, program, limit))
+    finish_with(child, program, |child| listen(child, program, limit, most))
 }
 
 /// Lets `listen` hear `child`, which must lead a process group of its own, and returns how it
@@ -383,18 +408,24 @@ fn finish_with<T>(
 }
 
 /// Reads what `child` prints and waits for it to exit, both within `limit`. It does not reap.
-fn listen(child: &mut Child, program: &str, limit: Duration) -> Result<Vec<u8>, PortError> {
+fn listen(
+    child: &mut Child,
+    program: &str,
+    limit: Duration,
+    most: usize,
+) -> Result<Vec<u8>, PortError> {
     let start = Instant::now();
     let too_late = || PortError::TimedOut(program.to_owned());
     // One byte more than the limit, to tell that there was more.
-    let reading = read_in_background(child.stdout.take(), OUTPUT_LIMIT as u64 + 1)
+    let reading = read_in_background(child.stdout.take(), most as u64 + 1)
         .map_err(|error| failure(program, error))?;
     let output = reading
         .recv_timeout(limit)
         .map_err(|_| too_late())?
         .map_err(|error| failure(program, error))?;
-    if output.len() > OUTPUT_LIMIT {
-        return Err(failure(program, "it printed more than 64 KiB"));
+    if output.len() > most {
+        let reason = format!("it printed more than {} KiB", most / 1024);
+        return Err(failure(program, reason));
     }
     wait_until_exited(child, program, start, limit)?;
     Ok(output)
@@ -829,6 +860,27 @@ mod tests {
 
         assert_eq!(printed, Err(PortError::TimedOut("/bin/sh".to_owned())));
         assert!(turns(&child, false));
+    }
+
+    #[test]
+    fn reads_all_of_an_answer_up_to_a_limit_and_only_after_success() {
+        let fake = Fakes::new();
+        let read = |body: &str, most| {
+            let args = [OsString::from("-c"), OsString::from(body)];
+            let question = Question {
+                program: "/bin/sh",
+                args: &args,
+                without: &[],
+                with: &[],
+            };
+            fake.tools().read_all(&question, LIMIT, most)
+        };
+
+        assert_eq!(read("printf 'a\\0b'", 3), Ok(b"a\0b".to_vec()));
+        for body in ["printf abcd", "printf abc; exit 3"] {
+            let answer = read(body, 3);
+            assert!(matches!(answer, Err(PortError::Other(_))), "{answer:?}");
+        }
     }
 
     /// Cargo sets `CARGO_MANIFEST_DIR` for every test it runs.
