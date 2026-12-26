@@ -57,18 +57,24 @@ use crate::tools::Tools;
 #[cfg(target_os = "macos")]
 const LOGS: &str = "Library/Logs";
 
-/// Every port of one home folder on this Mac, and the policy that goes with them.
+/// The ports that only read, and that nothing swaps.
 #[cfg(target_os = "macos")]
-pub struct MacPlatform {
-    policy: Policy,
+struct Readers {
     paths: MacPaths,
     locator: MacLocator,
     projects: MacProjects,
     meter: MacMeter,
-    apps: Box<dyn RunningApps>,
     space: MacSpace,
     prechecks: MacPrechecks,
     git: MacGit,
+}
+
+/// Every port of one home folder on this Mac, and the policy that goes with them.
+#[cfg(target_os = "macos")]
+pub struct MacPlatform {
+    policy: Policy,
+    readers: Readers,
+    apps: Box<dyn RunningApps>,
     /// From the user database, so that `HOME` cannot say what it is.
     account_home: Result<PathBuf, PortError>,
 }
@@ -84,7 +90,7 @@ impl MacPlatform {
             home: home.clone(),
             search_path,
         };
-        Ok(MacPlatform {
+        let readers = Readers {
             paths: MacPaths { home: home.clone() },
             locator: MacLocator {
                 home: home.clone(),
@@ -92,12 +98,15 @@ impl MacPlatform {
             },
             projects: MacProjects::default(),
             meter: MacMeter::default(),
-            apps: Box::new(MacApps),
             prechecks: prechecks(&home, tools.clone()),
             git: MacGit {
                 tools: tools.clone(),
             },
             space: MacSpace { home, tools },
+        };
+        Ok(MacPlatform {
+            readers,
+            apps: Box::new(MacApps),
             account_home: account_home(),
             policy,
         })
@@ -117,7 +126,7 @@ impl MacPlatform {
 
     /// The file that would be run for `program`, to be shown before it is.
     pub fn tool_path(&self, program: &str) -> Result<PathBuf, PortError> {
-        self.locator.tools.resolve(program)
+        self.readers.locator.tools.resolve(program)
     }
 
     /// Everything that may change the disk, and the policy as it is now. To be called once the
@@ -146,7 +155,7 @@ impl MacPlatform {
         Ok(Writers {
             policy,
             remover: FsRemover,
-            tools: self.locator.tools.clone(),
+            tools: self.readers.locator.tools.clone(),
             journal,
         })
     }
@@ -154,14 +163,14 @@ impl MacPlatform {
     /// What `survey` reads through.
     pub fn read_ports(&self) -> ReadPorts<'_> {
         ReadPorts {
-            paths: &self.paths,
-            locator: &self.locator,
-            projects: &self.projects,
-            meter: &self.meter,
+            paths: &self.readers.paths,
+            locator: &self.readers.locator,
+            projects: &self.readers.projects,
+            meter: &self.readers.meter,
             apps: self.apps.as_ref(),
-            space: &self.space,
-            prechecks: &self.prechecks,
-            git: &self.git,
+            space: &self.readers.space,
+            prechecks: &self.readers.prechecks,
+            git: &self.readers.git,
         }
     }
 }
