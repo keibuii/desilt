@@ -569,6 +569,91 @@ pub struct WritePorts<'a> { remover, tools, journal }                           
 - [x] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. Luôn quét đủ mọi luật, kể cả khi có `--only`, vì lý do giữ `Overlaps` phụ thuộc vào các luật khác. `prompt::choose` dùng `dialoguer::MultiSelect` với `preselected` được chọn sẵn, mục bị giữ không nằm trong danh sách. `open_writers` chỉ được gọi sau khi đã xác nhận, và `execute` nhận `Writers::policy()`, không nhận policy lúc quét. Sau khi đưa vào Trash, in `Empty the Trash to get this space back.` và không in số đo trước và sau cho phần đó.
 - [x] **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(cli): add clean`.
 
+### Task 14b: Bốn luật dọn bằng Trash
+
+Bổ sung ngày 2026-12-26, người dùng đã đồng ý. Căn cứ: [nghiên cứu luật mới](2026-12-26-rule-research.md), mục 2.
+
+**Files:** Create: `rules/macos/{homebrew-cache,cargo-git,gradle-cache,xcode-derived-data}/{rule,fixture}.toml`. Modify: `crates/platform/src/macos/paths.rs` (`CACHE_FOLDERS` và `EXPECTED_FOLDERS`), `crates/platform/src/macos/apps.rs` (`INTERPRETERS`)
+
+| Luật | Nhóm | `location.paths` | `running` | `allow_git` |
+|---|---|---|---|---|
+| `homebrew-cache` | safe | `{user_caches}/Homebrew` | `brew` | `Homebrew keeps its own clones of formula sources here, and nobody works in them` |
+| `cargo-git` | rebuild | `{home}/.cargo/git/db`, `{home}/.cargo/git/checkouts` | `cargo`, `rust-analyzer` | `Cargo keeps its own clones of Git dependencies here, and nobody works in them` |
+| `gradle-cache` | rebuild | `{home}/.gradle/caches`, `{home}/.gradle/wrapper/dists` | `java`, `Android Studio.app`, `IntelliJ IDEA.app`, `IntelliJ IDEA CE.app` | không có |
+| `xcode-derived-data` | rebuild | `{home}/Library/Developer/Xcode/DerivedData` | `Xcode.app`, `Xcode-beta.app`, `xcodebuild` | `Xcode keeps its own clones of Swift packages here, and nobody works in them` |
+
+Mọi luật: `action = "trash"`, `verified = "pending"`.
+
+| Luật | `name` | `recreated_by` | `cost` | `source` |
+|---|---|---|---|---|
+| `homebrew-cache` | `Homebrew downloads` | `Homebrew downloads what it needs again when you install or update` | `Installing the same version again needs a network connection` | `https://github.com/Homebrew/brew/blob/main/Library/Homebrew/cmd/cleanup.rb` |
+| `cargo-git` | `Cargo Git sources` | `Cargo clones them again on the next build` | `The next build takes longer and needs a network connection. A repository that is gone from its server cannot be fetched again` | `https://doc.rust-lang.org/cargo/guide/cargo-home.html` |
+| `gradle-cache` | `Gradle caches` | `Gradle downloads or builds it again on the next build` | `The next build of every project takes much longer and needs a network connection` | `https://docs.gradle.org/current/userguide/directory_layout.html` |
+| `xcode-derived-data` | `Xcode derived data` | `Xcode builds and indexes each project again when you open it` | `The next build of every project takes much longer. Logs and test results of past runs are gone` | `https://developer.apple.com/documentation/xcode-release-notes/xcode-26-release-notes` |
+
+`must_stay` ít nhất phải có:
+- `homebrew-cache`: `Library/Logs/Homebrew/x`, `Library/Caches/Homebrew-other/x`.
+- `cargo-git`: mọi mục `must_stay` của `cargo-registry` trừ hai mục `.cargo/git/*`, thêm `.cargo/registry/cache/x`, `.cargo/registry/src/x`, `.cargo/git/x`.
+- `gradle-cache`: `.gradle/gradle.properties`, `.gradle/init.d/x.gradle`, `.gradle/jdks/x/bin/java`, `.gradle/daemon/9.6.1/x.log`, `.gradle/native/x`, `.gradle/wrapper/x`, `.m2/repository/x`.
+- `xcode-derived-data`: `Library/Developer/Xcode/Archives/x`, `Library/Developer/Xcode/UserData/x`, `Library/Developer/Xcode/iOS DeviceSupport/x`, `Library/Developer/CoreSimulator/Devices/x`.
+
+- [ ] **Bước 1: Viết test.** `EXPECTED_FOLDERS` thêm đúng năm mục: `.cargo/git/db`, `.cargo/git/checkouts`, `.gradle/caches`, `.gradle/wrapper/dists`, `Library/Developer/Xcode/DerivedData`. Trong `apps.rs`, với bảng tiến trình giả: `brew` được thấy khi chạy là `/bin/bash -p /opt/homebrew/bin/brew install x`, là `/bin/bash -p /opt/homebrew/Library/Homebrew/brew.sh install x`, và là `ruby -W1 --disable=gems,rubyopt /opt/homebrew/Library/Homebrew/brew.rb install x`. `java` được thấy qua đường dẫn chương trình. Một `bash` chạy script khác thì không phải `brew`.
+- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Thêm `ruby` và `bash` vào `INTERPRETERS`, vì `brew` là script của hai chương trình đó, thêm năm thư mục, viết bốn luật và bộ thử. File luật ghi chú ngắn vì sao: Homebrew không dùng `brew cleanup` (lệnh đó gỡ cả phiên bản cũ của phần mềm đã cài); Gradle không dọn cả `~/.gradle` và `java` là tên mà Gradle daemon chạy; Xcode không đụng `Archives`.
+- [ ] **Bước 4:** Test qua, bộ kiểm tra. Hai commit: `feat(platform): allow the caches of Cargo Git, Gradle and Xcode` và `feat: add rules for Homebrew, Cargo Git, Gradle and Xcode`.
+
+### Task 14c: Hai luật cho Go
+
+**Files:** Create: `rules/macos/{go-build-cache,go-module-cache}/{rule,fixture}.toml`. Modify: `crates/core/src/rule/{types,check,file}.rs`, `crates/core/src/{survey,checks}.rs`, `crates/platform/src/{tools,lib,journal}.rs`, `crates/platform/src/macos/{paths,prechecks}.rs`, `crates/platform/tests/rules.rs`, `crates/cli/src/render.rs`, `crates/cli/src/render/*.rs`, và các test đang dùng `PrecheckFailed`
+
+**Interfaces:** Produces: `OWNER_TOOLS` có thể có nhiều mục cho một chương trình. Một luật khớp với mục có **cả** `ask` lẫn `clean` giống nó. `Precheck::NoGoFuzzInputs`, trong file luật là `no-go-fuzz-inputs`. `Hold::PrecheckFailed(Precheck)`.
+
+| Luật | Nhóm | Hỏi | Dọn | `precheck` | `running` | `folders` trong `OWNER_TOOLS` |
+|---|---|---|---|---|---|---|
+| `go-build-cache` | safe | `go env GOCACHE` | `go clean -cache` | `no-go-fuzz-inputs` | `go`, `gopls`, `golangci-lint` | `{user_caches}/go-build` |
+| `go-module-cache` | rebuild | `go env GOMODCACHE` | `go clean -modcache` | không có | `go`, `gopls`, `golangci-lint` | `{home}/go/pkg/mod` |
+
+Cả hai `partial = false`, `verified = "pending"`.
+
+| Luật | `name` | `recreated_by` | `cost` | `source` |
+|---|---|---|---|---|
+| `go-build-cache` | `Go build cache` | `Go fills it again as it builds and tests` | `The next build and test run take longer` | `https://pkg.go.dev/cmd/go#hdr-Build_and_test_caching` |
+| `go-module-cache` | `Go module cache` | `Go downloads modules again on the next build` | `The next build takes longer and needs a network connection. A module that is gone from its server and its proxy cannot be fetched again` | `https://go.dev/ref/mod#go-clean-modcache` |
+
+Vì sao có `no-go-fuzz-inputs`: `go clean -cache` chỉ xoá các thư mục `00` tới `ff`, còn `fuzz` thì giữ lại (mã nguồn Go, `cmd/go/internal/clean/clean.go`). Nếu có dữ liệu trong đó thì con số "at least" sẽ cao hơn thực tế, nên mục này chỉ hiển thị. Phép kiểm tra đạt khi thư mục `fuzz` trong `GOCACHE` (biến môi trường, nếu không có thì `~/Library/Caches/go-build`) không tồn tại hoặc rỗng. Đọc lỗi thì không đạt, như mọi phép kiểm tra khác.
+
+Biến môi trường thêm vào `QUIET`: `GOENV=off`, `GOFLAGS=` (rỗng), `GOTOOLCHAIN=local`, `GOWORK=off`. Để trống `GOFLAGS` mà không có `GOENV=off` thì Go đọc tiếp file cấu hình của người dùng, và một cờ `-modcache` hay `-fuzzcache` ở đó sẽ khiến lệnh dọn xoá nhiều hơn. `GOTOOLCHAIN=local` để Go không tải bản Go khác.
+
+- [ ] **Bước 1: Viết test:**
+  - `check.rs`: hai lệnh của Go được nhận. `go env GOCACHE` đi với `go clean -modcache` bị từ chối ở `action.command.args`, và thông báo nói hai lệnh không đi với nhau. `go clean -cache -modcache`, `go clean -fuzzcache`, `go clean` bị từ chối. `no-go-fuzz-inputs` bắt buộc với build cache và bị cấm với module cache. Thông báo về chương trình lạ liệt kê mỗi tên **một** lần: `uv, npm, pip3, pnpm, go`.
+  - `prechecks.rs`: đạt khi không có `fuzz`, khi `fuzz` rỗng; không đạt khi có file trong đó; theo biến `GOCACHE` khi có.
+  - `tools.rs`: chương trình được hỏi và chương trình dọn đều thấy đúng bốn biến trên, kể cả khi môi trường của người dùng có `GOFLAGS=-modcache`.
+  - Màn hình: mỗi `Precheck` có câu lý do riêng. Câu của uv giữ nguyên. Câu của Go: `skipped: it holds fuzzing inputs, which Go keeps`. JSON và log vẫn ghi `precheck_failed`.
+  - `rules.rs`: chương trình giả trả lời theo tham số, để hai luật của cùng một chương trình không ghi đè nhau.
+- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. Thêm `go/pkg/mod` vào `CACHE_FOLDERS`. **Bước 4:** Test qua, bộ kiểm tra. Commit theo từng phần: `core`, `platform`, `cli`, rồi hai luật. Mỗi commit phải tự qua bộ kiểm tra.
+
+`must_stay` ít nhất phải có: `go-build-cache`: `go/bin/x`, `go/src/x/main.go`, `go/pkg/mod/x`, `Library/Application Support/go/env`. `go-module-cache`: `go/bin/x`, `go/src/x/main.go`, `go/pkg/sumdb/x`, `Library/Caches/go-build/00/x`.
+
+Máy này không có Go. Không cài. Chỉ dùng chương trình giả.
+
+### Task 14d: Luật dọn nhẹ cho uv
+
+**Files:** Create: `rules/macos/uv-cache-unused/{rule,fixture}.toml`. Modify: `crates/core/src/rule/types.rs`, `crates/core/src/survey.rs`, và test của chúng
+
+**Interfaces:** Consumes: `OWNER_TOOLS` nhiều mục cho một chương trình (Task 14c).
+
+`uv-cache-unused`: nhóm rebuild, hỏi `uv cache dir`, dọn `uv cache prune`, `partial = true`, `precheck = "uv-link-mode-not-symlink"`, `running` là `uv` và `uvx`, `verified = "pending"`. Không có `allow_git`: chỉ luật Trash cần nó.
+
+| `name` | `recreated_by` | `cost` | `source` |
+|---|---|---|---|
+| `uv unused cache entries` | `uv makes the environments of its tools again when you run them` | `The next uvx run takes longer and may need a network connection` | `https://docs.astral.sh/uv/concepts/cache/` |
+
+Vì sao vẫn là REBUILD: `uv cache prune` xoá cả môi trường của `uvx`, và xoá gói mà trong cache không còn gì trỏ tới. Dự án cài bằng `link-mode = symlink` vẫn có thể đang dùng gói đó, và cấu hình trong từng dự án thì tool không thấy được.
+
+Hai luật cùng một thư mục: hiện `survey` giữ cả hai với `Overlaps`. Ngoại lệ, và chỉ ngoại lệ này: hai luật `command` của **cùng một chương trình**, tìm thấy **đúng cùng một** đường dẫn, và **đúng một** luật là `partial`. Phần `partial` không được đo nên không có gì bị tính hai lần. Mọi trường hợp khác vẫn là `Overlaps`: khác chương trình, một bên là thư mục con, cả hai `partial`, không bên nào `partial`, hoặc một bên là luật Trash.
+
+- [ ] **Bước 1: Viết test** trong `crates/core/tests/survey.rs`: ngoại lệ trên, và **từng** trường hợp vẫn phải bị giữ. Một test nữa: chọn cả hai luật thì kế hoạch có hai bước, và tổng dự kiến bằng đúng phần của `uv-cache`. `rules.rs` (`no_two_rules_overlap`) phải qua với cả bộ luật.
+- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. **Bước 4:** Test qua, bộ kiểm tra. Hai commit: `feat(core): let a partial cleaning share the folder of a full one` và `feat: add a rule for unused uv cache entries`.
+
 ### Task 15: Thử xoá thật trên máy dùng một lần
 
 **Files:** Create: `.github/workflows/verify-rules.yml`, `scripts/verify/<rule-id>.sh`. Modify: `rules/macos/*/rule.toml`
