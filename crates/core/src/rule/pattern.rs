@@ -345,6 +345,9 @@ mod tests {
             "{home}/library/PNPM",
             "{user_caches}/pip",
             "{user_caches}/Pip/http/*",
+            "{user_caches}/go-build/00",
+            "{home}/go",
+            "{home}/go/pkg/mod",
         ] {
             let message = refusal(TRASH, "{user_caches}/Microsoft Edge", path);
             assert!(message.contains("location.paths"), "{path}: {message}");
