@@ -60,10 +60,10 @@ const TRACKED: &[&str] = &[
     "--stage",
     "--sparse",
 ];
-/// Is there a branch, a tag or any other ref? Nothing is tracked in a repository just made, which
-/// has none. One that has a ref and tracks nothing has most likely lost its index, and with it
-/// the list of what is committed.
-const ANY_REF: &[&str] = &["for-each-ref", "--count=1"];
+/// Is there a branch, a tag or any other ref, or a commit that only `HEAD` leads to? Nothing is
+/// tracked in a repository just made, which has none of them. One that has a ref and tracks
+/// nothing has most likely lost its index, and with it the list of what is committed.
+const ANY_REF: &[&str] = &["for-each-ref", "--include-root-refs", "--count=1"];
 /// Git takes no lock to refresh its index, and does not fetch what a partial clone lacks, which
 /// would run programs that the settings of the repository name. It gives no advice, which it would
 /// write to stderr, where every word counts as a failure.
@@ -810,17 +810,40 @@ mod tests {
         assert_eq!(seen_beside_a_closed_folder("notes"), Ok(true));
     }
 
-    #[test]
     #[expect(
         clippy::disallowed_methods,
         reason = "damages the test's own repository"
     )]
+    fn lose_the_index(repository: &Path) {
+        fs::remove_file(repository.join(".git/index")).unwrap();
+    }
+
+    #[test]
     fn fails_for_a_repository_that_lost_its_index() {
         let fixture = Fixture::new();
         let (repository, target) = with_target(&fixture);
         fixture.run(&repository, &["add", "-f", "target/debug/app"]);
         fixture.run(&repository, &["commit", "-qm", "kept"]);
-        fs::remove_file(repository.join(".git/index")).unwrap();
+        lose_the_index(&repository);
+
+        let text = reason(fixture.git().sees_any(&repository, &[target]));
+
+        assert!(text.contains("tracks nothing"), "{text}");
+    }
+
+    /// As after a checkout of `FETCH_HEAD` in a repository just made: no branch and no tag.
+    #[test]
+    fn fails_without_an_index_when_only_head_leads_to_a_commit() {
+        let fixture = Fixture::new();
+        let (repository, target) = with_target(&fixture);
+        fixture.run(&repository, &["add", "-f", "target/debug/app"]);
+        fixture.run(&repository, &["commit", "-qm", "kept"]);
+        let branch = fixture.run(&repository, &["symbolic-ref", "--short", "HEAD"]);
+        let branch = String::from_utf8(branch).unwrap();
+        fixture.run(&repository, &["checkout", "-q", "--detach"]);
+        fixture.run(&repository, &["branch", "-q", "-D", branch.trim_end()]);
+        assert_eq!(fixture.run(&repository, &["for-each-ref"]), b"");
+        lose_the_index(&repository);
 
         let text = reason(fixture.git().sees_any(&repository, &[target]));
 
@@ -1003,7 +1026,7 @@ case "$*" in
 "{others}") [ "$#" = 16 ] || exit 3 ;;
 "{asked} --cached --stage --sparse")
     [ "$#" = 12 ] && {listed} ;;
-"{common} for-each-ref --count=1") [ "$#" = 7 ] && echo ref ;;
+"{common} for-each-ref --include-root-refs --count=1") [ "$#" = 8 ] && echo ref ;;
 *) exit 3 ;;
 esac"#
             )
@@ -1033,6 +1056,24 @@ case "$*" in *rev-parse*) echo true; echo ;; esac"#
             let text = reason(with_complaint(question, "echo 'warning: odd' >&2"));
             assert_eq!(text, "`git` failed: warning: odd", "{question}");
         }
+    }
+
+    /// One that is too old for `--include-root-refs` ends so.
+    #[test]
+    fn needs_the_last_question_only_when_nothing_is_tracked() {
+        let listed = |cached: &str| {
+            answered_by(&format!(
+                r#"case "$*" in
+*--cached*) {cached} ;;
+*for-each-ref*) echo "error: unknown option" >&2; exit 129 ;;
+esac"#
+            ))
+        };
+
+        let text = reason(listed("true"));
+        assert_eq!(text, "`git` failed: error: unknown option");
+        let elsewhere = listed(r"printf '100644 %040d 0\tsrc/x\0' 0");
+        assert_eq!(elsewhere, Ok(false));
     }
 
     #[test]
