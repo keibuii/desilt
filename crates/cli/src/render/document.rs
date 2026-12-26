@@ -261,7 +261,7 @@ verified = "pending"
             ),
             (
                 Hold::PrecheckFailed(Precheck::NoGoFuzzInputs),
-                "skipped: it holds fuzzing inputs, which Go keeps",
+                "skipped: it may hold fuzzing inputs, which Go keeps",
                 "precheck_failed",
             ),
             (
