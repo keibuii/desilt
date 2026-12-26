@@ -8,10 +8,15 @@
 //! than the volume, so they can only find more.
 //!
 //! The list was tried on APFS of macOS 27.
+//!
+//! What Git tracks comes as `ls-files --stage` prints it: for each entry its mode, object and
+//! stage, a tab and the path.
 
 use std::collections::HashSet;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
+
+use desilt_core::ports::PortError;
 
 /// What the volume takes these characters for.
 const STANDS_FOR: &[(char, &str)] = &[
@@ -29,6 +34,10 @@ const STANDS_FOR: &[(char, &str)] = &[
     ('\u{fb05}', "st"),
     ('\u{fb06}', "st"),
 ];
+
+/// The modes of the entries below which Git does not look: a submodule, and a folder that a
+/// sparse index did not open.
+const CLOSED: [&[u8]; 2] = [b"160000", b"040000"];
 
 /// The key of every name that is not all ASCII. No name holds a zero.
 const OTHER: u8 = 0;
@@ -62,24 +71,62 @@ impl Folders {
         self.asked.insert(key);
     }
 
-    /// Whether a path of `listed`, each ended by a zero, lies in one of the folders, is one of
-    /// them, or is above one: the entry of a submodule, below which Git does not look.
-    pub(super) fn holds_any(&self, listed: &[u8]) -> bool {
+    /// Whether an entry of `listed`, each ended by a zero, lies in one of the folders or is
+    /// one of them, or is a closed entry above one, which may hold anything. A file or a link
+    /// above a folder has nothing below it. An error when a record cannot be read.
+    pub(super) fn holds_any(&self, listed: &[u8]) -> Result<bool, PortError> {
+        if listed.is_empty() {
+            return Ok(false);
+        }
+        let unreadable = || PortError::Other("what Git lists cannot be read".to_owned());
+        let records = listed.strip_suffix(b"\0").ok_or_else(unreadable)?;
         let mut key = Vec::new();
-        let mut paths = listed.split(|&byte| byte == 0);
-        paths.any(|path| !path.is_empty() && self.holds(path, &mut key))
+        for record in records.split(|&byte| byte == 0) {
+            let entry = Entry::read(record).ok_or_else(unreadable)?;
+            if self.holds(&entry, &mut key) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// `key` is only room to work in.
-    fn holds(&self, path: &[u8], key: &mut Vec<u8>) -> bool {
+    fn holds(&self, entry: &Entry<'_>, key: &mut Vec<u8>) -> bool {
         key.clear();
-        for name in names(path) {
+        for name in names(entry.path) {
             push_name(key, name);
             if self.asked.contains(key.as_slice()) {
                 return true;
             }
         }
-        self.above.contains(key.as_slice())
+        CLOSED.contains(&entry.mode) && self.above.contains(key.as_slice())
+    }
+}
+
+/// One record of the list.
+struct Entry<'a> {
+    mode: &'a [u8],
+    /// Without the `/` that ends the path of a folder.
+    path: &'a [u8],
+}
+
+impl<'a> Entry<'a> {
+    /// Reads `<mode> <object> <stage>`, a tab and the path. `None` when it is not that.
+    fn read(record: &'a [u8]) -> Option<Entry<'a>> {
+        let tab = record.iter().position(|&byte| byte == b'\t')?;
+        let (head, path) = (&record[..tab], &record[tab + 1..]);
+        let mut fields = head.split(|&byte| byte == b' ');
+        let (mode, object, stage) = (fields.next()?, fields.next()?, fields.next()?);
+        let path = path.strip_suffix(b"/").unwrap_or(path);
+        let as_expected = fields.next().is_none()
+            && mode.len() == 6
+            && mode.iter().all(u8::is_ascii_digit)
+            // SHA-1 or SHA-256.
+            && matches!(object.len(), 40 | 64)
+            && object.iter().all(u8::is_ascii_hexdigit)
+            && matches!(stage, b"0" | b"1" | b"2" | b"3")
+            && !path.is_empty();
+        as_expected.then_some(Entry { mode, path })
     }
 }
 
@@ -114,12 +161,24 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
+    use desilt_core::ports::PortError;
+
     use super::{Folders, STANDS_FOR};
 
-    /// Whether `listed`, one path that Git tracks, counts for `folder`.
+    /// The record of an entry as `ls-files --stage -z` prints it.
+    fn record(mode: &str, path: &[u8]) -> Vec<u8> {
+        let head = format!("{mode} {} 0\t", "a".repeat(40));
+        [head.as_bytes(), path, b"\0"].concat()
+    }
+
+    fn holds(folder: &str, list: &[u8]) -> Result<bool, PortError> {
+        Folders::new([Path::new(folder)].into_iter()).holds_any(list)
+    }
+
+    /// Whether `listed`, the path of a submodule, which also counts from above, counts for
+    /// `folder`.
     fn counts(folder: &str, listed: &[u8]) -> bool {
-        let list = [listed, b"\0"].concat();
-        Folders::new([Path::new(folder)].into_iter()).holds_any(&list)
+        holds(folder, &record("160000", listed)).unwrap()
     }
 
     #[test]
@@ -210,8 +269,60 @@ mod tests {
         let folders = ["a/dist", "b/dist"];
         let folders = Folders::new(folders.iter().map(Path::new));
 
-        assert!(folders.holds_any(b"src/main\0b/dist/kept\0"));
-        assert!(!folders.holds_any(b"src/main\0b/src\0"));
-        assert!(!folders.holds_any(b""));
+        let listed = |paths: [&str; 2]| {
+            let records = paths.map(|path| record("100644", path.as_bytes()));
+            folders.holds_any(&records.concat())
+        };
+
+        assert_eq!(listed(["src/main", "b/dist/kept"]), Ok(true));
+        assert_eq!(listed(["src/main", "b/src"]), Ok(false));
+        assert_eq!(folders.holds_any(b""), Ok(false));
+    }
+
+    #[test]
+    fn takes_only_a_closed_entry_above_a_folder_for_something_in_it() {
+        let cases = [
+            ("160000", "a/b", true),
+            ("040000", "a/b/", true),
+            ("040000", "a/", true),
+            ("100644", "a/b", false),
+            ("100755", "a", false),
+            ("120000", "a/b", false),
+            // In the folder, or the folder itself, anything counts.
+            ("100644", "a/b/dist", true),
+            ("120000", "a/b/dist", true),
+            ("040000", "a/b/dist/", true),
+            ("040000", "a/b/dist/sub/", true),
+            ("040000", "a/c/", false),
+        ];
+        for (mode, path, expected) in cases {
+            let held = holds("a/b/dist", &record(mode, path.as_bytes()));
+            assert_eq!(held, Ok(expected), "{mode} {path}");
+        }
+    }
+
+    #[test]
+    fn fails_on_a_record_that_it_cannot_read() {
+        let object = "a".repeat(40);
+        let broken = [
+            format!("100644 {object} 0 src\0"),
+            format!("100644 {object}\tsrc\0"),
+            format!("100644 {object} 0 more\tsrc\0"),
+            format!("10064 {object} 0\tsrc\0"),
+            format!("100644 {object} 4\tsrc\0"),
+            "100644 abc 0\tsrc\0".to_owned(),
+            format!("100644 {object} 0\t\0"),
+            // Cut off before its end.
+            format!("100644 {object} 0\tsrc"),
+            "src\0".to_owned(),
+            "\0".to_owned(),
+        ];
+        for list in broken {
+            let held = holds("dist", list.as_bytes());
+            assert!(
+                matches!(held, Err(PortError::Other(_))),
+                "{list:?}: {held:?}"
+            );
+        }
     }
 }

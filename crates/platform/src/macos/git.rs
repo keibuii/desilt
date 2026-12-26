@@ -44,7 +44,18 @@ const UNTRACKED: &[&str] = &[
 ];
 /// Which files are tracked, in the whole repository? Git is not asked about the folders, as it
 /// compares paths byte by byte: see [`tracked`].
-const TRACKED: &[&str] = &["ls-files", "-z", "--cached"];
+/// With `--sparse`, a folder that a sparse index did not open stays one entry. Without it Git
+/// opens it, and when that fails, leaves it out and ends with success all the same. The setting
+/// keeps Git from opening such a folder because it is on the disk too.
+const TRACKED: &[&str] = &[
+    "-c",
+    "sparse.expectFilesOutsideOfPatterns=true",
+    "ls-files",
+    "-z",
+    "--cached",
+    "--stage",
+    "--sparse",
+];
 /// Git takes no lock to refresh its index, and does not fetch what a partial clone lacks, which
 /// would run programs that the settings of the repository name.
 const VARIABLES: &[(&str, &str)] = &[("GIT_OPTIONAL_LOCKS", "0"), ("GIT_NO_LAZY_FETCH", "1")];
@@ -97,7 +108,7 @@ impl Git for MacGit {
         }
         let args = arguments(repository, TRACKED);
         let listed = self.tools.read_all(&question(&args), LIMIT, LIST_LIMIT)?;
-        Ok(Folders::new(below.into_iter()).holds_any(&listed))
+        Folders::new(below.into_iter()).holds_any(&listed)
     }
 }
 
@@ -628,6 +639,69 @@ mod tests {
         assert!(matches!(answer, Err(PortError::Other(_))), "{answer:?}");
     }
 
+    /// A cone-mode sparse checkout of `b` with a sparse index, which holds `a` as one entry.
+    /// `a/dist/kept` is tracked and put back on disk. `dist/` is ignored, also `b/dist`.
+    fn sparse(fixture: &Fixture) -> PathBuf {
+        let repository = fixture.repository("project", "dist/\n");
+        for file in ["a/dist/kept", "a/source", "b/source"] {
+            write(&repository.join(file), "mine");
+        }
+        fixture.run(&repository, &["add", "-f", "."]);
+        fixture.run(&repository, &["commit", "-qm", "first"]);
+        let cone = ["sparse-checkout", "set", "--cone", "--sparse-index", "b"];
+        fixture.run(&repository, &cone);
+        assert!(!repository.join("a").exists());
+        let listed = fixture.run(&repository, &["ls-files", "--stage", "--sparse"]);
+        let listed = String::from_utf8(listed).unwrap();
+        assert!(
+            listed.contains("040000 ") && listed.contains("\ta/\n"),
+            "{listed}"
+        );
+        write(&repository.join("a/dist/kept"), "mine");
+        write(&repository.join("b/dist/app"), "built");
+        repository
+    }
+
+    /// Without the tree, Git cannot open the entry of `a`, leaves it out of its list and ends
+    /// with success.
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "damages the test's own repository"
+    )]
+    fn sees_a_tracked_file_below_an_entry_that_git_cannot_open() {
+        let fixture = Fixture::new();
+        let repository = sparse(&fixture);
+        let tree = fixture.run(&repository, &["rev-parse", "HEAD:a"]);
+        let tree = String::from_utf8(tree).unwrap();
+        let (start, rest) = tree.trim_end().split_at(2);
+        fs::remove_file(repository.join(".git/objects").join(start).join(rest)).unwrap();
+
+        assert!(fixture.sees(&repository, &[repository.join("a/dist")]));
+    }
+
+    #[test]
+    fn answers_for_a_sparse_checkout() {
+        let fixture = Fixture::new();
+        let repository = sparse(&fixture);
+
+        assert!(fixture.sees(&repository, &[repository.join("a/dist")]));
+        assert!(!fixture.sees(&repository, &[repository.join("b/dist")]));
+    }
+
+    /// Both names are outside of ASCII, so they have one key. A file has nothing below it.
+    #[test]
+    fn takes_no_tracked_file_for_a_folder_above() {
+        let fixture = Fixture::new();
+        let repository = fixture.repository("project", "dist/\n");
+        write(&repository.join("\u{110}\u{1ec1} b\u{e0}i.docx"), "mine");
+        fixture.run(&repository, &["add", "."]);
+        let dist = repository.join("D\u{1ef1} \u{e1}n/dist");
+        write(&dist.join("app"), "built");
+
+        assert!(!fixture.sees(&repository, &[dist]));
+    }
+
     /// Names the repository for the run of this test that asks with `GIT_DIR` set.
     const ASKED: &str = "DC_TEST_REPOSITORY";
 
@@ -763,7 +837,8 @@ mod tests {
 case "$*" in
 "{common} rev-parse --is-inside-work-tree --show-prefix") [ "$#" = 8 ] && printf 'true\n\n' ;;
 "{others}") [ "$#" = 14 ] || exit 3 ;;
-"{asked} --cached") [ "$#" = 8 ] && printf 'b c/kept\0' ;;
+"{common} -c sparse.expectFilesOutsideOfPatterns=true ls-files -z --cached --stage --sparse")
+    [ "$#" = 12 ] && printf '100644 %040d 0\tb c/kept\0' 0 ;;
 *) exit 3 ;;
 esac"#
         );
@@ -778,9 +853,12 @@ esac"#
 
     #[test]
     fn takes_no_list_that_git_did_not_finish_with_success() {
-        assert_eq!(listed_by("printf 'target/x\\0'"), Ok(true));
-        assert_eq!(listed_by("printf 'src/x\\0'"), Ok(false));
-        for cached in ["exit 3", "printf 'src/x\\0'; exit 3", "printf x; kill $$"] {
+        let record = |path: &str| format!(r"printf '100644 %040d 0\t{path}\0' 0");
+        assert_eq!(listed_by(&record("target/x")), Ok(true));
+        assert_eq!(listed_by(&record("src/x")), Ok(false));
+        let after_a_list = format!("{}; exit 3", record("src/x"));
+        // Git that does not know `--sparse` ends as the first does.
+        for cached in ["exit 129", &after_a_list, "printf x; kill $$", "echo src/x"] {
             let answer = listed_by(cached);
             assert!(
                 matches!(answer, Err(PortError::Other(_))),
