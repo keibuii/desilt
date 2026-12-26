@@ -198,18 +198,30 @@ mod tests {
 
     #[test]
     #[ignore = "makes an APFS disk image, which has left a hung formatter on a Mac; CI runs it"]
-    fn an_image_that_is_still_attached_is_not_done() {
+    fn a_disk_left_without_its_volume_is_detached() {
         let image = ApfsImage::new("dc-attached");
         let unmount = ["unmount", image.path().to_str().unwrap()];
         let unmounted = output_within("/usr/sbin/diskutil", &unmount, LIMIT).unwrap();
         assert!(unmounted.status.success(), "{unmounted:?}");
 
-        assert!(!image.detach(), "its disk is still attached");
+        assert!(image.disk().is_some(), "the disk went with its volume");
 
-        // Looked up just now, by the path of this test's own image.
-        let disk = image.disk().unwrap();
-        let detached = output_within("/usr/bin/hdiutil", &["detach", &disk], LIMIT).unwrap();
-        assert!(detached.status.success(), "{detached:?}");
+        assert!(image.detach());
+
+        assert_eq!(image.disk(), None);
+    }
+
+    #[test]
+    #[ignore = "makes an APFS disk image, which has left a hung formatter on a Mac; CI runs it"]
+    fn an_image_in_use_is_not_done() {
+        let image = ApfsImage::new("dc-in-use");
+        let open = fs::File::create(image.path().join("open")).unwrap();
+
+        let patience = Duration::from_secs(2);
+        assert!(!image.detach_within(patience), "a file on it is open");
+
+        assert!(image.disk().is_some());
+        drop(open);
         assert!(image.detach());
     }
 

@@ -14,6 +14,9 @@ use tempfile::TempDir;
 
 /// How long one program may take.
 const LIMIT: Duration = Duration::from_secs(60);
+/// How long a disk may stay busy. The system's `storagekitd` opens the disk of a new image to
+/// look at it, and was seen to hold one for ten seconds.
+const BUSY: Duration = Duration::from_secs(60);
 /// Held while an image is made and attached: `hdiutil create` once hung in `newfs_apfs` while
 /// tests made images side by side.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
@@ -61,18 +64,34 @@ impl ApfsImage {
             mount: fs::canonicalize(mount).unwrap(),
             temp: Some(temp),
         };
-        let create = ["create", "-size", "1g", "-type", "SPARSE", "-fs", "APFS"];
+        attached.create();
         let file = image.to_str().unwrap();
-        create_image(
-            &[&create[..], &["-volname", &attached.volume, file]].concat(),
-            &attached.volume,
-        );
         let mount = attached.mount.to_str().unwrap();
         run(
             "/usr/bin/hdiutil",
             &["attach", "-nobrowse", "-mountpoint", mount, file],
         );
         attached
+    }
+
+    /// Makes the image. `hdiutil create` attaches it for that, and can find its disk busy when it
+    /// is done, as `detach` can.
+    fn create(&self) {
+        let create = ["create", "-ov", "-size", "1g", "-type", "SPARSE", "-fs"];
+        let own = [
+            "APFS",
+            "-volname",
+            &self.volume,
+            self.image.to_str().unwrap(),
+        ];
+        for _ in 0..3 {
+            let Err(printed) = create_image(&[&create[..], &own].concat(), &self.volume) else {
+                return;
+            };
+            let is_busy = printed.contains("Resource busy");
+            assert!(is_busy && self.detach(), "hdiutil create: {printed}");
+        }
+        panic!("hdiutil create: the disk was busy each time");
     }
 
     pub fn path(&self) -> &Path {
@@ -114,23 +133,38 @@ impl ApfsImage {
         blocks * 1024
     }
 
-    /// Detaches what is mounted at this test's own mount point, and says whether nothing is
-    /// left: no volume there and no disk of this image. It never names a disk: once freed, its
-    /// number can go to another image.
+    /// Detaches this test's own image, and says whether nothing is left: no volume at the mount
+    /// point and no disk of this image.
     pub fn detach(&self) -> bool {
-        for attempt in 0..5 {
-            thread::sleep(Duration::from_millis(500 * attempt));
-            if self.is_gone() {
-                return true;
+        self.detach_within(BUSY)
+    }
+
+    /// Like `detach`, but gives up after `patience`.
+    pub fn detach_within(&self, patience: Duration) -> bool {
+        let start = Instant::now();
+        while !self.is_gone() {
+            if start.elapsed() > patience {
+                return false;
             }
-            // Without a volume there is only the disk, which may be about to go by itself.
-            if self.is_mounted() {
-                let mount = self.mount.to_str().unwrap_or_default();
-                // A failure shows as the volume still being there.
-                let _ = output_within("/usr/bin/hdiutil", &["detach", mount], LIMIT);
+            if let Some(left) = self.left_to_detach() {
+                // A failure shows as the volume or the disk still being there.
+                let _ = output_within("/usr/bin/hdiutil", &["detach", &left], LIMIT);
             }
+            thread::sleep(Duration::from_millis(500));
         }
-        self.is_gone()
+        true
+    }
+
+    /// What `hdiutil detach` has to be given: the mount point, or the disk once there is no
+    /// volume. A `detach` can unmount the volume and then find the disk busy, and such a disk
+    /// never goes by itself. It is looked up anew each time, by the path of the image, as the
+    /// number of a freed disk can go to another image.
+    fn left_to_detach(&self) -> Option<String> {
+        if self.is_mounted() {
+            return self.mount.to_str().map(str::to_owned);
+        }
+        let disk = self.attached_as().ok().flatten()?;
+        (!disk.is_empty()).then_some(disk)
     }
 
     fn is_gone(&self) -> bool {
@@ -207,13 +241,16 @@ impl ApfsImage {
 
 /// Runs `hdiutil create`. When it runs out of time, the `newfs_apfs` that it had started lives
 /// on, outside the group that is stopped, and waits for a disk whose number another one can get.
-fn create_image(arguments: &[&str], volume: &str) {
+/// The error is what it printed.
+fn create_image(arguments: &[&str], volume: &str) -> Result<(), String> {
     let output = output_within("/usr/bin/hdiutil", arguments, LIMIT).unwrap_or_else(|failure| {
         let left = stop_formatters(volume).unwrap_or_default();
         panic!("{failure} {left}");
     });
-    let printed = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "hdiutil create: {printed}");
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(String::from_utf8_lossy(&output.stderr).into_owned())
 }
 
 /// The ids of the processes in `listing`, lines of `ps -o pid=,command=`, that are a
