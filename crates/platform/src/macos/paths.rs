@@ -48,6 +48,11 @@ const CACHE_FOLDERS: &[&str] = &[
     "Library/pnpm/store",
     ".cargo/registry/cache",
     ".cargo/registry/src",
+    ".cargo/git/db",
+    ".cargo/git/checkouts",
+    ".gradle/caches",
+    ".gradle/wrapper/dists",
+    "Library/Developer/Xcode/DerivedData",
 ];
 
 /// Reads paths as they relate to one home folder.
@@ -272,11 +277,16 @@ mod tests {
         ".cache/huggingface/token",
         ".cache/huggingface/stored_tokens",
     ];
-    const EXPECTED_FOLDERS: [&str; 4] = [
+    const EXPECTED_FOLDERS: [&str; 9] = [
         ".npm/_cacache",
         "Library/pnpm/store",
         ".cargo/registry/cache",
         ".cargo/registry/src",
+        ".cargo/git/db",
+        ".cargo/git/checkouts",
+        ".gradle/caches",
+        ".gradle/wrapper/dists",
+        "Library/Developer/Xcode/DerivedData",
     ];
 
     /// The same folder, spelled through the data volume, as `realpath` then keeps it.
