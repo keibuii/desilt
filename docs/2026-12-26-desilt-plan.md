@@ -503,7 +503,7 @@ pub trait Journal { fn started(&self, step: &Step) -> Result<(), PortError>; fn 
 pub struct WritePorts<'a> { remover, tools, journal }                                  // each: &'a dyn Trait
 ```
 
-- [ ] **Bước 1: Viết test:**
+- [x] **Bước 1: Viết test:**
   - `building_a_plan_removes_nothing`
   - `a_held_item_never_enters_a_plan`, kể cả khi được nêu tên trong `chosen`. Mục bị giữ vẫn có `targets` (ví dụ mục chứa repo git), nên phải xét `hold`, không xét `targets`.
   - `the_total_counts_a_clone_group_shared_by_two_items`
@@ -514,7 +514,7 @@ pub struct WritePorts<'a> { remover, tools, journal }                           
   - `skips_a_tool_that_now_names_another_folder`: luật dạng `command` hỏi lại công cụ ngay trước khi dọn, và facts đọc từ câu trả lời mới. Người dùng có thể để màn hình xác nhận mở cả giờ, còn lệnh dọn thì luôn chạy trên chỗ công cụ đang dùng.
   - `walks_a_folder_again_only_when_a_repository_would_hold_it`: chỉ luật `trash` không có `allow_git` mới phải đo lại.
   - `checks_the_path_after_writing_the_log_and_right_before_removal`: cổng giả ghi thứ tự gọi. Luật `trash`: `measure, running, running_from, started, facts, trash, finished`. Luật `command`: `precheck` nếu có, `running, running_from, locate, started, facts, run, finished`. Đo lại đứng đầu vì có thể mất vài giây.
-- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết theo sơ đồ `clean` trong `call-flow.md`. **Bước 4:** Test qua. Thêm doc-test `compile_fail` cho việc gọi `remover` từ `ReadPorts`. Bộ kiểm tra. Commit `feat(core): plan and execute removals`.
+- [x] **Bước 2:** Thấy lỗi. **Bước 3:** Viết theo sơ đồ `clean` trong `call-flow.md`. **Bước 4:** Test qua. Thêm doc-test `compile_fail` cho việc gọi `remover` từ `ReadPorts`. Bộ kiểm tra. Commit `feat(core): plan and execute removals`.
 
 ### Task 12: Xoá và đưa vào Trash
 
@@ -528,7 +528,8 @@ pub struct WritePorts<'a> { remover, tools, journal }                           
   - `delete_reports_a_file_it_cannot_remove`: thư mục con `chmod 500`, trả `Err`, các mục cùng cấp khác vẫn bị xoá.
   - Trên `ApfsImage`: `trash_moves_content_to_the_volume_trash`. File biến mất khỏi cache và có mặt trong `.Trashes/<uid>/` của ổ ảo.
 - [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. Trash dùng `TrashContext` với `DeleteMethod::NsFileManager`, vì cách mặc định đi qua Finder và bị macOS hỏi quyền. Xoá thẳng: với từng mục con, file và symlink dùng `remove_file`, thư mục dùng `remove_dir_all` (thư viện chuẩn không đi theo symlink). Cả hai đối chiếu lại `identity()` ngay trước khi bắt đầu.
-  Thùng rác của một file là của **ổ đĩa** chứa nó, nên một thư mục tạm trên ổ chính sẽ vào Trash thật của người dùng. Vì vậy bản debug từ chối `trash_contents` khi thư mục nằm cùng ổ với home của tài khoản. Phép so sánh là một hàm thuần, nhận hai mã ổ đĩa và được test riêng: không test nào được gọi `trash_contents` trên ổ chính để xem nó có từ chối không, vì khoá hỏng thì file sẽ vào Trash thật.
+  Thùng rác của một file là của **ổ đĩa** chứa nó, nên một thư mục tạm trên ổ chính sẽ vào Trash thật của người dùng. Vì vậy bản debug từ chối `trash_contents` khi thư mục nằm cùng ổ với home của tài khoản. Phép so sánh là một hàm thuần, nhận hai mã ổ đĩa và được test riêng: không test nào được gọi `trash_contents` trên ổ chính để xem nó có từ chối không, vì khoá hỏng thì file sẽ vào Trash thật. Home của tài khoản lấy từ `getpwuid`, không từ biến `HOME`, vì test đổi biến đó.
+  Test trên `ApfsImage` là `#[ignore]`. Trên máy phát triển nó chỉ chạy trong `sandbox-exec` cấm ghi vào `~/.Trash`.
   Một mục không xoá được không làm dừng các mục còn lại. Lỗi trả về nêu số mục còn lại và lý do đầu tiên.
 - [ ] **Bước 4:** Test qua, bộ kiểm tra. Commit `feat(platform): remove cache contents or move them to Trash`.
 
