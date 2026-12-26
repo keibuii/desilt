@@ -37,7 +37,7 @@ use crate::macos::{
     apps::MacApps,
     locator::MacLocator,
     meter::MacMeter,
-    paths::{MacPaths, policy_for},
+    paths::{MacPaths, effective_user, policy_for},
     prechecks::{MacPrechecks, uv_config_files},
     space::MacSpace,
 };
@@ -109,9 +109,19 @@ impl MacPlatform {
     /// Everything that may change the disk, and the policy as it is now. To be called once the
     /// user has confirmed. Opens the log, which is made when it is missing.
     ///
-    /// A debug build refuses the home of the account, so that no run during development can
-    /// remove anything of the user's.
+    /// Refused when run as root. A debug build also refuses the home of the account, so that
+    /// no run during development can remove anything of the user's.
     pub fn open_writers(&self) -> Result<Writers, PortError> {
+        self.open_writers_as(effective_user())
+    }
+
+    /// [`MacPlatform::open_writers`] for a process that has the rights of `user`.
+    fn open_writers_as(&self, user: u32) -> Result<Writers, PortError> {
+        // Before anything is created: a log that root made could not be opened again.
+        if user == 0 {
+            let text = "desilt removes nothing when run as root; run it again without sudo";
+            return Err(PortError::Other(text.to_owned()));
+        }
         if cfg!(debug_assertions) {
             // Before anything is created.
             refuse_the_accounts_home(&self.policy.home, &self.account_home)?;
@@ -388,6 +398,18 @@ mod tests {
 
         assert!(writers.policy().protected.contains(&real));
         assert!(!home.platform.policy().protected.contains(&real));
+    }
+
+    #[test]
+    fn writes_nothing_when_run_as_root() {
+        let home = Home::new();
+
+        let opened = home.platform.open_writers_as(0);
+
+        let message = opened.err().unwrap().to_string();
+        assert!(message.contains("without sudo"), "{message}");
+        assert!(!home.path("Library/Logs").exists());
+        assert!(home.platform.open_writers_as(501).is_ok());
     }
 
     // The account's home is the test's own, so that nothing is written to the real one if
