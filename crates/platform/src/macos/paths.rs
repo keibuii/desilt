@@ -5,7 +5,7 @@ use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use desilt_core::guard::{ClearedPath, FileIdentity, PathFacts, Policy};
+use desilt_core::guard::{ClearedFolder, ClearedPath, FileIdentity, PathFacts, Policy};
 use desilt_core::ports::{PathInspector, PortError};
 
 use super::port_error;
@@ -97,11 +97,31 @@ impl PathInspector for MacPaths {
     }
 }
 
+/// A clearance of the guard, of whichever kind. Its path and its identity are asked for
+/// together, so that no caller can hold one against that of another folder.
+pub(crate) trait Cleared {
+    /// The path that was cleared, and what it led to then.
+    fn place(&self) -> (&Path, FileIdentity);
+}
+
+impl Cleared for ClearedPath {
+    fn place(&self) -> (&Path, FileIdentity) {
+        (self.as_path(), self.identity())
+    }
+}
+
+impl Cleared for ClearedFolder {
+    fn place(&self) -> (&Path, FileIdentity) {
+        (self.as_path(), self.identity())
+    }
+}
+
 /// Whether the path of `target` still leads to the folder that was cleared, itself and no
 /// link. Asked right before anything is done to it by its path.
-pub(crate) fn leads_to_cleared(target: &ClearedPath) -> io::Result<bool> {
-    match fs::symlink_metadata(target.as_path()) {
-        Ok(metadata) => Ok(identity(&metadata) == target.identity()),
+pub(crate) fn leads_to_cleared(target: &impl Cleared) -> io::Result<bool> {
+    let (path, cleared) = target.place();
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(identity(&metadata) == cleared),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
     }

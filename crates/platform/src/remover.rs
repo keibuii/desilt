@@ -1,7 +1,8 @@
 //! The only place that deletes, and the way into the Trash.
 //!
-//! Both empty a cache folder and leave the folder itself. No link is followed, and nothing is
-//! forced: an entry that cannot be removed stays, and the others are still removed.
+//! A cache folder is emptied and stays itself. A build folder goes whole. No link is followed,
+//! and nothing is forced: an entry of a cache that cannot be removed stays, and the others are
+//! still removed.
 
 use std::cell::Cell;
 use std::fs::{self, Metadata};
@@ -15,7 +16,7 @@ use desilt_core::ports::{PortError, Remover};
 use crate::macos::paths::leads_to_cleared;
 use crate::macos::{port_error, trash};
 
-/// Empties cache folders on this Mac.
+/// Empties cache folders and removes build folders on this Mac.
 pub struct FsRemover;
 
 impl Remover for FsRemover {
@@ -30,19 +31,16 @@ impl Remover for FsRemover {
         empty(&target, delete)
     }
 
-    fn trash_folder(&self, _target: ClearedFolder) -> Result<(), PortError> {
-        Err(cannot_remove_whole())
+    fn trash_folder(&self, target: ClearedFolder) -> Result<(), PortError> {
+        // First of all, as above.
+        #[cfg(debug_assertions)]
+        refuse_the_accounts_volume(target.as_path())?;
+        remove_whole(&target, |folder, _| Ok(trash::move_to_trash(folder)?))
     }
 
-    fn delete_folder(&self, _target: ClearedFolder) -> Result<(), PortError> {
-        Err(cannot_remove_whole())
+    fn delete_folder(&self, target: ClearedFolder) -> Result<(), PortError> {
+        remove_whole(&target, delete)
     }
-}
-
-/// Nothing plans the removal of a whole folder yet.
-fn cannot_remove_whole() -> PortError {
-    let text = "whole folders cannot be removed yet, so nothing was removed";
-    PortError::Other(text.to_owned())
 }
 
 /// Keeps debug builds, and so every test, away from the user's own Trash. The Trash belongs to
@@ -70,6 +68,14 @@ struct Stuck {
     reason: io::Error,
     /// Whether part of what it held may be gone all the same.
     partly: bool,
+}
+
+impl Stuck {
+    /// The reason in one line, to be put into a sentence.
+    fn said(&self) -> String {
+        let reason = self.reason.to_string().replace('\n', " ");
+        reason.trim_end_matches('.').to_owned()
+    }
 }
 
 impl From<io::Error> for Stuck {
@@ -157,20 +163,37 @@ impl Tried {
     }
 }
 
+/// Removes the cleared folder itself with `remove`, as one entry of the folder it is in. One
+/// that is not there any more is a failure: it may have been moved, and nothing was removed.
+fn remove_whole(
+    target: &ClearedFolder,
+    remove: impl Fn(&Path, &Metadata) -> Result<(), Stuck>,
+) -> Result<(), PortError> {
+    // Asked last of all, as the walk for other volumes takes a while in a big folder.
+    let remove = |folder: &Path, metadata: &Metadata| {
+        if !leads_to_cleared(target)? {
+            let text = "the folder was moved or replaced after it was checked";
+            return Err(io::Error::other(text).into());
+        }
+        remove(folder, metadata)
+    };
+    remove_on(target.identity().device, target.as_path(), remove).map_err(|stuck| {
+        let left = if stuck.partly {
+            "the folder is not removed, and part of it may already be gone"
+        } else {
+            "nothing was removed"
+        };
+        PortError::Other(format!("{left}: {}", stuck.said()))
+    })
+}
+
 /// Removes one entry of a folder on `volume`. One that is gone already is done.
 fn remove_entry(
     entry: &Path,
     volume: u64,
     remove: impl Fn(&Path, &Metadata) -> Result<(), Stuck>,
 ) -> Result<(), Stuck> {
-    let removed = fs::symlink_metadata(entry)
-        .map_err(Stuck::from)
-        .and_then(|metadata| {
-            if metadata.is_dir() {
-                check_one_volume(entry, volume, device_of)?;
-            }
-            remove(entry, &metadata)
-        });
+    let removed = remove_on(volume, entry, remove);
     // Asked of the entry itself: a "not found" from deeper inside leaves it in place.
     let is_gone = || {
         let found = fs::symlink_metadata(entry);
@@ -180,6 +203,19 @@ fn remove_entry(
         Err(_) if is_gone() => Ok(()),
         removed => removed,
     }
+}
+
+/// Removes what is at `path`, unless a part of it is on another volume than `volume`.
+fn remove_on(
+    volume: u64,
+    path: &Path,
+    remove: impl Fn(&Path, &Metadata) -> Result<(), Stuck>,
+) -> Result<(), Stuck> {
+    let metadata = fs::symlink_metadata(path)?;
+    if metadata.is_dir() {
+        check_one_volume(path, volume, device_of)?;
+    }
+    remove(path, &metadata)
 }
 
 /// Deletes one entry for good. A link is removed itself, at the top or deeper.
@@ -269,7 +305,6 @@ fn report(left: &[(PathBuf, Stuck)]) -> Result<(), PortError> {
     };
     // Quoted with its escapes, as a name may hold a line break.
     let name = entry.file_name().unwrap_or(entry.as_os_str());
-    let reason = stuck.reason.to_string().replace('\n', " ");
     let partly = if left.iter().any(|(_, stuck)| stuck.partly) {
         ", and part of what is left may already be removed"
     } else {
@@ -278,7 +313,7 @@ fn report(left: &[(PathBuf, Stuck)]) -> Result<(), PortError> {
     Err(PortError::Other(format!(
         "{} {entries} left in the folder, the first being {name:?}: {}{partly}",
         left.len(),
-        reason.trim_end_matches('.')
+        stuck.said()
     )))
 }
 
