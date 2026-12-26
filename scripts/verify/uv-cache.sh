@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tries the rule `uv-cache`, with the uv of today and with the oldest one that can be asked.
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 1
 source "$ROOT/scripts/verify/projects.sh"
 
 # The first uv that has both `uv cache dir` and `uv cache clean`.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tries the rule `pnpm-store`, which keeps what a project still uses.
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 1
 
 GONE=$WORK/gone
 # Another cache of pnpm, which the plan does not name.

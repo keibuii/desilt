@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tries the rule `npm-cache`.
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 1
 
 CACHE=("$HOME/.npm/_cacache")
 # What `npx` has installed lies beside the cache, in `_npx`.

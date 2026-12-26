@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tries the rule `pip-cache`.
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 1
 
 VENV=$WORK/venv
 WAITING=$WORK/waiting

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The small projects that two trials share, each made in APP.
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 1
 
 # One crate from the registry and one from Git, a program that is installed beside the caches,
 # and settings with a made-up token.

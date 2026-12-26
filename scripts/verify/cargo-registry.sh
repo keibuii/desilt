@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tries the rule `cargo-registry`, for good and by way of the Trash.
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 1
 source "$ROOT/scripts/verify/projects.sh"
 
 CACHE=("$HOME/.cargo/registry/cache" "$HOME/.cargo/registry/src")

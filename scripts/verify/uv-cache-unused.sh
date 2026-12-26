@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tries the rule `uv-cache-unused`, alone and together with `uv-cache`.
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 1
 source "$ROOT/scripts/verify/projects.sh"
 
 CACHE=("$HOME/.cache/uv")

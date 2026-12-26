@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tries the rule `go-build-cache`.
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 1
 source "$ROOT/scripts/verify/projects.sh"
 
 CACHE=("$HOME/Library/Caches/go-build")

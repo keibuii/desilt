@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tries the rule `homebrew-cache`.
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 1
 
 BREW=$HOME/Library/Caches/Homebrew
 CACHE=("$BREW/downloads" "$BREW/api" "$BREW/api-source" "$BREW/bootsnap")

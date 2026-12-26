@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tries the rule `gradle-cache`.
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 1
 
 CACHE=("$HOME/.gradle/caches" "$HOME/.gradle/wrapper/dists")
 AROUND=("$HOME/.gradle" "$APP")
