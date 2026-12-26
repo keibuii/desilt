@@ -347,14 +347,25 @@ fn finish_with<T>(
     let _ = child.kill();
     // The signal misses a process that the child is just starting. Once the child is dead it
     // starts no more, and what it started is in the group.
-    while matches!(process::has_exited(child.id()), Ok(false)) {
-        thread::sleep(POLL);
+    if is_dead_and_unreaped(&child) {
+        process::kill_group(child.id());
     }
-    process::kill_group(child.id());
     let status = child.wait();
     let output = answer?;
     let status = status.map_err(|error| failure(program, error))?;
     Ok((status, output))
+}
+
+/// Waits for `child`, which was killed, to be dead, and says whether its id is still its own. Where
+/// `SIGCHLD` is ignored, macOS reaps a child by itself, and the id may name another by now.
+fn is_dead_and_unreaped(child: &Child) -> bool {
+    loop {
+        match process::has_exited(child.id()) {
+            Ok(false) => thread::sleep(POLL),
+            Ok(true) => return true,
+            Err(_) => return false,
+        }
+    }
 }
 
 /// Reads what `child` prints and waits for it to exit, both within `limit`. It does not reap.
@@ -526,7 +537,7 @@ mod tests {
     use desilt_core::rule::OwnerCommand;
 
     use super::fakes::{Fakes, command, write_script};
-    use super::{CLEAN_LIMIT, PROFILE, Question, Tools};
+    use super::{CLEAN_LIMIT, PROFILE, Question, Tools, is_dead_and_unreaped};
 
     const LIMIT: Duration = Duration::from_secs(10);
 
@@ -782,6 +793,16 @@ mod tests {
         assert_eq!(printed, Ok(true));
         assert!(start.elapsed() < Duration::from_secs(2));
         assert!(turns(&child, false));
+    }
+
+    #[test]
+    #[expect(clippy::disallowed_methods, reason = "a test needs a child")]
+    fn signals_no_group_whose_leader_was_reaped() {
+        let mut child = Command::new("/usr/bin/true").spawn().unwrap();
+        assert!(is_dead_and_unreaped(&child));
+        // It was not reaped by that.
+        assert!(child.wait().unwrap().success());
+        assert!(!is_dead_and_unreaped(&child));
     }
 
     #[test]
