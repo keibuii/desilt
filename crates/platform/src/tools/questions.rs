@@ -5,7 +5,8 @@
 //! only there and still ends with success, so its answer may lack the very thing it was asked for.
 
 use std::ffi::{OsStr, OsString};
-use std::path::Path;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
@@ -13,8 +14,8 @@ use desilt_core::ports::PortError;
 
 use super::errors::{ErrorEnd, error_line};
 use super::{
-    SANDBOX, Tools, failure, finish_with, listen, read_in_background, start_asked,
-    wait_until_exited,
+    GIT_FORWARDER, SANDBOX, Tools, XCODE_SELECT, developer_tools, failure, finish_with,
+    is_executable, leads_to_any, listen, read_in_background, start_asked, wait_until_exited,
 };
 
 /// What a program is asked. Its arguments may be paths, which need not be UTF-8.
@@ -76,10 +77,26 @@ impl Tools {
         Ok((heard, End { status, errors }))
     }
 
+    /// As [`Tools::resolve`], but Apple's Git itself where that finds the file that only forwards
+    /// to it. That one keeps a cache of where it forwards to, and when it has to add to it, it
+    /// complains on stderr that the sandbox refuses.
+    pub(super) fn find_to_ask(
+        &self,
+        program: &str,
+        xcode_select: &Path,
+    ) -> Result<PathBuf, PortError> {
+        let found = self.find(program, xcode_select)?;
+        if !leads_to_any(&found, &[GIT_FORWARDER]) {
+            return Ok(found);
+        }
+        apples_git(xcode_select).ok_or_else(|| PortError::ToolMissing(program.to_owned()))
+    }
+
     /// Starts the program of `question` in its sandbox.
     fn start_question(&self, question: &Question<'_>) -> Result<Child, PortError> {
         let program = question.program;
-        let mut run = self.sandboxed(program, Path::new(SANDBOX))?;
+        let file = self.find_to_ask(program, Path::new(XCODE_SELECT))?;
+        let mut run = self.sandboxed(program, &file, Path::new(SANDBOX))?;
         run.args(question.args);
         for name in question.without {
             run.env_remove(name);
@@ -87,6 +104,15 @@ impl Tools {
         run.envs(question.with.iter().copied());
         start_asked(run, program, Stdio::piped())
     }
+}
+
+/// The Git among the developer tools, which are where `xcode_select` says.
+fn apples_git(xcode_select: &Path) -> Option<PathBuf> {
+    let printed = developer_tools(xcode_select)?;
+    let folder = Path::new(OsStr::from_bytes(printed.strip_suffix(b"\n")?));
+    let git = folder.join("usr/bin/git");
+    let found = git.is_absolute() && is_executable(&git) && !leads_to_any(&git, &[GIT_FORWARDER]);
+    found.then_some(git)
 }
 
 /// How a program that was asked ended.

@@ -75,9 +75,9 @@ const VARIABLES: &[(&str, &str)] = &[
 /// Folders, separated by `:`, above which Git does not look for a repository.
 const CEILING: &str = "GIT_CEILING_DIRECTORIES";
 
-/// The `git` that the search path leads to. It gets none of the `GIT_` variables that this
-/// program was started with, which could point it at another repository or index. The settings
-/// of the user do count, as their ignore file does.
+/// The `git` that the search path leads to, or Apple's own where that only forwards to it. It
+/// gets none of the `GIT_` variables that this program was started with, which could point it at
+/// another repository or index. The settings of the user do count, as their ignore file does.
 pub struct MacGit {
     pub tools: Tools,
 }
@@ -324,6 +324,23 @@ mod tests {
         let (repository, target) = with_target(&fixture);
 
         assert!(!fixture.sees(&repository, &[target]));
+    }
+
+    /// For a toolchain that it has not met, Apple's `/usr/bin/git` tries to write where it
+    /// forwards to into a cache, and complains that the sandbox refuses.
+    #[test]
+    fn hears_nothing_from_the_file_that_forwards_to_git() {
+        let fixture = Fixture::new();
+        let (repository, target) = with_target(&fixture);
+        let git = fixture.git();
+        let mut asked = Asked::about(&repository, &git.tools).unwrap();
+        asked.with.push(("TOOLCHAINS", OsStr::new("none.such")));
+
+        let at_the_top = asked.read_all(AT_THE_TOP, ANSWER_LIMIT);
+        assert_eq!(at_the_top, Ok(YES.to_vec()));
+        assert_eq!(asked.prints_anything(UNTRACKED, &[target]), Ok(false));
+        assert_eq!(asked.read_all(TRACKED, LIST_LIMIT), Ok(Vec::new()));
+        assert_eq!(asked.prints_anything(ANY_REF, &[]), Ok(false));
     }
 
     #[test]

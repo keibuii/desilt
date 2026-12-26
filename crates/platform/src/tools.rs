@@ -29,8 +29,9 @@ pub(crate) use questions::Question;
 
 /// Programs that only forward to Apple's developer tools. Without those, running one opens a
 /// dialog that offers to install them.
-const FORWARDERS: &[&str] = &["/usr/bin/git", "/usr/bin/pip3"];
-/// Succeeds only when the developer tools are installed.
+const FORWARDERS: &[&str] = &[GIT_FORWARDER, "/usr/bin/pip3"];
+const GIT_FORWARDER: &str = "/usr/bin/git";
+/// Prints where the developer tools are, and succeeds only when they are installed.
 const XCODE_SELECT: &str = "/usr/bin/xcode-select";
 const XCODE_SELECT_LIMIT: Duration = Duration::from_secs(2);
 
@@ -154,16 +155,17 @@ impl Tools {
     /// Starts `command` in home, inside `sandbox`, as the leader of its own process group.
     fn start(&self, command: &OwnerCommand, sandbox: &Path) -> Result<Child, PortError> {
         let program = &command.program;
-        let mut run = self.sandboxed(program, sandbox)?;
+        let mut run = self.sandboxed(program, &self.resolve(program)?, sandbox)?;
         run.args(&command.args);
         start_asked(run, program, Stdio::null())
     }
 
-    /// `program` inside `sandbox`, set up to be asked. Its arguments are yet to be added.
+    /// `file`, found for `program`, inside `sandbox` and set up to be asked. Its arguments are yet
+    /// to be added.
     #[expect(clippy::disallowed_methods, reason = "this is platform::tools")]
-    fn sandboxed(&self, program: &str, sandbox: &Path) -> Result<Command, PortError> {
+    fn sandboxed(&self, program: &str, file: &Path, sandbox: &Path) -> Result<Command, PortError> {
         let mut sandboxed = Command::new(sandbox);
-        sandboxed.args(["-p", PROFILE]).arg(self.resolve(program)?);
+        sandboxed.args(["-p", PROFILE]).arg(file);
         self.set_up(&mut sandboxed, program)?;
         Ok(sandboxed)
     }
@@ -284,21 +286,18 @@ fn is_executable(file: &Path) -> bool {
 
 /// Whether running `file` would offer to install the developer tools.
 fn opens_a_dialog(file: &Path, xcode_select: &Path) -> bool {
-    let real = fs::canonicalize(file);
-    let forwards = real.is_ok_and(|real| {
-        FORWARDERS
-            .iter()
-            .any(|&forwarder| real == Path::new(forwarder))
-    });
-    if !forwards {
-        return false;
-    }
-    !has_developer_tools(xcode_select)
+    leads_to_any(file, FORWARDERS) && developer_tools(xcode_select).is_none()
 }
 
-/// Whether `xcode_select` says in time that they are installed.
+/// Whether `file` is one of `programs` or a link to one.
+fn leads_to_any(file: &Path, programs: &[&str]) -> bool {
+    let real = fs::canonicalize(file);
+    real.is_ok_and(|real| programs.iter().any(|&program| real == Path::new(program)))
+}
+
+/// What `xcode_select` prints when it says in time that they are installed.
 #[expect(clippy::disallowed_methods, reason = "this is platform::tools")]
-fn has_developer_tools(xcode_select: &Path) -> bool {
+fn developer_tools(xcode_select: &Path) -> Option<Vec<u8>> {
     let asked = Command::new(xcode_select)
         .arg("-p")
         .stdin(Stdio::null())
@@ -306,10 +305,14 @@ fn has_developer_tools(xcode_select: &Path) -> bool {
         .stderr(Stdio::null())
         .process_group(0)
         .spawn();
-    let finished = asked
-        .ok()
-        .map(|child| finish(child, "xcode-select", XCODE_SELECT_LIMIT, OUTPUT_LIMIT));
-    matches!(finished, Some(Ok((status, _))) if status.success())
+    let (status, printed) = finish(
+        asked.ok()?,
+        "xcode-select",
+        XCODE_SELECT_LIMIT,
+        OUTPUT_LIMIT,
+    )
+    .ok()?;
+    status.success().then_some(printed)
 }
 
 /// Starts what [`Tools::sandboxed`] made, as the leader of its own process group.
@@ -633,12 +636,68 @@ mod tests {
     }
 
     #[test]
+    fn asks_apples_git_itself_and_not_the_file_that_forwards_to_it() {
+        let fake = Fakes::new();
+        let developer = fake.home.join("developer tools");
+        let git = developer.join("usr/bin/git");
+        fs::create_dir_all(git.parent().unwrap()).unwrap();
+        let body = format!(r#"[ "$1" = -p ] && echo '{}'"#, developer.display());
+        let select = write_script(&fake.temp.path().join("select"), &body);
+        let link = fake.home.join("git");
+        symlink("/usr/bin/git", &link).unwrap();
+        let system = searching(&fake, &[Path::new("/usr/bin"), &fake.bin]);
+        let linked = searching(&fake, &[&fake.home]);
+        let missing = Err(PortError::ToolMissing("git".to_owned()));
+        // It is not looked for any further.
+        let other = fake.script("git", "true");
+
+        assert_eq!(system.find_to_ask("git", &select), missing);
+        fs::write(&git, "").unwrap();
+        fs::set_permissions(&git, Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(system.find_to_ask("git", &select), missing);
+        write_script(&git, "true");
+        for tools in [&system, &linked] {
+            assert_eq!(tools.find_to_ask("git", &select), Ok(git.clone()));
+        }
+
+        // Every other program is asked as it is found, and a cache is asked about as before.
+        let first = searching(&fake, &[&fake.bin, Path::new("/usr/bin")]);
+        assert_eq!(first.find_to_ask("git", &select), Ok(other));
+        let pip = PathBuf::from("/usr/bin/pip3");
+        assert_eq!(system.find_to_ask("pip3", &select), Ok(pip));
+        assert_eq!(linked.find("git", &select), Ok(link));
+    }
+
+    #[test]
+    fn takes_git_for_missing_when_it_is_not_said_where_apples_is() {
+        let fake = Fakes::new();
+        let system = searching(&fake, &[Path::new("/usr/bin")]);
+        fs::create_dir_all(fake.home.join("usr/bin")).unwrap();
+        write_script(&fake.home.join("usr/bin/git"), "true");
+        let relative = from_here(&fake.home);
+        assert!(relative.join("usr/bin/git").is_file(), "{relative:?}");
+        let relative = format!("echo '{}'", relative.display());
+        // The last leads back to the file that forwards.
+        let bodies = ["exit 2", "true", "echo", &relative, "echo /"];
+        for (number, body) in bodies.into_iter().enumerate() {
+            let select = write_script(&fake.temp.path().join(format!("select{number}")), body);
+            let missing = Err(PortError::ToolMissing("git".to_owned()));
+            assert_eq!(system.find_to_ask("git", &select), missing, "{body}");
+        }
+    }
+
+    /// The path that leads to `folder` from the current one.
+    fn from_here(folder: &Path) -> PathBuf {
+        let here = std::env::current_dir().unwrap();
+        let up: PathBuf = here.components().skip(1).map(|_| "..").collect();
+        up.join(folder.strip_prefix("/").unwrap())
+    }
+
+    #[test]
     fn ignores_relative_entries_in_path() {
         let fake = Fakes::new();
         fake.script("tool", "true");
-        let here = std::env::current_dir().unwrap();
-        let up: PathBuf = here.components().skip(1).map(|_| "..").collect();
-        let relative = up.join(fake.bin.strip_prefix("/").unwrap());
+        let relative = from_here(&fake.bin);
         assert!(relative.join("tool").is_file(), "{relative:?}");
         let tools = searching(&fake, &[Path::new("."), &relative]);
         let missing = Err(PortError::ToolMissing("tool".to_owned()));
