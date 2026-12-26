@@ -30,9 +30,9 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use desilt_core::APP_NAME;
 #[cfg(target_os = "macos")]
-use desilt_core::guard::Policy;
+use desilt_core::guard::{Policy, Refusal, check_project_root};
 #[cfg(target_os = "macos")]
-use desilt_core::ports::{PortError, ReadPorts, RunningApps, WritePorts};
+use desilt_core::ports::{PathInspector, PortError, ReadPorts, RunningApps, WritePorts};
 
 #[cfg(target_os = "macos")]
 use crate::journal::FileJournal;
@@ -44,6 +44,7 @@ use crate::macos::{
     locator::MacLocator,
     meter::MacMeter,
     paths::{MacPaths, effective_user, policy_for},
+    port_error,
     prechecks::{MacPrechecks, go_cache, uv_config_files},
     projects::MacProjects,
     space::MacSpace,
@@ -67,6 +68,17 @@ struct Readers {
     space: MacSpace,
     prechecks: MacPrechecks,
     git: MacGit,
+}
+
+/// Why build folders cannot be looked for in a folder that the user named. Each has the path as
+/// it was typed.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RootError {
+    /// It is not there, is not a folder, or cannot be looked at.
+    Unreadable(PathBuf, PortError),
+    /// The guard keeps it out.
+    Refused(PathBuf, Refusal),
 }
 
 /// Every port of one home folder on this Mac, and the policy that goes with them.
@@ -124,6 +136,32 @@ impl MacPlatform {
         &self.policy
     }
 
+    /// The policy with these folders as project roots, each as the disk spells it. A relative
+    /// one is taken from the current folder.
+    pub fn policy_with_projects(&self, typed: &[PathBuf]) -> Result<Policy, RootError> {
+        let roots = typed.iter().map(|typed| self.project_root(typed));
+        Ok(Policy {
+            project_roots: roots.collect::<Result<_, _>>()?,
+            ..self.policy.clone()
+        })
+    }
+
+    /// The folder that `typed` leads to, when build folders may be looked for in it.
+    fn project_root(&self, typed: &Path) -> Result<PathBuf, RootError> {
+        let unreadable = |error| RootError::Unreadable(typed.to_owned(), error);
+        // The guard refuses a link. This one was named by the user, so what counts is the
+        // folder that it leads to, wherever that is.
+        let real = fs::canonicalize(typed).map_err(|error| unreadable(port_error(error)))?;
+        if !real.is_dir() {
+            let text = "it is not a folder";
+            return Err(unreadable(PortError::Other(text.to_owned())));
+        }
+        let facts = self.readers.paths.facts(&real).map_err(unreadable)?;
+        check_project_root(&facts, &self.policy)
+            .map_err(|refusal| RootError::Refused(typed.to_owned(), refusal))?;
+        Ok(facts.path)
+    }
+
     /// The file that would be run for `program`, to be shown before it is.
     pub fn tool_path(&self, program: &str) -> Result<PathBuf, PortError> {
         self.readers.locator.tools.resolve(program)
@@ -135,11 +173,18 @@ impl MacPlatform {
     /// Refused when run as root. A debug build also refuses the home of the account, so that
     /// no run during development can remove anything of the user's.
     pub fn open_writers(&self) -> Result<Writers, PortError> {
-        self.open_writers_as(effective_user())
+        self.open_writers_as(effective_user(), &[])
+    }
+
+    /// Like [`MacPlatform::open_writers`], with the roots of a policy that
+    /// [`MacPlatform::policy_with_projects`] made. Refused when one of them may not be a root
+    /// any more.
+    pub fn open_project_writers(&self, roots: &[PathBuf]) -> Result<Writers, PortError> {
+        self.open_writers_as(effective_user(), roots)
     }
 
     /// [`MacPlatform::open_writers`] for a process that has the rights of `user`.
-    fn open_writers_as(&self, user: u32) -> Result<Writers, PortError> {
+    fn open_writers_as(&self, user: u32, roots: &[PathBuf]) -> Result<Writers, PortError> {
         // Before anything is created: a log that root made could not be opened again.
         if user == 0 {
             let text = format!("{APP_NAME} removes nothing when run as root; run it without sudo");
@@ -150,7 +195,8 @@ impl MacPlatform {
             refuse_the_accounts_home(&self.policy.home, &self.account_home)?;
         }
         // Read again: what is protected may have changed since the scan.
-        let policy = policy_for(&self.policy.home)?;
+        let mut policy = policy_for(&self.policy.home)?;
+        policy.project_roots = self.roots_checked_again(roots, &policy)?;
         let journal = FileJournal::open(&policy.home.join(LOGS).join(APP_NAME))?;
         Ok(Writers {
             policy,
@@ -158,6 +204,27 @@ impl MacPlatform {
             tools: self.readers.locator.tools.clone(),
             journal,
         })
+    }
+
+    /// The roots, held against the policy as it is now. They are spelled as the disk had them,
+    /// so one that is reached through a link has been replaced.
+    fn roots_checked_again(
+        &self,
+        roots: &[PathBuf],
+        policy: &Policy,
+    ) -> Result<Vec<PathBuf>, PortError> {
+        let check = |root: &PathBuf| {
+            let refused = |reason: &str| {
+                let text = format!("nothing was removed, as `{}` {reason}", root.display());
+                PortError::Other(text)
+            };
+            let facts = self.readers.paths.facts(root);
+            let facts = facts.map_err(|error| refused(&format!("cannot be checked: {error}")))?;
+            check_project_root(&facts, policy)
+                .map_err(|_| refused("may not be searched for build folders any more"))?;
+            Ok(facts.path)
+        };
+        roots.iter().map(check).collect()
     }
 
     /// What `survey` reads through.
@@ -203,7 +270,7 @@ fn refuse_the_accounts_home(
 }
 
 /// What changes the disk for one home, and the policy to clean it by. Only
-/// [`MacPlatform::open_writers`] makes one.
+/// [`MacPlatform::open_writers`] and [`MacPlatform::open_project_writers`] make one.
 #[cfg(target_os = "macos")]
 pub struct Writers {
     policy: Policy,
@@ -255,6 +322,7 @@ mod tests {
     use std::path::Path;
 
     use desilt_core::clean::{Status, execute};
+    use desilt_core::guard::Policy;
     use desilt_core::plan::Removal;
     use desilt_core::ports::PortError;
     use serde_json::Value;
@@ -281,12 +349,90 @@ mod tests {
     fn writes_nothing_when_run_as_root() {
         let home = Home::new();
 
-        let opened = home.platform.open_writers_as(0);
+        let opened = home.platform.open_writers_as(0, &[]);
 
         let message = opened.err().unwrap().to_string();
         assert!(message.contains("without sudo"), "{message}");
         assert!(!home.path("Library/Logs").exists());
-        assert!(home.platform.open_writers_as(501).is_ok());
+        assert!(home.platform.open_writers_as(501, &[]).is_ok());
+    }
+
+    /// A home with a project in `code`, and the policy of a search there.
+    fn with_projects() -> (Home, Policy) {
+        let home = Home::new();
+        fs::create_dir_all(home.path("code/app")).unwrap();
+        let typed = [home.path("code")];
+        let policy = home.platform.policy_with_projects(&typed).unwrap();
+        (home, policy)
+    }
+
+    #[test]
+    fn project_writers_come_with_the_roots_in_a_policy_read_after_the_scan() {
+        let (home, scanned) = with_projects();
+        let real = home.path("elsewhere/documents");
+        fs::create_dir_all(&real).unwrap();
+        symlink(&real, home.path("Documents")).unwrap();
+
+        let roots = &scanned.project_roots;
+        let writers = home.platform.open_project_writers(roots).unwrap();
+
+        assert_eq!(writers.policy().project_roots, [home.path("code")]);
+        assert!(writers.policy().protected.contains(&real));
+        assert!(home.path(LOG).exists());
+        let for_caches = home.platform.open_writers().unwrap();
+        assert!(for_caches.policy().project_roots.is_empty());
+    }
+
+    /// Project writers are refused after `change`, naming the root, and no log is made.
+    fn assert_root_refused(change: impl Fn(&Home)) {
+        let (home, scanned) = with_projects();
+        change(&home);
+
+        let opened = home.platform.open_project_writers(&scanned.project_roots);
+
+        let message = opened.err().unwrap().to_string();
+        let root = home.path("code").display().to_string();
+        assert!(message.contains(&root), "{message}");
+        assert!(!home.path("Library/Logs").exists());
+    }
+
+    #[expect(clippy::disallowed_methods, reason = "moves the test's own folder")]
+    fn move_code_away(home: &Home) {
+        fs::rename(home.path("code"), home.path("moved")).unwrap();
+    }
+
+    #[test]
+    fn checks_the_roots_again_before_project_writers_are_opened() {
+        // A link in the place of the root, even to the very folder that was searched.
+        assert_root_refused(|home| {
+            move_code_away(home);
+            symlink(home.path("moved"), home.path("code")).unwrap();
+        });
+        assert_root_refused(move_code_away);
+        // The user's documents are in there now.
+        assert_root_refused(|home| symlink(home.path("code"), home.path("Documents")).unwrap());
+    }
+
+    #[test]
+    fn checks_every_root_again() {
+        let (home, _) = with_projects();
+        let roots = [home.path("code"), home.path("Library/Keychains")];
+        fs::create_dir_all(&roots[1]).unwrap();
+
+        assert!(home.platform.open_project_writers(&roots).is_err());
+
+        assert!(home.platform.open_project_writers(&roots[..1]).is_ok());
+    }
+
+    #[test]
+    fn opens_no_project_writers_as_root() {
+        let (home, scanned) = with_projects();
+
+        let opened = home.platform.open_writers_as(0, &scanned.project_roots);
+
+        let message = opened.err().unwrap().to_string();
+        assert!(message.contains("without sudo"), "{message}");
+        assert!(!home.path("Library/Logs").exists());
     }
 
     // The account's home is the test's own, so that nothing is written to the real one if
@@ -312,8 +458,9 @@ mod tests {
             home.platform.account_home = account.clone();
 
             let opened = home.platform.open_writers();
+            let for_projects = home.platform.open_project_writers(&[]);
 
-            assert!(opened.is_err(), "{account:?}");
+            assert!(opened.is_err() && for_projects.is_err(), "{account:?}");
             assert!(!home.path("Library/Logs").exists(), "{account:?}");
         }
     }

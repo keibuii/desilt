@@ -4,15 +4,17 @@
 
 #[cfg(test)]
 mod tests {
+    use std::env;
     use std::ffi::OsString;
     use std::fs;
     use std::os::unix::fs::symlink;
     use std::path::{Path, PathBuf};
 
+    use desilt_core::guard::Refusal;
     use desilt_core::ports::{PortError, RunningApps};
     use desilt_core::rule::{self, Rule};
     use desilt_core::survey::{Hold, Survey, survey};
-    use desilt_platform::MacPlatform;
+    use desilt_platform::{MacPlatform, RootError};
     use tempfile::TempDir;
 
     /// What `survey` finds on `home`, with no tool to be found.
@@ -111,5 +113,110 @@ verified = "Test 1, macOS 27.3, 2026-12-26"
         let missing = temp.path().join("missing");
         assert!(MacPlatform::new(&missing, OsString::new()).is_err());
         assert!(MacPlatform::new(Path::new("relative"), OsString::new()).is_err());
+    }
+
+    /// A home as the disk spells it, with projects in `Code` and in `work/more`.
+    fn home_with_projects() -> (TempDir, PathBuf) {
+        let temp = TempDir::new().unwrap();
+        let home = fs::canonicalize(temp.path()).unwrap().join("home");
+        for folder in ["Code/app", "work/more", "Documents"] {
+            fs::create_dir_all(home.join(folder)).unwrap();
+        }
+        (temp, home)
+    }
+
+    /// The project roots of the policy when the user typed these paths.
+    fn roots(home: &Path, typed: &[PathBuf]) -> Result<Vec<PathBuf>, RootError> {
+        let policy = platform(home).policy_with_projects(typed)?;
+        Ok(policy.project_roots)
+    }
+
+    #[test]
+    fn takes_the_project_roots_as_the_disk_spells_them_in_their_order() {
+        let (_temp, home) = home_with_projects();
+        let (code, more) = (home.join("Code"), home.join("work/more"));
+        symlink(&more, home.join("link")).unwrap();
+        for (typed, real) in [
+            ("Code", &code),
+            ("Code/", &code),
+            ("Code/.", &code),
+            ("Code/app/..", &code),
+            ("code", &code),
+            ("link", &more),
+            ("link/", &more),
+        ] {
+            let found = roots(&home, &[home.join(typed)]);
+            assert_eq!(found, Ok(vec![real.clone()]), "{typed}");
+        }
+        let both = roots(&home, &[more.clone(), code.clone()]);
+        assert_eq!(both, Ok(vec![more, code]));
+        assert_eq!(roots(&home, &[]), Ok(Vec::new()));
+    }
+
+    // The folder that all tests of this file run in is only read.
+    #[test]
+    fn takes_a_relative_project_root_from_the_current_folder() {
+        let current = fs::canonicalize(env::current_dir().unwrap()).unwrap();
+        let around = current.parent().unwrap();
+        for (typed, real) in [(".", &*current), ("src", &current.join("src"))] {
+            let found = roots(around, &[PathBuf::from(typed)]);
+            assert_eq!(found, Ok(vec![real.to_owned()]), "{typed}");
+        }
+    }
+
+    #[test]
+    fn keeps_everything_else_of_the_policy_beside_the_project_roots() {
+        let (_temp, home) = home_with_projects();
+        let platform = platform(&home);
+
+        let mut policy = platform.policy_with_projects(&[home.join("Code")]).unwrap();
+        assert!(platform.policy().project_roots.is_empty());
+        policy.project_roots.clear();
+
+        assert_eq!(format!("{policy:?}"), format!("{:?}", platform.policy()));
+    }
+
+    #[test]
+    fn refuses_a_project_root_that_the_guard_keeps_out() {
+        let (temp, home) = home_with_projects();
+        let outside = temp.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        symlink(home.join("Documents"), home.join("papers")).unwrap();
+        symlink(&outside, home.join("away")).unwrap();
+        for (typed, refusal) in [
+            (home.join("Documents"), Refusal::Protected),
+            (home.join("papers"), Refusal::Protected),
+            (home.clone(), Refusal::OutsideHome),
+            (home.join("Code/../.."), Refusal::OutsideHome),
+            (home.join("away"), Refusal::OutsideHome),
+            (outside, Refusal::OutsideHome),
+        ] {
+            // One that is fine before it changes nothing.
+            let found = roots(&home, &[home.join("Code"), typed.clone()]);
+            assert_eq!(found, Err(RootError::Refused(typed, refusal)));
+        }
+    }
+
+    #[test]
+    fn says_which_project_root_is_missing_or_no_folder() {
+        let (_temp, home) = home_with_projects();
+        fs::write(home.join("file"), "").unwrap();
+        symlink(home.join("file"), home.join("to-file")).unwrap();
+        symlink(home.join("gone"), home.join("dangling")).unwrap();
+
+        for name in ["missing", "dangling"] {
+            let typed = home.join(name);
+            let expected = RootError::Unreadable(typed.clone(), PortError::NotFound);
+            assert_eq!(roots(&home, &[typed]), Err(expected));
+        }
+        for name in ["file", "to-file"] {
+            let typed = home.join(name);
+            let found = roots(&home, std::slice::from_ref(&typed));
+            let Err(RootError::Unreadable(path, PortError::Other(reason))) = found else {
+                panic!("{found:?}");
+            };
+            assert_eq!(path, typed);
+            assert!(reason.contains("not a folder"), "{reason}");
+        }
     }
 }

@@ -143,9 +143,8 @@ verified = "Tool 1, macOS 27.3, 2026-12-27"
         fn remove(&self, removal: Removal, meanwhile: impl Fn()) -> Status {
             let platform = MacPlatform::new(&self.0, OsString::new()).unwrap();
             let platform = platform.with_apps(Box::new(NothingRuns));
-            let writers = platform.open_writers().unwrap();
-            let mut policy = writers.policy().clone();
-            policy.project_roots = vec![self.0.join("code")];
+            let named = [self.0.join("code")];
+            let policy = platform.policy_with_projects(&named).unwrap();
             let rules = [parse_project("tool", RULE).unwrap()];
             let read = platform.read_ports();
             let found = survey(&rules, &policy, &read).unwrap();
@@ -154,11 +153,13 @@ verified = "Tool 1, macOS 27.3, 2026-12-27"
             let chosen: Vec<&BuildFolder> = found.folders.iter().filter(is_chosen).collect();
             let plan = build_for_projects(&chosen, removal);
             assert_eq!(plan.steps().len(), 1, "{chosen:?}");
+            let roots = &policy.project_roots;
+            let writers = platform.open_project_writers(roots).unwrap();
             let write = WritePorts {
                 remover: &Meanwhile(meanwhile),
                 ..writers.ports()
             };
-            let mut outcomes = execute(plan, &policy, &read, &write);
+            let mut outcomes = execute(plan, writers.policy(), &read, &write);
             outcomes.remove(0).status
         }
 
