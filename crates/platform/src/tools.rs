@@ -3,7 +3,7 @@
 //! A tool is asked inside a sandbox that keeps it from changing anything. To clean, it is run
 //! without one.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Read};
 use std::os::unix::fs::PermissionsExt;
@@ -94,7 +94,7 @@ pub(crate) struct Question<'a> {
     /// Variables of this process that the program does not get.
     pub without: &'a [OsString],
     /// Variables that it gets on top.
-    pub with: &'a [(&'a str, &'a str)],
+    pub with: &'a [(&'a str, &'a OsStr)],
 }
 
 /// Where programs are looked for, and the home they are run in.
@@ -547,7 +547,7 @@ pub(crate) mod fakes {
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsString;
+    use std::ffi::{OsStr, OsString};
     use std::fs::{self, Permissions};
     use std::io::ErrorKind;
     use std::net::TcpListener;
@@ -801,7 +801,7 @@ mod tests {
             program: "/bin/sh",
             args: &args,
             without: &without,
-            with: &[("DC_GIVEN", "yes")],
+            with: &[("DC_GIVEN", OsStr::new("yes"))],
         };
         fake.tools()
             .prints_anything(&question, Duration::from_secs(2))

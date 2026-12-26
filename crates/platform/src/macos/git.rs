@@ -1,7 +1,7 @@
 //! Asks Git about folders.
 
 use std::env;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
@@ -34,6 +34,8 @@ const LS_FILES: &[&str] = &[
 /// Git takes no lock to refresh its index, and does not fetch what a partial clone lacks, which
 /// would run programs that the settings of the repository name.
 const VARIABLES: &[(&str, &str)] = &[("GIT_OPTIONAL_LOCKS", "0"), ("GIT_NO_LAZY_FETCH", "1")];
+/// Folders, separated by `:`, above which Git does not look for a repository.
+const CEILING: &str = "GIT_CEILING_DIRECTORIES";
 
 /// The `git` that the search path leads to. It gets none of the `GIT_` variables that this
 /// program was started with, which could point it at another repository or index. The settings
@@ -62,14 +64,33 @@ impl Git for MacGit {
         let mut args: Vec<OsString> = vec!["-C".into(), repository.into()];
         args.extend(LS_FILES.iter().map(OsString::from));
         args.extend(folders.iter().map(OsString::from));
+        let mut with: Vec<(&str, &OsStr)> = VARIABLES
+            .iter()
+            .map(|&(name, value)| (name, OsStr::new(value)))
+            .collect();
+        if let Some(above) = ceiling(repository)? {
+            with.push((CEILING, above));
+        }
         let question = Question {
             program: "git",
             args: &args,
             without: &inherited_from_git(env::vars_os().map(|(name, _)| name)),
-            with: VARIABLES,
+            with: &with,
         };
         self.tools.prints_anything(&question, LIMIT)
     }
+}
+
+/// Where Git is to stop, so that it answers for `repository` or not at all: it passes over a
+/// `.git` that is no repository, and would then answer from one further up. `None` for `/`, with
+/// nothing above it.
+fn ceiling(repository: &Path) -> Result<Option<&OsStr>, PortError> {
+    let above = repository.parent().map(Path::as_os_str);
+    if above.is_some_and(|above| above.as_bytes().contains(&b':')) {
+        let text = "Git cannot be kept to a repository below a folder with `:` in its name";
+        return Err(PortError::Other(text.to_owned()));
+    }
+    Ok(above)
 }
 
 /// Which of `names`, the variables of this process, Git is not to get.
@@ -400,8 +421,52 @@ mod tests {
         assert!(printed.contains("1 passed"), "{printed}");
     }
 
+    /// Git passes over a `.git` that is no repository, and would answer from one further up.
+    #[test]
+    fn does_not_answer_from_a_repository_further_up() {
+        let fixture = Fixture::new();
+        let outer = fixture.repository("outer", "*\n");
+        let project = outer.join("project");
+        fs::create_dir_all(project.join(".git")).unwrap();
+        write(&project.join("target/notes"), "mine");
+        let target = project.join("target");
+
+        let found = fixture.git().repository_of(&target).unwrap();
+        let answer = fixture.git().sees_any(&project, &[target]);
+
+        assert_eq!(found, Some(project));
+        assert!(matches!(answer, Err(PortError::Other(_))), "{answer:?}");
+    }
+
+    /// `:` separates the folders above which Git is not to look.
+    #[test]
+    fn fails_when_git_cannot_be_kept_to_the_repository() {
+        let fixture = Fixture::new();
+        let repository = fixture.repository("a:b/project", "");
+
+        let answer = fixture
+            .git()
+            .sees_any(&repository, &[repository.join("target")]);
+
+        let Err(PortError::Other(text)) = &answer else {
+            panic!("{answer:?}");
+        };
+        assert!(text.contains("`:`"), "{text}");
+    }
+
+    #[test]
+    fn needs_no_limit_for_a_repository_at_the_root() {
+        let body = r#"[ -z "${GIT_CEILING_DIRECTORIES+set}" ] && echo yes"#;
+
+        assert_eq!(answered_about(Path::new("/"), body), Ok(true));
+    }
+
     /// Runs a `git` of the test's own, which `body` makes up.
     fn answered_by(body: &str) -> Result<bool, PortError> {
+        answered_about(Path::new("/r"), body)
+    }
+
+    fn answered_about(repository: &Path, body: &str) -> Result<bool, PortError> {
         let fixture = Fixture::new();
         let script = fixture.root.join("bin/git");
         write(&script, &format!("#!/bin/sh\n{body}\n"));
@@ -413,7 +478,7 @@ mod tests {
             },
         };
         git.sees_any(
-            Path::new("/r"),
+            repository,
             &[PathBuf::from("/r/a"), PathBuf::from("/r/b c")],
         )
     }
@@ -427,7 +492,8 @@ mod tests {
         let body = format!(
             r#"[ "$*" = "{words}" ] || exit 3
 [ "$#" = 15 ] || exit 3
-[ "$GIT_OPTIONAL_LOCKS$GIT_NO_LAZY_FETCH" = 01 ] && echo yes"#
+[ "$GIT_OPTIONAL_LOCKS$GIT_NO_LAZY_FETCH" = 01 ] || exit 3
+[ "$GIT_CEILING_DIRECTORIES" = / ] && echo yes"#
         );
 
         assert_eq!(answered_by(&body), Ok(true));
