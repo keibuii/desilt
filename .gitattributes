@@ -1,0 +1,2 @@
+# Unix line ends in every checkout, also on Windows: a shell script with others does not run.
+* text=auto eol=lf
