@@ -61,8 +61,8 @@ folder itself was compared, not what it contains.
 ```
 rule(edge-cache): add Microsoft Edge cache
 
-Source: Apple File System Programming Guide, Library/Caches.
-Verified by hand: bookmarks and sessions intact after removal.
+Source: Chromium, docs/user_data_dir.md. Edge is built on Chromium.
+It has not been tried yet, so it is shown and cannot be cleaned.
 ```
 
 **Không dùng:** `update code`, `fix bug`, `wip`, `final`.
@@ -77,14 +77,14 @@ Verified by hand: bookmarks and sessions intact after removal.
 
 - Mỗi PR một mục đích. Nên dưới khoảng 400 dòng thay đổi, không tính file sinh tự động.
 - **Mỗi luật mới một PR.** Ghi kết quả thử (`verified`) của nhiều luật thì chung một PR được, mỗi luật một commit.
-- Tiêu đề PR viết đúng dạng commit, vì nó sẽ thành commit trên `main`.
+- Tiêu đề PR viết đúng dạng commit. Khi gộp các commit của nhánh thành một, đó là dòng đầu của commit.
 - Nội dung gồm: vấn đề, cách giải quyết, đã kiểm tra bằng cách nào.
 
 **Vùng nhạy cảm:** `core/guard.rs`, `core/checks.rs`, `core/plan.rs`, `core/clean.rs`, `platform/remover.rs`, `platform/tools.rs` và `rules/`. PR chạm vào đây phải có thêm:
 
 - [ ] Test cho trường hợp **bị từ chối**, không chỉ trường hợp thành công
-- [ ] Kết quả `clean --dry-run` trên máy thật, đã bỏ tên người dùng
-- [ ] Với luật: link nguồn chính thức, và trường `verified` đã điền
+- [ ] Đã chạy `clean --dry-run` trên máy thật và đọc kết quả. Không đăng kết quả lên, vì repo công khai
+- [ ] Với luật: link nguồn chính thức, và `verified` là `pending` hoặc lấy từ một lần thử trên máy dùng một lần
 - [ ] Câu trả lời cho câu hỏi: nếu đoạn này sai thì người dùng mất gì?
 
 ## Merge
@@ -99,6 +99,8 @@ Merge bằng cách đẩy đúng commit đã qua CI, không bấm nút trên Git
 ```bash
 git push origin <commit>:refs/heads/main
 ```
+
+Khi bật bảo vệ nhánh `main` thì chỉ đòi CI xanh, không đòi merge qua PR, nếu không GitHub sẽ từ chối lệnh trên.
 
 Điều kiện:
 

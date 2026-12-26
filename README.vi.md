@@ -111,8 +111,8 @@ Nhóm **SAFE** tự quay lại và được chọn sẵn. Nhóm **REBUILD** có 
 ## Giới hạn
 
 - Việc xoá mới chỉ được thử trên macOS 26.7.3, máy dùng chip Apple, và phần lớn chỉ với một phiên bản của mỗi chương trình. Việc đọc thì đã thử cả trên macOS 27.3.
-- Việc chuyển vào Thùng rác mới chỉ được thử với cache registry của Cargo. Các luật khác dùng Thùng rác thì được thử với `--permanent`; tất cả dùng chung một đoạn code để chuyển file.
-- Các trình duyệt được thử khi chưa có tài khoản nào đăng nhập vào chính trình duyệt, và không có extension do người dùng cài. Điều đã kiểm tra là sau khi dọn, đăng nhập ở trang web, dữ liệu của trang web và bookmark vẫn còn.
+- Việc chuyển vào Thùng rác mới chỉ được thử với mục Gói Cargo đã tải. Các luật khác dùng Thùng rác thì được thử với `--permanent`; tất cả dùng chung một đoạn code để chuyển file.
+- Các trình duyệt được thử khi chưa có tài khoản nào đăng nhập vào chính trình duyệt, và không có extension do người dùng cài. Điều đã kiểm tra là việc dọn không làm đổi file nào trong hồ sơ trình duyệt, và sau đó cookie đăng nhập của một trang web thử, dữ liệu mà trang đó đã lưu và một bookmark vẫn còn.
 - Cache mà bạn đã chuyển sang chỗ khác thì chỉ hiện lên, không dọn.
 - Không tìm `node_modules`, thư mục build trong dự án, Docker image hay file trùng, và không gỡ ứng dụng.
 

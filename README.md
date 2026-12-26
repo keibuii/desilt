@@ -112,7 +112,7 @@ In the list, the arrow keys move, Space turns a line on or off, `a` turns all on
 
 - Removal was tried only on macOS 26.7.3 with Apple silicon, and mostly with one version of each program. Reading was tried on macOS 27.3 too.
 - Moving to the Trash was tried only with the Cargo registry cache. The other rules that use the Trash were tried with `--permanent`; they all move files with the same code.
-- The browsers were tried without an account signed in to the browser itself, and without extensions that a user installed. What was checked is that the login to a website, the data of websites and bookmarks were still there afterwards.
+- The browsers were tried without an account signed in to the browser itself, and without extensions that a user installed. What was checked is that the cleaning changed no file of the profile, and that the login cookie of a test website, the data it had stored and a bookmark were still there afterwards.
 - A cache that you moved to another place is shown, not cleaned.
 - It does not look for `node_modules`, build folders in your projects, Docker images or duplicate files, and does not uninstall applications.
 

@@ -701,7 +701,7 @@ Giới hạn: không có tài khoản nào đăng nhập vào chính trình duy�
 **Cần người dùng chốt trước:** đồng ý phát hành, và giấy phép.
 
 - [x] **Bước 1:** Rà lịch sử trước khi công khai: `git log -p` không chứa tên người dùng, email ngoài phần tác giả, đường dẫn thật, hay link phiên AI. Báo kết quả cho người dùng.
-- [ ] **Bước 2:** Thêm `LICENSE` và trường `license` trong `Cargo.toml`, bỏ `publish = false`, sửa mục giấy phép trong hai README. Chờ CI xanh. Bật bảo vệ nhánh `main`.
+- [ ] **Bước 2:** Thêm `LICENSE` và trường `license` trong `Cargo.toml`, bỏ `publish = false`, sửa mục giấy phép trong hai README. Chờ CI xanh. Bật bảo vệ nhánh `main`, theo mục Merge của `git-workflow.md`.
 - [ ] **Bước 3:** Tag `v0.1.0`, tạo release có mục "What is now removed". Tạo repo `homebrew-tap` với formula build từ mã nguồn.
 - [ ] **Bước 4:** Kiểm tra cài đặt từ đầu trên máy ảo GitHub Actions bằng cả hai cách: `brew install <tài khoản>/tap/desilt` và `cargo install --git <repo> desilt`. Mỗi cách chạy `scan` thành công.
 
