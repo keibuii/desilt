@@ -19,13 +19,13 @@ SAFE: comes back by itself       at least
   [x] Microsoft Edge cache       3 MB
   [x] npm download cache         3 MB
   [x] pip download cache         2 MB
-  [x] pnpm package store         unknown   what it frees is known only after cleaning
 
 REBUILD: you may have to download or build again
   [ ] Cargo Git sources          4 MB
   [ ] Go module cache            2 MB
   [ ] Gradle caches              11 MB
   [ ] Playwright browsers        5 MB      run `npx playwright install` afterwards
+  [ ] pnpm package store         unknown   what it frees is known only after cleaning
   [ ] uv download cache          8 MB
   [ ] uv unused cache entries    unknown   what it frees is known only after cleaning
   [ ] Xcode derived data         9 MB
@@ -87,11 +87,11 @@ Nhóm **SAFE** tự quay lại và được chọn sẵn. Nhóm **REBUILD** có 
 | Cache build của Go | `go-build-cache` | SAFE | `go clean -cache` | Lần build và chạy test sau lâu hơn |
 | Gói npm đã tải | `npm-cache` | SAFE | `npm cache clean --force` | Lần cài sau phải tải lại |
 | Gói pip đã tải | `pip-cache` | SAFE | `pip3 cache purge` | Lần cài sau phải tải lại |
-| Kho gói của pnpm | `pnpm-store` | SAFE | `pnpm store prune` | Xoá phần không còn gì dùng, danh sách các gói mà pnpm đã biết, và các phiên bản pnpm không được dùng kể từ lần dọn trước. Dự án có liên kết vào kho này (global virtual store của pnpm) phải chạy lại `pnpm install` nếu đã bị chuyển chỗ, hoặc nếu ổ đĩa chứa nó không được nối trong lúc dọn. Cần pnpm 12.23 trở lên |
 | Mã nguồn Git của Cargo | `cargo-git` | REBUILD | Thùng rác | Repo đã biến mất khỏi máy chủ thì không tải lại được |
 | Module Go đã tải | `go-module-cache` | REBUILD | `go clean -modcache` | Module đã biến mất khỏi máy chủ và proxy thì không tải lại được |
 | Cache của Gradle | `gradle-cache` | REBUILD | Thùng rác | Lần build sau của mọi dự án lâu hơn nhiều. Thư viện đã biến mất khỏi máy chủ thì không tải lại được |
 | Trình duyệt của Playwright | `playwright-browsers` | REBUILD | Thùng rác | Playwright ngừng chạy cho tới khi bạn chạy `npx playwright install` |
+| Kho gói của pnpm | `pnpm-store` | REBUILD | `pnpm store prune` | Bạn phải chạy lại `pnpm install` trong dự án có liên kết vào kho này (global virtual store của pnpm) nếu dự án đã bị chuyển chỗ, hoặc nếu ổ đĩa chứa nó không được nối trong lúc dọn. Xoá phần không còn gì dùng, danh sách các gói mà pnpm đã biết, và các phiên bản pnpm không được dùng kể từ lần dọn trước. Cần pnpm 12.23 trở lên |
 | Gói uv đã tải | `uv-cache` | REBUILD | `uv cache clean` | Lần cài sau phải tải lại. Gói bạn tự cài thêm vào môi trường nằm trong cache sẽ mất |
 | Phần uv không còn dùng | `uv-cache-unused` | REBUILD | `uv cache prune` | Lần chạy sau của tool `uvx` hay script lâu hơn. Gói bạn tự cài thêm vào môi trường nằm trong cache sẽ mất |
 | Dữ liệu build của Xcode | `xcode-derived-data` | REBUILD | Thùng rác | Lần build sau lâu hơn nhiều. Log và kết quả test cũ không quay lại |

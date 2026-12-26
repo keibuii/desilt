@@ -479,6 +479,18 @@ mod demo {
         }
 
         #[test]
+        fn cleaning_without_names_leaves_what_may_need_a_command() {
+            let (_temp, demo) = filled();
+
+            let (printed, code) = output(&demo, &["clean", "--yes"]);
+
+            assert_eq!(code, ExitCode::SUCCESS, "{printed}");
+            assert!(!left(&demo).contains(&NPM));
+            // Some projects need `pnpm install` once that is gone.
+            assert!(left(&demo).contains(&PNPM_UNUSED), "{printed}");
+        }
+
+        #[test]
         fn the_light_rule_of_uv_keeps_what_is_used() {
             let (_temp, demo) = filled();
 

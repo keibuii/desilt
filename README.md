@@ -19,13 +19,13 @@ SAFE: comes back by itself       at least
   [x] Microsoft Edge cache       3 MB
   [x] npm download cache         3 MB
   [x] pip download cache         2 MB
-  [x] pnpm package store         unknown   what it frees is known only after cleaning
 
 REBUILD: you may have to download or build again
   [ ] Cargo Git sources          4 MB
   [ ] Go module cache            2 MB
   [ ] Gradle caches              11 MB
   [ ] Playwright browsers        5 MB      run `npx playwright install` afterwards
+  [ ] pnpm package store         unknown   what it frees is known only after cleaning
   [ ] uv download cache          8 MB
   [ ] uv unused cache entries    unknown   what it frees is known only after cleaning
   [ ] Xcode derived data         9 MB
@@ -87,11 +87,11 @@ In the list, the arrow keys move, Space turns a line on or off, `a` turns all on
 | Go build cache | `go-build-cache` | SAFE | `go clean -cache` | The next build and test run take longer |
 | npm download cache | `npm-cache` | SAFE | `npm cache clean --force` | The next install downloads again |
 | pip download cache | `pip-cache` | SAFE | `pip3 cache purge` | The next install downloads again |
-| pnpm package store | `pnpm-store` | SAFE | `pnpm store prune` | Removes what nothing uses, pnpm's list of known packages, and pnpm versions that were not used since the last time this was cleaned. A project with links into this store (pnpm's global virtual store) needs `pnpm install` again if it was moved, or if its disk is not connected while this is cleaned. Needs pnpm 12.23 or later |
 | Cargo Git sources | `cargo-git` | REBUILD | Trash | A repository that is gone from its server cannot be fetched again |
 | Go module cache | `go-module-cache` | REBUILD | `go clean -modcache` | A module that is gone from its server and its proxy cannot be fetched again |
 | Gradle caches | `gradle-cache` | REBUILD | Trash | The next build of every project takes much longer. A dependency that is gone from its server cannot be fetched again |
 | Playwright browsers | `playwright-browsers` | REBUILD | Trash | Playwright stops working until you run `npx playwright install` |
+| pnpm package store | `pnpm-store` | REBUILD | `pnpm store prune` | You have to run `pnpm install` again in a project with links into this store (pnpm's global virtual store) if it was moved, or if its disk is not connected while this is cleaned. Removes what nothing uses, pnpm's list of known packages, and pnpm versions that were not used since the last time this was cleaned. Needs pnpm 12.23 or later |
 | uv download cache | `uv-cache` | REBUILD | `uv cache clean` | The next install downloads again. Packages added by hand to an environment in the cache are gone |
 | uv unused cache entries | `uv-cache-unused` | REBUILD | `uv cache prune` | The next run of a `uvx` tool or script takes longer. Packages added by hand to an environment in the cache are gone |
 | Xcode derived data | `xcode-derived-data` | REBUILD | Trash | The next build takes much longer. Logs and test results of past runs do not come back |

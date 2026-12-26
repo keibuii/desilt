@@ -462,7 +462,7 @@ if !has_edited_clone { assert!(freed.abs_diff(predicted.likely.0) <= max(4 * MIB
 | `uv-cache` | rebuild | hỏi `uv cache dir` | `uv cache clean` | `uv`, `uvx` |
 | `npm-cache` | safe | hỏi `npm config get cache`, `subdir = "_cacache"` | `npm cache clean --force` | `npm`, `npx` |
 | `pip-cache` | safe | hỏi `pip3 cache dir` | `pip3 cache purge` | `pip3`, `pip` |
-| `pnpm-store` | safe | hỏi `pnpm store path` | `pnpm store prune`, `partial = true` | `pnpm`, `pn`, `pnpx`, `pnx` |
+| `pnpm-store` | rebuild (`safe` cho tới Task 15) | hỏi `pnpm store path` | `pnpm store prune`, `partial = true` | `pnpm`, `pn`, `pnpx`, `pnx` |
 | `cargo-registry` | safe | `{home}/.cargo/registry/cache`, `{home}/.cargo/registry/src` | trash | `cargo`, `rust-analyzer` |
 | `playwright-browsers` | rebuild | `{user_caches}/ms-playwright/` với `chromium-*`, `chromium_headless_shell-*`, `firefox-*`, `webkit-*`, `ffmpeg-*` | trash, `after = "npx playwright install"` | `playwright`, `oopBrowserDownload`, `oopDownloadBrowserMain`, `chrome-headless-shell`, `Google Chrome for Testing.app`, `Chromium.app`, `Nightly.app`, `Playwright.app` |
 
@@ -677,7 +677,7 @@ Workflow chạy trên máy ảo macOS của GitHub, máy đó bị huỷ sau m�
 - [ ] **Bước 6:** Thử cả đường Trash: `clean --only cargo-registry --yes` không có `--permanent`, các mục phải nằm trong `~/.Trash` của máy ảo.
 - [ ] **Bước 7:** Mỗi luật một commit `rule(<id>): record verification`. Gộp `feat/clean` vào `main`.
 
-**Thêm khi thử `pnpm-store`:** `Precheck::Pnpm12_23OrLater`, trong file luật là `pnpm-12.23-or-later`, bắt buộc với `pnpm` trong `OWNER_TOOLS`. Theo changelog của pnpm, trước 12.23.0 `pnpm store prune` còn xoá cả thứ mà dự án đang dùng, nên luật SAFE không được chạy các bản đó. Phép kiểm tra hỏi `pnpm --version` trong sandbox như mọi câu hỏi khác. Không trả lời, trả lời không phải phiên bản, hay bản có hậu tố như `12.23.0-rc.1` đều không đạt. Câu in ra: `skipped: it needs pnpm 12.23 or later`. Script thử cả hai phía: 12.22.0 bị giữ, 12.23.0 dọn xong mọi thứ vẫn chạy. Dự án dùng global virtual store mà đã bị chuyển chỗ, hoặc nằm trên ổ đĩa không được nối trong lúc dọn, thì không chạy nữa cho tới khi `pnpm install` lại. Chữ của luật nói điều này.
+**Thêm khi thử `pnpm-store`:** `Precheck::Pnpm12_23OrLater`, trong file luật là `pnpm-12.23-or-later`, bắt buộc với `pnpm` trong `OWNER_TOOLS`. Theo changelog của pnpm, trước 12.23.0 `pnpm store prune` còn xoá cả thứ mà dự án đang dùng, nên không được chạy các bản đó. Phép kiểm tra hỏi `pnpm --version` trong sandbox như mọi câu hỏi khác. Không trả lời, trả lời không phải phiên bản, hay bản có hậu tố như `12.23.0-rc.1` đều không đạt. Câu in ra: `skipped: it needs pnpm 12.23 or later`. Script thử cả hai phía: 12.22.0 bị giữ, 12.23.0 dọn xong mọi thứ vẫn chạy. Dự án dùng global virtual store mà đã bị chuyển chỗ, hoặc nằm trên ổ đĩa không được nối trong lúc dọn, thì không chạy nữa cho tới khi `pnpm install` lại. Vì vậy luật chuyển từ `safe` sang `rebuild`, và `cost` nói điều này trước tiên.
 
 Giới hạn: máy ảo không có tài khoản đăng nhập thật, nên cách này chứng minh profile không bị thay đổi, chứ không thử được từng trang web.
 
