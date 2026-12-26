@@ -20,10 +20,23 @@ pub enum PortError {
     Denied,
     #[error("`{0}` is not installed")]
     ToolMissing(String),
-    #[error("`{0}` did not answer in time")]
+    #[error("`{0}` did not finish in time")]
     TimedOut(String),
     #[error("{0}")]
     Other(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PortError;
+
+    // Said of a tool that was cleaning, too, which was asked nothing.
+    #[test]
+    fn says_that_a_tool_did_not_finish_in_time() {
+        let error = PortError::TimedOut("uv".to_owned());
+
+        assert_eq!(error.to_string(), "`uv` did not finish in time");
+    }
 }
 
 /// What was found inside a folder.
