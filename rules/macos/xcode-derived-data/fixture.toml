@@ -1,0 +1,10 @@
+must_go = [
+    "Library/Developer/Xcode/DerivedData/App-abc/Build/x",
+    "Library/Developer/Xcode/DerivedData/App-abc/SourcePackages/checkouts/a/.git/HEAD",
+]
+must_stay = [
+    "Library/Developer/Xcode/Archives/x",
+    "Library/Developer/Xcode/UserData/x",
+    "Library/Developer/Xcode/iOS DeviceSupport/x",
+    "Library/Developer/CoreSimulator/Devices/x",
+]

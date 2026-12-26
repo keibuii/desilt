@@ -1,0 +1,13 @@
+must_go = [
+    ".gradle/caches/modules-2/files-2.1/x",
+    ".gradle/wrapper/dists/gradle-9.6.1-bin/x",
+]
+must_stay = [
+    ".gradle/gradle.properties",
+    ".gradle/init.d/x.gradle",
+    ".gradle/jdks/x/bin/java",
+    ".gradle/daemon/9.6.1/x.log",
+    ".gradle/native/x",
+    ".gradle/wrapper/x",
+    ".m2/repository/x",
+]

@@ -21,8 +21,8 @@ use super::process::{self, ProcessInfo};
 const ATTEMPTS: u32 = 10;
 const PAUSE: Duration = Duration::from_millis(2);
 /// Programs that run a script, so that their own name tells nothing. So does every name that
-/// begins with `python` or `pypy`.
-const INTERPRETERS: [&str; 3] = ["node", "bun", "deno"];
+/// begins with `python` or `pypy`. `brew` is a script of `bash` that runs one of `ruby`.
+const INTERPRETERS: [&str; 5] = ["node", "bun", "deno", "ruby", "bash"];
 /// The one variable of an environment that is read. The `python` of a framework build, as those
 /// of Homebrew, python.org and Apple are, starts `Python.app` in its own place with that path
 /// as argument 0, and only keeps in this variable how it was run: CPython, `Mac/Tools/pythonw.c`.
@@ -716,6 +716,47 @@ mod tests {
             let seen = any_running_in(&Table(vec![fake]), ME, &rule.safety.running);
             assert_eq!(seen, Ok(true), "{script}");
         }
+    }
+
+    /// `brew` is a `bash` script that ends up running a `ruby` one.
+    #[test]
+    fn sees_brew_behind_bash_and_ruby() {
+        let ruby = "/opt/homebrew/Library/Homebrew/vendor/portable-ruby/current/bin/ruby";
+        let script = "/opt/homebrew/Library/Homebrew/brew.sh";
+        let brew = "/opt/homebrew/bin/brew";
+        let library = "/opt/homebrew/Library/Homebrew/brew.rb";
+        let options = ["-W1", "--disable=gems,rubyopt"];
+        let runs = [
+            ("/bin/bash", vec!["/bin/bash", "-p", brew, "install", "x"]),
+            ("/bin/bash", vec!["/bin/bash", "-p", script, "install", "x"]),
+            (
+                ruby,
+                vec!["ruby", options[0], options[1], library, "install", "x"],
+            ),
+        ];
+        for (path, arguments) in runs {
+            let fake = Fake {
+                arguments: Ok(arguments.clone()),
+                ..Fake::program(path)
+            };
+            assert_eq!(seen(&[fake], "brew"), Ok(true), "{arguments:?}");
+        }
+    }
+
+    #[test]
+    fn does_not_take_another_bash_script_for_brew() {
+        let fake = Fake {
+            arguments: Ok(vec!["/bin/bash", "/x/brewery.sh", "brewing"]),
+            ..Fake::program("/bin/bash")
+        };
+        assert_eq!(seen(&[fake], "brew"), Ok(false));
+    }
+
+    /// The name a Gradle daemon runs under.
+    #[test]
+    fn sees_java_by_the_path_of_its_program() {
+        let fake = [Fake::program("/Library/Java/x/Contents/Home/bin/java")];
+        assert_eq!(seen(&fake, "java"), Ok(true));
     }
 
     #[test]

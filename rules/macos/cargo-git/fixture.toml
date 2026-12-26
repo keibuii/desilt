@@ -1,0 +1,16 @@
+must_go = [
+    ".cargo/git/db/a-1234/HEAD",
+    ".cargo/git/checkouts/a-1234/abc1234/.git/HEAD",
+]
+must_stay = [
+    ".cargo/bin/x",
+    ".cargo/registry/index/x",
+    ".cargo/.crates.toml",
+    ".cargo/.crates2.json",
+    ".cargo/config.toml",
+    ".cargo/credentials.toml",
+    ".rustup/toolchains/x",
+    ".cargo/registry/cache/x",
+    ".cargo/registry/src/x",
+    ".cargo/git/x",
+]

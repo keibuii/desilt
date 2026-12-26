@@ -1,0 +1,19 @@
+id = "homebrew-cache"
+os = "macos"
+tier = "safe"
+action = "trash"
+# Not `brew cleanup`: it also removes the older versions of installed software.
+location.paths = ["{user_caches}/Homebrew"]
+
+[safety]
+running = ["brew"]
+allow_git = "Homebrew keeps its own clones of formula sources here, and nobody works in them"
+
+[text]
+name = "Homebrew downloads"
+recreated_by = "Homebrew downloads what it needs again when you install or update"
+cost = "Installing the same version again needs a network connection"
+
+[evidence]
+source = "https://github.com/Homebrew/brew/blob/main/Library/Homebrew/cmd/cleanup.rb"
+verified = "pending"

@@ -1,0 +1,18 @@
+id = "cargo-git"
+os = "macos"
+tier = "rebuild"
+action = "trash"
+location.paths = ["{home}/.cargo/git/db", "{home}/.cargo/git/checkouts"]
+
+[safety]
+running = ["cargo", "rust-analyzer"]
+allow_git = "Cargo keeps its own clones of Git dependencies here, and nobody works in them"
+
+[text]
+name = "Cargo Git sources"
+recreated_by = "Cargo clones them again on the next build"
+cost = "The next build takes longer and needs a network connection. A repository that is gone from its server cannot be fetched again"
+
+[evidence]
+source = "https://doc.rust-lang.org/cargo/guide/cargo-home.html"
+verified = "pending"

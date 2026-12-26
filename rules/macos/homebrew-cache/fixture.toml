@@ -1,0 +1,8 @@
+must_go = [
+    "Library/Caches/Homebrew/downloads/x--a-1.0.tar.gz",
+    "Library/Caches/Homebrew/a--git/.git/HEAD",
+]
+must_stay = [
+    "Library/Logs/Homebrew/x",
+    "Library/Caches/Homebrew-other/x",
+]
