@@ -1,6 +1,6 @@
 # Thiết kế: dọn thư mục build trong dự án
 
-Bổ sung cho [thiết kế desilt](2026-12-26-desilt-design.md). **Trạng thái:** chờ duyệt, chưa viết code.
+Bổ sung cho [thiết kế desilt](2026-12-26-desilt-design.md). **Trạng thái:** đã duyệt ngày 2026-12-27. Cách làm: [kế hoạch](2026-12-27-project-folders-plan.md).
 
 ## 1. Làm gì và vì sao
 
@@ -106,7 +106,7 @@ Dấu của công cụ cho biết ai tạo ra thư mục, nhưng không cho bi�
 
 Vì vậy với `cargo-target`, `python-venv`, `maven-target` và `sbt-target`, tool xem các mục **ở tầng đầu**. Có mục nào không nhận ra là của công cụ thì giữ cả thư mục lại, và nói tên mục đó. Người dùng chuyển nó đi chỗ khác, hoặc tự dọn bằng lệnh của công cụ.
 
-- Mỗi luật có danh sách các tên quen thuộc. Tên thay đổi theo dự án thì nhận bằng dấu: ví dụ thư mục của một profile Cargo tự đặt có `.fingerprint` và `deps` bên trong.
+- Mỗi luật có danh sách các tên quen thuộc. Tên thay đổi theo dự án thì nhận bằng dấu: ví dụ thư mục của một profile Cargo tự đặt có `.cargo-lock` bên trong, và thư mục của một nền tảng có `CACHEDIR.TAG` (đã xem với Cargo 1.100).
 - Công cụ bên thứ ba ghi vào `target` (như số đo mốc của `criterion`) được coi là lạ. Thà giữ nhầm còn hơn xoá nhầm. Danh sách sẽ dài thêm khi có bằng chứng.
 - `node_modules` không xét, vì mọi tên gói đều hợp lệ. `.next` không xét, vì chính Next.js nói sẽ tự xoá nội dung ở đó.
 - File lạ nằm sâu hơn tầng đầu thì tool không thấy. Đây là giới hạn đã biết, và là một lý do để đi qua Thùng rác.
@@ -116,14 +116,14 @@ Vì vậy với `cargo-target`, `python-venv`, `maven-target` và `sbt-target`, 
 Chỉ hỏi khi thư mục nằm trong một repo Git, và chỉ một câu: **Git có thấy file nào trong đó không?**
 
 ```bash
-git -c core.fsmonitor=false ls-files -z --cached --others --exclude-standard --directory --no-empty-directory -- <thư mục>
+git --literal-pathspecs -c core.fsmonitor=false ls-files -z --cached --others --exclude-standard --directory --no-empty-directory -- <thư mục>
 ```
 
 Không in ra gì nghĩa là không có file nào đã commit, và mọi thứ bên trong đều bị bỏ qua. In ra bất cứ gì thì giữ lại, vì có thể dự án cố ý để nó như vậy. Git không có trên máy, báo lỗi, hoặc không trả lời kịp thì cũng giữ lại.
 
 Không dùng `git check-ignore`: `venv` từ Python 3.13 đặt file `.gitignore` ở **bên trong** môi trường, và lệnh đó khi ấy trả lời "không bị bỏ qua".
 
-Git chạy trong cùng sandbox với các công cụ khác (cấm ghi, cấm mạng). Tham số `core.fsmonitor=false` là bắt buộc: không có nó, [cấu hình của một repo lạ](https://git-scm.com/docs/git-config) có thể khiến Git chạy một chương trình bất kỳ.
+Git chạy trong cùng sandbox với các công cụ khác (cấm ghi, cấm mạng). `--literal-pathspecs` giữ cho tên thư mục có `*` hay `[` không bị hiểu là mẫu. Tham số `core.fsmonitor=false` là bắt buộc: không có nó, [cấu hình của một repo lạ](https://git-scm.com/docs/git-config) có thể khiến Git chạy một chương trình bất kỳ.
 
 Dự án không dùng Git thì vẫn được dọn, vì các bằng chứng khác vẫn phải đủ. Dòng của nó ghi thêm `not in Git`.
 
