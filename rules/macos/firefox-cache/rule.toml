@@ -14,4 +14,4 @@ cost = "Pages load slower the first time"
 
 [evidence]
 source = "https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/FileSystemOverview/FileSystemOverview.html"
-verified = "pending"
+verified = "Firefox 162.0, macOS 26.7.3, 2026-12-26"
