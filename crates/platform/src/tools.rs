@@ -345,6 +345,12 @@ fn finish_with<T>(
     process::kill_group(child.id());
     // It may have left the group, and `wait` has no limit. This fails only when it is gone.
     let _ = child.kill();
+    // The signal misses a process that the child is just starting. Once the child is dead it
+    // starts no more, and what it started is in the group.
+    while matches!(process::has_exited(child.id()), Ok(false)) {
+        thread::sleep(POLL);
+    }
+    process::kill_group(child.id());
     let status = child.wait();
     let output = answer?;
     let status = status.map_err(|error| failure(program, error))?;
