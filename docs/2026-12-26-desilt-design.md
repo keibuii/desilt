@@ -177,7 +177,7 @@ Trường hợp đặc biệt:
 1. Kiểm tra ứng dụng có đang chạy không, và có chương trình nào đang chạy từ trong thư mục cache không (như công cụ do `uvx` cài). Có thì bỏ qua.
 2. Ghi vào log việc sắp làm (không ghi được thì không xoá). Sau đó kiểm tra lại toàn bộ chốt chặn, và đối chiếu mã ổ đĩa cùng inode với lúc quét. Khác thì bỏ qua mục đó.
 3. Thực hiện:
-   - `trash`: đưa **nội dung bên trong** thư mục cache vào Trash và giữ lại thư mục gốc. Với `--permanent` thì xoá thẳng, đi theo file descriptor và không theo symlink.
+   - `trash`: đưa **nội dung bên trong** thư mục cache vào Trash và giữ lại thư mục gốc. Với `--permanent` thì xoá thẳng và không theo symlink. Trước **mỗi** mục con, đối chiếu lại mã ổ đĩa và inode của thư mục cache, khác thì dừng. Mục con có ổ đĩa khác gắn bên trong thì để yên.
    - `command`: tìm chương trình trong `PATH`, hiện đường dẫn đầy đủ ở bước xác nhận, gọi trực tiếp không qua shell, có giới hạn thời gian. Các lệnh này luôn xoá thẳng, và giao diện phải ghi rõ điều đó. Nếu chương trình không được cài thì mục đó chuyển thành chỉ hiển thị.
 4. Một mục lỗi không làm dừng các mục khác. Cuối cùng liệt kê mục nào xong, mục nào bị bỏ qua và lý do.
 5. Báo dung lượng trống trước và sau, đặt cạnh con số dự đoán. Với mục vào Trash, ghi rõ dung lượng chỉ trả lại sau khi dọn Trash.
