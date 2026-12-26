@@ -14,4 +14,4 @@ cost = "The next install is slower and needs a network connection"
 
 [evidence]
 source = "https://docs.npmjs.com/cli/v11/commands/npm-cache"
-verified = "pending"
+verified = "npm 11.21.3, macOS 26.7.3, 2026-12-26"
