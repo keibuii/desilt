@@ -113,18 +113,22 @@ Vì vậy với `cargo-target`, `python-venv`, `maven-target` và `sbt-target`, 
 
 ### 4.3 Hỏi Git
 
-Chỉ hỏi khi thư mục nằm trong một repo Git, và chỉ một điều: **Git có thấy file nào trong đó không?** Cần hai câu lệnh:
+Chỉ hỏi khi thư mục nằm trong một repo Git, và chỉ một điều: **Git có thấy file nào trong đó không?** Cần ba câu lệnh, câu nào cũng chạy ở thư mục của repo và bắt đầu bằng `git --literal-pathspecs -c core.fsmonitor=false`:
 
 ```bash
-# Có file nào chưa commit mà cũng không bị bỏ qua?
-git --literal-pathspecs -c core.fsmonitor=false ls-files -z --others --exclude-standard --directory --no-empty-directory -- <thư mục>
-# Mọi file Git đang theo dõi trong repo. Tool tự tìm xem có file nào nằm trong thư mục không.
-git --literal-pathspecs -c core.fsmonitor=false ls-files -z --cached
+# 1. Repo có làm việc ngay trong thư mục của nó không?
+rev-parse --is-inside-work-tree --show-prefix
+# 2. Có file nào chưa commit mà cũng không bị bỏ qua?
+ls-files -z --others --exclude-standard --directory --no-empty-directory -- <các thư mục>
+# 3. Mọi file Git đang theo dõi trong repo.
+-c sparse.expectFilesOutsideOfPatterns=true ls-files -z --cached --stage --sparse
 ```
 
-Câu đầu không in ra gì, và danh sách của câu sau không có gì nằm trong thư mục, thì mọi thứ bên trong đều bị bỏ qua. Còn lại thì giữ, vì có thể dự án cố ý để nó như vậy. Git không có trên máy, báo lỗi, hoặc không trả lời kịp thì cũng giữ lại.
+Chỉ được dọn khi câu 1 trả lời đúng `true` và một dòng trống, câu 2 không in ra gì, và danh sách của câu 3 không có gì nằm trong thư mục. Còn lại thì giữ, vì có thể dự án cố ý để nó như vậy. Git không có trên máy, quá cũ, báo lỗi, hoặc không trả lời kịp thì cũng giữ lại.
 
-Tool phải tự so đường dẫn ở câu sau, vì Git so từng byte còn ổ đĩa của Mac thì không. Dự án đổi tên `Apps` thành `apps` rồi người dùng `git pull`: trên đĩa vẫn là `Apps`, danh sách của Git ghi `apps`, và hỏi Git về `Apps/web/dist` thì nó trả lời là không có gì, dù trong đó có file đã commit đang sửa dở. Chữ có dấu viết theo hai cách của Unicode cũng vậy. Vì thế tool bỏ qua khác biệt hoa thường, và với chữ ngoài ASCII thì so lỏng hơn: nhầm thì nhầm về phía giữ lại. Mục của một submodule nằm phía trên thư mục cũng tính là thấy, vì Git không nhìn vào bên trong submodule.
+- **Câu 1:** cấu hình `core.worktree` có thể cho repo làm việc ở một thư mục khác. Khi đó đường dẫn trong câu 3 không tính từ thư mục của repo nữa.
+- **Câu 3, tool tự so đường dẫn:** Git so từng byte, còn ổ đĩa của Mac thì không. Dự án đổi tên `Apps` thành `apps` rồi người dùng `git pull`: trên đĩa vẫn là `Apps`, danh sách của Git ghi `apps`, và hỏi Git về `Apps/web/dist` thì nó trả lời là không có gì, dù trong đó có file đã commit đang sửa dở. Vì thế tool bỏ qua khác biệt hoa thường, và coi mọi tên có chữ ngoài ASCII là như nhau: nhầm thì nhầm về phía giữ lại.
+- **Mục nằm phía trên thư mục:** mục của submodule cũng tính là thấy, vì Git không nhìn vào bên trong. `--sparse` làm cho thư mục nằm ngoài sparse checkout hiện ra thành một mục như vậy. Không có nó, Git phải mở mục đó ra, và nếu thiếu dữ liệu thì nó bỏ bớt danh sách mà vẫn báo thành công.
 
 Không dùng `git check-ignore`: `venv` từ Python 3.13 đặt file `.gitignore` ở **bên trong** môi trường, và lệnh đó khi ấy trả lời "không bị bỏ qua".
 
