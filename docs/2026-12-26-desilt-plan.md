@@ -6,7 +6,7 @@
 
 **Architecture:** Ba crate `core` (quyết định, không chạm ổ đĩa), `platform` (chạm ổ đĩa, không quyết định), `cli` (giao tiếp người dùng). `core` khai báo cổng, `platform` hiện thực. Chỉ `ClearedPath` xoá được, và chỉ `guard::clear` tạo ra nó.
 
-**Tech Stack:** Rust 2024 (`rust-version = "1.100"`), clap 4, dialoguer 0.12, libc 0.2, serde 1, serde_json 1, thiserror 2, toml 1, trash 5.4. Dev: proptest 1, tempfile 3. Mọi thư viện đều đã qua `cargo deny`.
+**Tech Stack:** Rust 2024 (`rust-version = "1.100"`), clap 4, dialoguer 0.12, libc 0.2, serde 1, serde_json 1, thiserror 2, toml 1, objc2-foundation 0.3 (chỉ macOS, cho Trash). Dev: proptest 1, tempfile 3. Mọi thư viện đều đã qua `cargo deny`.
 
 **Spec:** [bản thiết kế](2026-12-26-desilt-design.md), [kiến trúc](architecture.md), [luồng gọi hàm](call-flow.md), [quy ước code](code-conventions.md), [quy trình Git](git-workflow.md)
 
@@ -518,7 +518,7 @@ pub struct WritePorts<'a> { remover, tools, journal }                           
 
 ### Task 12: Xoá và đưa vào Trash
 
-**Files:** Create: `crates/platform/src/remover.rs`, `crates/platform/tests/remover.rs`
+**Files:** Create: `crates/platform/src/remover.rs`, `crates/platform/src/macos/{trash,account}.rs`, `crates/platform/tests/remover.rs`
 
 **Interfaces:** Produces: `pub struct FsRemover;` hiện thực `Remover`.
 
@@ -526,8 +526,8 @@ pub struct WritePorts<'a> { remover, tools, journal }                           
   - `delete_keeps_the_cache_folder_itself`
   - `delete_removes_a_symlink_but_not_what_it_points_to`: symlink bên trong cache trỏ ra một thư mục ngoài, thư mục đó còn nguyên.
   - `delete_reports_a_file_it_cannot_remove`: thư mục con `chmod 500`, trả `Err`, các mục cùng cấp khác vẫn bị xoá.
-  - Trên `ApfsImage`: `trash_moves_content_to_the_volume_trash`. File biến mất khỏi cache và có mặt trong `.Trashes/<uid>/` của ổ ảo.
-- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. Trash dùng `TrashContext` với `DeleteMethod::NsFileManager`, vì cách mặc định đi qua Finder và bị macOS hỏi quyền. Xoá thẳng: với từng mục con, file và symlink dùng `remove_file`, thư mục dùng `remove_dir_all` (thư viện chuẩn không đi theo symlink). Cả hai đối chiếu lại `identity()` ngay trước khi bắt đầu.
+  - Trên `ApfsImage`: `trash_moves_content_to_the_volume_trash`. File biến mất khỏi cache và có mặt trong `.Trashes/<uid>/` của ổ ảo. Symlink bên trong thì chính nó vào Trash, thứ nó trỏ tới còn nguyên.
+- [ ] **Bước 2:** Thấy lỗi. **Bước 3:** Viết code. Trash gọi thẳng `NSFileManager.trashItemAtURL` qua `objc2-foundation` (MIT), trong `crates/platform/src/macos/trash.rs`. Không đi qua Finder, vì macOS sẽ hỏi quyền. Không dùng thư viện `trash` như dự định ban đầu: tác giả đã ngừng bảo trì và khoá kho mã ngày 2026-12-13. Xoá thẳng: với từng mục con, file và symlink dùng `remove_file`, thư mục dùng `remove_dir_all` (thư viện chuẩn không đi theo symlink). Cả hai đối chiếu lại `identity()` ngay trước khi bắt đầu.
   Thùng rác của một file là của **ổ đĩa** chứa nó, nên một thư mục tạm trên ổ chính sẽ vào Trash thật của người dùng. Vì vậy bản debug từ chối `trash_contents` khi thư mục nằm cùng ổ với home của tài khoản. Phép so sánh là một hàm thuần, nhận hai mã ổ đĩa và được test riêng: không test nào được gọi `trash_contents` trên ổ chính để xem nó có từ chối không, vì khoá hỏng thì file sẽ vào Trash thật. Home của tài khoản lấy từ `getpwuid`, không từ biến `HOME`, vì test đổi biến đó.
   Test trên `ApfsImage` là `#[ignore]`. Trên máy phát triển nó chỉ chạy trong `sandbox-exec` cấm ghi vào `~/.Trash`.
   Một mục không xoá được không làm dừng các mục còn lại. Lỗi trả về nêu số mục còn lại và lý do đầu tiên.
