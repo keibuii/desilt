@@ -69,7 +69,11 @@ fn ask<T>(question: impl FnOnce(&Term) -> dialoguer::Result<Option<T>>) -> io::R
         let _ = term.show_cursor();
         let error = io::Error::from(error);
         match error.kind() {
-            io::ErrorKind::Interrupted => Ok(None),
+            io::ErrorKind::Interrupted => {
+                // The question ends without a line break.
+                let _ = term.write_line("");
+                Ok(None)
+            }
             _ => Err(error),
         }
     })

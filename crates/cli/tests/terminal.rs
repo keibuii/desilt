@@ -197,12 +197,27 @@ mod tests {
                 self.screen()
             );
             let screen = self.screen();
-            assert!(screen.contains(CANCELLED), "{screen}");
+            // In the first column: after a line break or a return to it.
+            let written = without_codes(&screen);
+            let before = written.split(CANCELLED).next().unwrap_or_default();
+            assert!(before.ends_with(['\n', '\r']), "{screen:?}");
             assert!(self.kept_the_files());
             // The cursor, hidden for a question, is there again.
             let last = |code: &str| screen.rfind(code);
             assert!(last("\x1b[?25h") >= last("\x1b[?25l"), "{screen:?}");
         }
+    }
+
+    /// `screen` without the sequences that move the cursor or show it.
+    fn without_codes(screen: &str) -> String {
+        let mut parts = screen.split("\x1b[");
+        let mut text = parts.next().unwrap_or_default().to_owned();
+        for part in parts {
+            // A sequence ends with its first letter.
+            let after = part.split_once(|c: char| c.is_ascii_alphabetic());
+            text.push_str(after.map_or("", |(_, after)| after));
+        }
+        text
     }
 
     /// A session that has reached the question.
