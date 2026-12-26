@@ -419,7 +419,7 @@ if !has_edited_clone { assert!(freed.abs_diff(predicted.likely.0) <= max(4 * MIB
 | `Refused` | `refused` | theo từng lý do: `Protected` là `skipped: this folder is protected`, `Symlink` là `skipped: it is a link to another place`, `ContainsRepository` là `skipped: it holds a Git repository`, các lý do khác tương tự |
 | `Unreadable` | `unreadable` | `skipped: N entries inside could not be read`, không có số đếm thì `skipped: not everything in it could be read` |
 | `Overlaps(id)` | `overlaps` | `skipped: shares a folder with <tên luật kia>` |
-| `PrecheckFailed` | `precheck_failed` | theo từng phép kiểm tra: `skipped: uv may be set to link packages into its cache`, `skipped: it may hold fuzzing inputs, which Go keeps`, `skipped: it needs pnpm 12.23 or later` |
+| `PrecheckFailed` | `precheck_failed` | theo từng phép kiểm tra: `skipped: uv may be set to link packages into its cache`, `skipped: it may hold fuzzing inputs, which Go keeps`, `skipped: it needs pnpm 12.23 or later, which could not be confirmed` |
 | `NotVerified` | `not_verified` | `shown only: removing it has not been tested yet` |
 | `ToolFailed(tool, lỗi)` | `tool_failed` | `skipped: npm did not say where its cache is: <lỗi>`. Công cụ có cài nhưng hỏi không được: báo lỗi, quá giờ, hoặc trả lời không hiểu được |
 | `ToolMissing(tool)` | `tool_missing` | không in thành mục, gộp vào một dòng cuối: `Not checked, not installed: npm, pnpm` |
@@ -677,7 +677,7 @@ Workflow chạy trên máy ảo macOS của GitHub, máy đó bị huỷ sau m�
 - [ ] **Bước 6:** Thử cả đường Trash: `clean --only cargo-registry --yes` không có `--permanent`, các mục phải nằm trong `~/.Trash` của máy ảo.
 - [ ] **Bước 7:** Mỗi luật một commit `rule(<id>): record verification`. Gộp `feat/clean` vào `main`.
 
-**Thêm khi thử `pnpm-store`:** `Precheck::Pnpm12_23OrLater`, trong file luật là `pnpm-12.23-or-later`, bắt buộc với `pnpm` trong `OWNER_TOOLS`. Theo changelog của pnpm, trước 12.23.0 `pnpm store prune` còn xoá cả thứ mà dự án đang dùng, nên không được chạy các bản đó. Phép kiểm tra hỏi `pnpm --version` trong sandbox như mọi câu hỏi khác. Không trả lời, trả lời không phải phiên bản, hay bản có hậu tố như `12.23.0-rc.1` đều không đạt. Câu in ra: `skipped: it needs pnpm 12.23 or later`. Script thử cả hai phía: 12.22.0 bị giữ, 12.23.0 dọn xong mọi thứ vẫn chạy. Dự án dùng global virtual store mà đã bị chuyển chỗ, hoặc nằm trên ổ đĩa không được nối trong lúc dọn, thì không chạy nữa cho tới khi `pnpm install` lại. Vì vậy luật chuyển từ `safe` sang `rebuild`, và `cost` nói điều này trước tiên.
+**Thêm khi thử `pnpm-store`:** `Precheck::Pnpm12_23OrLater`, trong file luật là `pnpm-12.23-or-later`, bắt buộc với `pnpm` trong `OWNER_TOOLS`. Theo changelog của pnpm, trước 12.23.0 `pnpm store prune` còn xoá cả thứ mà dự án đang dùng, nên không được chạy các bản đó. Phép kiểm tra hỏi `pnpm --version` trong sandbox như mọi câu hỏi khác. Không trả lời, trả lời không phải phiên bản, hay bản có hậu tố như `12.23.0-rc.1` đều không đạt. Câu in ra: `skipped: it needs pnpm 12.23 or later, which could not be confirmed`. Script thử cả hai phía: 12.22.0 bị giữ, 12.23.0 dọn xong mọi thứ vẫn chạy. Dự án dùng global virtual store mà đã bị chuyển chỗ sau lần `pnpm install` gần nhất, hoặc nằm trên ổ đĩa không được nối trong lúc dọn, thì không chạy nữa cho tới khi `pnpm install` lại. Vì vậy luật chuyển từ `safe` sang `rebuild`, và `cost` nói điều này trước tiên.
 
 Giới hạn: máy ảo không có tài khoản đăng nhập thật, nên cách này chứng minh profile không bị thay đổi, chứ không thử được từng trang web.
 

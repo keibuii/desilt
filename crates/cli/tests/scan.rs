@@ -94,7 +94,8 @@ mod tests {
 
         let printed = fake.run(vec![pnpm_rule()], &["scan"]);
 
-        let line = "[ ] The pnpm-store cache    unknown   skipped: it needs pnpm 12.23 or later; ";
+        let line = "[ ] The pnpm-store cache    unknown   skipped: it needs pnpm 12.23 or later, \
+                    which could not be confirmed; ";
         assert!(printed.contains(line), "{printed}");
     }
 

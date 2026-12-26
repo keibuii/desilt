@@ -266,7 +266,7 @@ verified = "pending"
             ),
             (
                 Hold::PrecheckFailed(Precheck::Pnpm12_23OrLater),
-                "skipped: it needs pnpm 12.23 or later",
+                "skipped: it needs pnpm 12.23 or later, which could not be confirmed",
                 "precheck_failed",
             ),
             (

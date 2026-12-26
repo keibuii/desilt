@@ -88,7 +88,10 @@ fn precheck_message(check: Precheck) -> &'static str {
     match check {
         Precheck::UvLinkModeNotSymlink => "skipped: uv may be set to link packages into its cache",
         Precheck::NoGoFuzzInputs => "skipped: it may hold fuzzing inputs, which Go keeps",
-        Precheck::Pnpm12_23OrLater => "skipped: it needs pnpm 12.23 or later",
+        // Shown for an older pnpm, and also when it did not say its version.
+        Precheck::Pnpm12_23OrLater => {
+            "skipped: it needs pnpm 12.23 or later, which could not be confirmed"
+        }
     }
 }
 

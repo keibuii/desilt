@@ -847,7 +847,10 @@ mod tests {
         let ran = unasked(&fake, vec![pnpm_rule()], &arguments);
 
         ran.exits_with(3);
-        ran.says("Left alone: The pnpm-store cache: skipped: it needs pnpm 12.23 or later\n");
+        ran.says(
+            "Left alone: The pnpm-store cache: skipped: it needs pnpm 12.23 or later, \
+             which could not be confirmed\n",
+        );
         assert!(!is_there(&fake, "told"));
 
         fake.pnpm("12.23.0");

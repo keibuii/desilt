@@ -5,7 +5,7 @@ action.command = { program = "pnpm", args = ["store", "prune"], partial = true }
 location.ask = { program = "pnpm", args = ["store", "path"] }
 
 # REBUILD, though pnpm removes only what it finds no use for: it does not find a project that was
-# moved, nor one on a disk that is not connected.
+# moved since its last `pnpm install`, nor one on a disk that is not connected.
 [safety]
 running = ["pnpm", "pn", "pnpx", "pnx"]
 precheck = "pnpm-12.23-or-later"
@@ -13,7 +13,7 @@ precheck = "pnpm-12.23-or-later"
 [text]
 name = "pnpm package store"
 recreated_by = "pnpm downloads a removed package again when a project needs it"
-cost = "You have to run `pnpm install` again in a project with links into this store (pnpm's global virtual store) if it was moved, or if its disk is not connected while this is cleaned. What nothing uses any more is removed. So are pnpm's list of known packages and pnpm versions that were not used since the last time this was cleaned. All of it is downloaded again when needed, which takes a network connection. Needs pnpm 12.23 or later"
+cost = "You have to run `pnpm install` again in a project with links into this store (pnpm's global virtual store) if it was moved since its last `pnpm install`, or if its disk is not connected while this is cleaned. What nothing uses any more is removed. So are pnpm's list of known packages and pnpm versions that were not used since the last time this was cleaned. All of it is downloaded again when needed, which takes a network connection. Needs pnpm 12.23 or later"
 
 [evidence]
 source = "https://pnpm.io/cli/store"
