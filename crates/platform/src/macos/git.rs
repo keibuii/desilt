@@ -18,7 +18,7 @@ use crate::tools::{Question, Tools};
 
 /// How long Git may take to answer one question.
 const LIMIT: Duration = Duration::from_secs(10);
-/// The longest answer to [`IN_WORK_TREE`] that is read.
+/// The longest answer to [`AT_THE_TOP`] that is read.
 const ANSWER_LIMIT: usize = 1024;
 /// The longest list of tracked files that is read.
 const LIST_LIMIT: usize = 256 << 20;
@@ -26,9 +26,12 @@ const LIST_LIMIT: usize = 256 << 20;
 /// program in the settings of a repository, which Git would run. The pathspecs are literal, so
 /// that `*` or `[` in a name is no pattern.
 const COMMON: &[&str] = &["--literal-pathspecs", "-c", "core.fsmonitor=false"];
-/// Is the repository folder in the work tree? `core.worktree` can set the work tree to a folder
-/// inside it, and then what Git tracks is listed by paths from there.
-const IN_WORK_TREE: &[&str] = &["rev-parse", "--is-inside-work-tree"];
+/// Is the repository folder the top of its work tree? `core.worktree` can set another one. Below
+/// it, Git lists what it tracks by paths from elsewhere, and above it, Git cuts the list to the
+/// names down to the folder, byte by byte. Both would read as nothing tracked.
+const AT_THE_TOP: &[&str] = &["rev-parse", "--is-inside-work-tree", "--show-prefix"];
+/// What Git prints for it then: it is inside, and no names lead down to the folder.
+const YES: &[u8] = b"true\n\n";
 /// Which files in the folders that follow are neither tracked nor ignored?
 const UNTRACKED: &[&str] = &[
     "ls-files",
@@ -81,10 +84,10 @@ impl Git for MacGit {
             without: &without,
             with: &with,
         };
-        let args = arguments(repository, IN_WORK_TREE);
-        let inside = self.tools.read_all(&question(&args), LIMIT, ANSWER_LIMIT)?;
-        if inside != b"true\n" {
-            let text = "Git does not take the repository folder to be in its work tree";
+        let args = arguments(repository, AT_THE_TOP);
+        let answer = self.tools.read_all(&question(&args), LIMIT, ANSWER_LIMIT)?;
+        if answer != YES {
+            let text = "Git does not take the repository folder for the top of its work tree";
             return Err(PortError::Other(text.to_owned()));
         }
         let mut args = arguments(repository, UNTRACKED);
@@ -414,6 +417,10 @@ mod tests {
 
         for repository in [worktree, whole.join("part")] {
             assert!(repository.join(".git").is_file(), "{repository:?}");
+            // A submodule names its work tree, which is its own folder.
+            let listed = fixture.run(&repository, &["config", "--list"]);
+            let names_one = String::from_utf8_lossy(&listed).contains("core.worktree=");
+            assert_eq!(names_one, repository.ends_with("part"), "{repository:?}");
             let target = repository.join("target");
             write(&target.join("app"), "built");
             let found = fixture.git().repository_of(&target).unwrap();
@@ -588,16 +595,37 @@ mod tests {
         assert!(matches!(answer, Err(PortError::Other(_))), "{answer:?}");
     }
 
+    /// Git cuts its list to the folder that it is asked from, byte by byte, so a work tree
+    /// further up is not asked about at all.
     #[test]
-    fn answers_for_a_work_tree_further_up() {
+    fn fails_for_a_work_tree_further_up() {
         let fixture = Fixture::new();
         // Seen from `p/.git`, the folder that `p` is in.
         let (repository, dist) = with_work_tree(&fixture, "../..", "dist");
-        let empty = repository.join("target");
-        fs::create_dir(&empty).unwrap();
 
-        assert!(fixture.sees(&repository, &[dist]));
-        assert!(!fixture.sees(&repository, &[empty]));
+        let answer = fixture.git().sees_any(&repository, &[dist]);
+
+        assert!(matches!(answer, Err(PortError::Other(_))), "{answer:?}");
+    }
+
+    #[test]
+    fn fails_for_a_work_tree_further_up_whose_index_spells_the_folder_otherwise() {
+        let fixture = Fixture::new();
+        let repository = fixture.repository("p", "");
+        fixture.run(&repository, &["config", "core.worktree", "../.."]);
+        write(&fixture.root.join(".gitignore"), "dist/\n");
+        write(&repository.join("dist/kept"), "");
+        let entry = format!("100644,{EMPTY},P/dist/kept");
+        fixture.run(
+            &repository,
+            &["update-index", "--add", "--cacheinfo", &entry],
+        );
+
+        let answer = fixture
+            .git()
+            .sees_any(&repository, &[repository.join("dist")]);
+
+        assert!(matches!(answer, Err(PortError::Other(_))), "{answer:?}");
     }
 
     /// Names the repository for the run of this test that asks with `GIT_DIR` set.
@@ -693,7 +721,7 @@ mod tests {
         asked: (&Path, &[PathBuf]),
         body: &str,
     ) -> Result<bool, PortError> {
-        let inside = r#"case "$*" in *rev-parse*) echo true; exit 0 ;; esac"#;
+        let inside = r#"case "$*" in *rev-parse*) echo true; echo; exit 0 ;; esac"#;
         scripted(fixture, asked, &format!("{inside}\n{body}"))
     }
 
@@ -733,9 +761,9 @@ mod tests {
             r#"[ "$GIT_OPTIONAL_LOCKS$GIT_NO_LAZY_FETCH" = 01 ] || exit 3
 [ "$GIT_CEILING_DIRECTORIES" = "{root}" ] || exit 3
 case "$*" in
-"{common} rev-parse --is-inside-work-tree") [ "$#" = 7 ] && echo true ;;
+"{common} rev-parse --is-inside-work-tree --show-prefix") [ "$#" = 8 ] && printf 'true\n\n' ;;
 "{others}") [ "$#" = 14 ] || exit 3 ;;
-"{asked} --cached") [ "$#" = 8 ] && printf 'b c/kept\\0' ;;
+"{asked} --cached") [ "$#" = 8 ] && printf 'b c/kept\0' ;;
 *) exit 3 ;;
 esac"#
         );
@@ -762,7 +790,7 @@ esac"#
     }
 
     #[test]
-    fn asks_nothing_more_unless_git_says_it_is_in_the_work_tree() {
+    fn asks_nothing_more_unless_git_says_it_is_at_the_top_of_the_work_tree() {
         let fixture = Fixture::new();
         let (repository, target) = with_target(&fixture);
         let says = |first: &str| {
@@ -774,13 +802,14 @@ esac"#
             )
         };
 
-        assert_eq!(says("echo true"), Ok(true));
+        assert_eq!(says("printf 'true\\n\\n'"), Ok(true));
         let others = [
-            "echo false",
+            "printf 'false\\n\\n'",
             "true",
-            "echo truely",
-            "printf 'true\\ntrue\\n'",
-            "echo true; exit 3",
+            "echo true",
+            "printf 'true\\np/\\n'",
+            "printf 'true\\n\\n\\n'",
+            "printf 'true\\n\\n'; exit 3",
         ];
         for first in others {
             let answer = says(first);
