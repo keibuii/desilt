@@ -180,18 +180,18 @@ fn sight<'r>(rule: &'r Rule, read: &ReadPorts<'_>) -> Sighting<'r> {
 /// are accepted, where a folder is not claimed. A tool that cannot be asked claims nothing,
 /// which leaves little room, as trash rules may not name its default folders. A path whose
 /// facts cannot be read claims nothing. A symlink claims the link, not the folder behind it.
-struct Claim {
-    rule: RuleId,
+struct Claim<'r> {
+    rule: &'r Rule,
     path: PathBuf,
 }
 
 /// In the order of the rules.
-fn claims(sightings: &[Sighting<'_>]) -> Vec<Claim> {
-    let of_one = |sighting: &Sighting<'_>| {
-        let rule = sighting.rule.id.clone();
+fn claims<'r>(sightings: &[Sighting<'r>]) -> Vec<Claim<'r>> {
+    let of_one = |sighting: &Sighting<'r>| {
+        let rule = sighting.rule;
         let facts = sighting.paths.iter().flatten();
         let claim = move |facts: &PathFacts| Claim {
-            rule: rule.clone(),
+            rule,
             path: facts.path.clone(),
         };
         facts
@@ -203,7 +203,7 @@ fn claims(sightings: &[Sighting<'_>]) -> Vec<Claim> {
 }
 
 /// Every path any rule found, as located and as the disk spells it.
-fn every_path(sightings: &[Sighting<'_>], claims: &[Claim]) -> Vec<PathBuf> {
+fn every_path(sightings: &[Sighting<'_>], claims: &[Claim<'_>]) -> Vec<PathBuf> {
     let seen = sightings.iter().flat_map(|s| s.paths.iter().flatten());
     let located = seen.map(|seen| seen.path.clone());
     located
@@ -224,7 +224,7 @@ struct Found {
 struct Pass<'a> {
     policy: &'a Policy,
     read: ReadPorts<'a>,
-    claims: Vec<Claim>,
+    claims: Vec<Claim<'a>>,
 }
 
 impl Pass<'_> {
@@ -281,7 +281,7 @@ impl Pass<'_> {
             Err(error) => return Err(Hold::Unreadable(error)),
         };
         let path = guard::approve(facts, self.policy).map_err(Hold::Refused)?;
-        if let Some(other) = self.overlapping_rule(&rule.id, path.as_path()) {
+        if let Some(other) = self.overlapping_rule(rule, path.as_path()) {
             return Err(Hold::Overlaps(other));
         }
         let found = match measure(rule, &path, &self.read) {
@@ -299,19 +299,39 @@ impl Pass<'_> {
     }
 
     /// The first other rule with a path that is this folder, a part of it or a folder around
-    /// it, or else this rule when another of its own paths is. Such a folder is not measured,
-    /// so that no file is counted twice.
-    fn overlapping_rule(&self, rule: &RuleId, path: &Path) -> Option<RuleId> {
+    /// it, unless the two may share it, or else this rule when another of its own paths is.
+    /// Such a folder is not measured, so that no file is counted twice.
+    fn overlapping_rule(&self, rule: &Rule, path: &Path) -> Option<RuleId> {
         let hits = self.claims.iter().filter(|c| overlaps(path, &c.path));
-        let other = hits.clone().find(|claim| claim.rule != *rule);
-        // One of the hits is the path's own claim.
-        let own = || (hits.count() > 1).then(|| rule.clone());
-        other.map(|claim| claim.rule.clone()).or_else(own)
+        let is_own = |claim: &&Claim<'_>| claim.rule.id == rule.id;
+        let holds_back = |claim: &&Claim<'_>| {
+            !is_own(claim) && !(claim.path == path && may_share(rule, claim.rule))
+        };
+        let other = hits.clone().find(holds_back);
+        // One of its own hits is the path's own claim.
+        let own = || (hits.filter(is_own).count() > 1).then(|| rule.id.clone());
+        other.map(|claim| claim.rule.id.clone()).or_else(own)
     }
 }
 
 fn overlaps(one: &Path, other: &Path) -> bool {
     one.starts_with(other) || other.starts_with(one)
+}
+
+/// Whether two rules that found the very same folder may both keep it: one program cleans it
+/// for both, and exactly one of them keeps a part. That one is not measured, so no file is
+/// counted twice.
+fn may_share(one: &Rule, other: &Rule) -> bool {
+    match (&one.action, &other.action) {
+        (
+            Action::Command { command, partial },
+            Action::Command {
+                command: its,
+                partial: it_keeps_a_part,
+            },
+        ) => command.program == its.program && partial != it_keeps_a_part,
+        (Action::Trash, _) | (_, Action::Trash) => false,
+    }
 }
 
 /// The item of a rule whose cache could not be located.

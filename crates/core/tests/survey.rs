@@ -7,13 +7,14 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use desilt_core::guard::{PathFacts, Refusal};
+use desilt_core::plan::{Operation, Removal, build};
 use desilt_core::ports::{DisplaySize, Measurement, PortError};
-use desilt_core::rule::{Precheck, Rule, RuleId, Tier};
+use desilt_core::rule::{Location, Precheck, Rule, RuleId, Tier};
 use desilt_core::survey::{Hold, Item, Survey, Unrecognized, has_snapshots, survey};
 use desilt_core::usage::{Bytes, CloneInfo, FileRecord, Usage};
 use support::{
     Call, Fakes, cache, facts, measurement, npm_rule, pnpm_rule, policy, trash_rule, unverified,
-    uv_rule,
+    uv_rule, uv_unused_rule,
 };
 
 /// Runs the survey, and also returns the ids `on_item` was called with.
@@ -473,8 +474,18 @@ fn keeps_the_size_of_the_approved_path_beside_a_refused_one() {
 /// Both rules are held, and neither folder is measured or listed.
 fn assert_both_held(rules: &[Rule; 2], paths: [PathBuf; 2]) {
     let mut fakes = Fakes::new();
-    for (rule, path) in rules.iter().zip(&paths) {
-        fakes.finds(rule, std::slice::from_ref(path));
+    fakes.system.precheck = Some(Ok(true));
+    for (index, (rule, path)) in rules.iter().zip(&paths).enumerate() {
+        if rules[..index]
+            .iter()
+            .any(|one| one.location == rule.location)
+        {
+            // One question has one answer.
+            assert_eq!(path, &paths[0]);
+            fakes.answers_running(rule, Ok(false));
+        } else {
+            fakes.finds(rule, std::slice::from_ref(path));
+        }
     }
 
     let (survey, seen) = run(&fakes, rules);
@@ -532,6 +543,165 @@ fn holds_a_folder_inside_one_the_guard_refused() {
     assert_eq!(holds(&survey), [overlaps("npm-cache"), refusal]);
     assert!(survey.items[0].targets.is_empty());
     assert!(fakes.measured().is_empty());
+}
+
+/// The two rules of uv, which find these folders with the one question they both ask.
+fn both_uv(paths: &[PathBuf]) -> ([Rule; 2], Fakes) {
+    let rules = [uv_rule(), uv_unused_rule()];
+    let mut fakes = Fakes::new();
+    fakes.finds(&rules[0], paths);
+    fakes.answers_running(&rules[1], Ok(false));
+    fakes.system.precheck = Some(Ok(true));
+    (rules, fakes)
+}
+
+fn renamed(mut rule: Rule, id: &str) -> Rule {
+    rule.id = RuleId(id.to_owned());
+    rule
+}
+
+/// `rule`, asking another question, so that it can be told of another folder.
+fn asking_elsewhere(mut rule: Rule) -> Rule {
+    let Location::Ask { command, .. } = &mut rule.location else {
+        panic!("{} asks no tool", rule.id.0);
+    };
+    command.args.push("elsewhere".to_owned());
+    rule
+}
+
+#[test]
+fn a_partial_cleaning_shares_the_folder_of_a_full_one() {
+    for reversed in [false, true] {
+        let (mut rules, fakes) = both_uv(&[cache("uv")]);
+        if reversed {
+            rules.reverse();
+        }
+
+        let (survey, _) = run(&fakes, &rules);
+
+        assert_eq!(holds(&survey), [None, None]);
+        for item in &survey.items {
+            assert_eq!(targets(item), [cache("uv")]);
+        }
+        // Only the full cleaning is measured, so no file is counted twice.
+        assert_eq!(fakes.measured(), [cache("uv")]);
+    }
+}
+
+#[test]
+fn holding_one_of_two_rules_that_share_a_folder_leaves_the_other() {
+    for held in [0, 1] {
+        let (rules, mut fakes) = both_uv(&[cache("uv")]);
+        fakes.answers_running(&rules[held], Ok(true));
+        let mut expected = [None, None];
+        expected[held] = Some(Hold::AppRunning);
+        assert_eq!(holds(&run(&fakes, &rules).0), expected);
+
+        let (mut rules, fakes) = both_uv(&[cache("uv")]);
+        rules[held] = unverified(rules[held].clone());
+        let mut expected = [None, None];
+        expected[held] = Some(Hold::NotVerified);
+        assert_eq!(holds(&run(&fakes, &rules).0), expected);
+    }
+}
+
+#[test]
+fn rules_of_different_programs_do_not_share_a_folder() {
+    let pairs = [
+        [uv_rule(), pnpm_rule()],
+        [npm_rule(), uv_unused_rule()],
+        [trash_rule("a"), uv_unused_rule()],
+        [trash_rule("a"), pnpm_rule()],
+    ];
+    for mut rules in pairs {
+        assert_both_held(&rules, [cache("x"), cache("x")]);
+        rules.reverse();
+        assert_both_held(&rules, [cache("x"), cache("x")]);
+    }
+}
+
+#[test]
+fn two_full_or_two_partial_cleanings_do_not_share_a_folder() {
+    for rule in [uv_rule(), uv_unused_rule()] {
+        let rules = [rule.clone(), renamed(rule, "second")];
+        assert_both_held(&rules, [cache("x"), cache("x")]);
+    }
+}
+
+#[test]
+fn a_part_of_a_folder_is_not_shared() {
+    let inside_and_around = [
+        [cache("uv"), cache("uv/inside")],
+        [cache("uv/inside"), cache("uv")],
+    ];
+    for paths in inside_and_around {
+        let rules = [uv_rule(), asking_elsewhere(uv_unused_rule())];
+        assert_both_held(&rules, paths);
+    }
+}
+
+#[test]
+fn a_third_rule_holds_both_rules_that_share_a_folder() {
+    for third in ["uv", "uv/inside"] {
+        let (rules, mut fakes) = both_uv(&[cache("uv")]);
+        let trash = trash_rule("t");
+        fakes.finds(&trash, &[cache(third)]);
+        let [full, partial] = rules;
+
+        let (survey, _) = run(&fakes, &[full, partial, trash]);
+
+        let expected = [overlaps("t"), overlaps("t"), overlaps("uv-cache")];
+        assert_eq!(holds(&survey), expected, "{third}");
+        assert!(fakes.measured().is_empty());
+    }
+}
+
+#[test]
+fn a_shared_folder_listed_twice_by_one_rule_is_still_held() {
+    let (rules, fakes) = both_uv(&[cache("uv"), cache("uv")]);
+
+    let (survey, _) = run(&fakes, &rules);
+
+    let expected = [overlaps("uv-cache"), overlaps("uv-cache-unused")];
+    assert_eq!(holds(&survey), expected);
+    assert!(fakes.measured().is_empty());
+}
+
+#[test]
+fn a_folder_inside_a_shared_one_is_held_on_both_sides() {
+    let rules = [uv_rule(), asking_elsewhere(uv_unused_rule())];
+    let mut fakes = Fakes::new();
+    fakes.finds(&rules[0], &[cache("uv"), cache("uv/inside")]);
+    fakes.finds(&rules[1], &[cache("uv")]);
+    fakes.system.precheck = Some(Ok(true));
+
+    let (survey, _) = run(&fakes, &rules);
+
+    let expected = [overlaps("uv-cache"), overlaps("uv-cache")];
+    assert_eq!(holds(&survey), expected);
+    assert!(fakes.measured().is_empty());
+}
+
+#[test]
+fn a_plan_with_both_rules_of_a_folder_counts_it_once() {
+    let (rules, fakes) = both_uv(&[cache("uv")]);
+    let (survey, _) = run(&fakes, &rules);
+    let chosen: Vec<RuleId> = rules.iter().map(|rule| rule.id.clone()).collect();
+
+    let plan = build(&survey, &chosen, Removal::Trash);
+
+    let commands: Vec<String> = plan
+        .steps()
+        .iter()
+        .map(|step| match &step.operation {
+            Operation::Command(command) => command.args.join(" "),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(commands, ["cache clean", "cache prune"]);
+    assert_eq!(plan.expected, survey.items[0].usage().reclaimable());
+    assert_eq!(plan.expected.likely, Bytes(1_000_000));
+    assert_eq!(plan.steps()[1].expected, None);
 }
 
 #[test]

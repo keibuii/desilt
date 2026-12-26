@@ -16,7 +16,7 @@ use desilt_core::ports::{
     CacheLocator, DiskSpace, DisplaySize, Journal, Measurement, PathInspector, PortError,
     Prechecks, ReadPorts, Remover, RunningApps, ToolRunner, UsageMeter, WritePorts,
 };
-use desilt_core::rule::{self, Location, OwnerCommand, Precheck, Rule, Verified};
+use desilt_core::rule::{self, Action, Location, OwnerCommand, Precheck, Rule, RuleId, Verified};
 use desilt_core::usage::{Bytes, FileRecord, Usage};
 
 const HOME: &str = "/Users/u";
@@ -56,6 +56,21 @@ pub fn uv_rule() -> Rule {
     let location = "location.ask = { program = \"uv\", args = [\"cache\", \"dir\"] }";
     let precheck = "precheck = \"uv-link-mode-not-symlink\"";
     parse("uv-cache", action, location, precheck)
+}
+
+/// The second rule of uv, which asks for the same folder and keeps what is still in use.
+pub fn uv_unused_rule() -> Rule {
+    let mut rule = uv_rule();
+    rule.id = RuleId("uv-cache-unused".to_owned());
+    rule.action = Action::Command {
+        command: OwnerCommand {
+            program: "uv".to_owned(),
+            args: vec!["cache".to_owned(), "prune".to_owned()],
+        },
+        partial: true,
+    };
+    rule.safety.running = vec!["uv-cache-unused-app".to_owned()];
+    rule
 }
 
 /// A command that keeps part of its cache.
