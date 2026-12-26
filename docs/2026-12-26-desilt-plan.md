@@ -665,11 +665,11 @@ Chọn cả hai luật uv: kế hoạch chỉ giữ bước dọn hết, vì nó
 
 **Files:** Create: `.github/workflows/verify-rules.yml`, `scripts/verify/<rule-id>.sh`. Modify: `rules/macos/*/rule.toml`
 
-**Cần người dùng:** tài khoản GitHub, và đồng ý tạo một repo **riêng tư** để chạy workflow. Chưa có thì dừng ở đây: mọi luật giữ `pending`, `scan` vẫn dùng được đầy đủ.
+**Cần người dùng:** tài khoản GitHub, và đồng ý tạo một repo để chạy workflow. (Đã đồng ý 2026-12-26: repo công khai, chưa có giấy phép trong lúc thử.) Chưa có thì dừng ở đây: mọi luật giữ `pending`, `scan` vẫn dùng được đầy đủ.
 
 Workflow chạy trên máy ảo macOS của GitHub, máy đó bị huỷ sau mỗi lần chạy. Script trong `scripts/verify/` thoát ngay với mã 1 nếu biến `GITHUB_ACTIONS` không phải `true`, để không ai chạy nhầm trên máy thật.
 
-- [ ] **Bước 1:** Được đồng ý thì `gh repo create desilt --private --source . --push`. CI của Task 1 phải xanh.
+- [ ] **Bước 1:** `gh repo create desilt --public`, rồi đẩy `main`. CI của Task 1 phải xanh.
 - [ ] **Bước 2:** Trên một nhánh, điền `verified = "<ứng dụng> <phiên bản>, macOS <phiên bản>, <ngày>"` cho từng luật định thử. Chỉ gộp khi workflow xanh.
 - [ ] **Bước 3: Luật công cụ** (uv, npm, pip, pnpm, Cargo, Playwright). Mỗi script: tạo một dự án nhỏ có một gói, chạy bản release `desilt clean --only <id> --yes --permanent`, rồi xác nhận dự án **vẫn chạy**, cài lại từ đầu **được**, và dung lượng trống tăng không ít hơn "at least" quá 4 MB.
 - [ ] **Bước 4: Luật trình duyệt.** Trình duyệt nào có sẵn trên máy ảo thì: mở ở chế độ headless với profile mặc định để sinh cache, thêm một bookmark, đóng lại, băm toàn bộ profile trong `Application Support`, dọn, so lại mã băm, rồi mở lại thành công. Trình duyệt không có thì giữ `pending`.
@@ -694,10 +694,10 @@ Giới hạn: máy ảo không có tài khoản đăng nhập thật, nên cách
 
 ### Task 17: Phát hành v0.1.0
 
-**Cần người dùng chốt trước:** đồng ý công khai repo.
+**Cần người dùng chốt trước:** đồng ý phát hành, và giấy phép.
 
-- [ ] **Bước 1:** Rà lịch sử trước khi công khai: `git log -p` không chứa tên người dùng, email ngoài phần tác giả, đường dẫn thật, hay link phiên AI. Báo kết quả cho người dùng.
-- [ ] **Bước 2:** Được đồng ý thì chuyển repo sang công khai bằng `gh repo edit --visibility public`. Chờ CI xanh. Bật bảo vệ nhánh `main`.
+- [x] **Bước 1:** Rà lịch sử trước khi công khai: `git log -p` không chứa tên người dùng, email ngoài phần tác giả, đường dẫn thật, hay link phiên AI. Báo kết quả cho người dùng.
+- [ ] **Bước 2:** Thêm `LICENSE` và trường `license` trong `Cargo.toml`, bỏ `publish = false`, sửa mục giấy phép trong hai README. Chờ CI xanh. Bật bảo vệ nhánh `main`.
 - [ ] **Bước 3:** Tag `v0.1.0`, tạo release có mục "What is now removed". Tạo repo `homebrew-tap` với formula build từ mã nguồn.
 - [ ] **Bước 4:** Kiểm tra cài đặt từ đầu trên máy ảo GitHub Actions bằng cả hai cách: `brew install <tài khoản>/tap/desilt` và `cargo install --git <repo> desilt`. Mỗi cách chạy `scan` thành công.
 
