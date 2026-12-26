@@ -1,6 +1,7 @@
 //! The format of a rule file.
 //!
-//! `build.rs` compiles this file and its siblings `check`, `pattern` and `types` too, so that a bad rule fails the build.
+//! `build.rs` compiles this file and its siblings `check`, `pattern`, `project`, `project_file`
+//! and `types` too, so that a bad rule fails the build.
 //! They may therefore use each other, through `super`, and nothing else from this crate.
 
 use serde::de::Error as _;

@@ -8,7 +8,7 @@ use serde::Deserialize;
 use super::check::{
     RuleError, check_identity, check_source, read_verified, refuse, require_entries, require_text,
 };
-use super::pattern::find_name_problem;
+use super::pattern::{find_name_problem, level_matches};
 use super::project::{FolderSigns, Known, ProjectRule, ProjectText, Recipe, Sign, SignKind};
 use super::types::{Evidence, RuleId};
 
@@ -76,17 +76,19 @@ pub fn parse_project(folder: &str, toml: &str) -> Result<ProjectRule, RuleError>
 
 fn read_folder(raw: RawFolder) -> Result<FolderSigns, RuleError> {
     let names = require_entries("folder.names", raw.names)?;
-    let names = names.into_iter();
+    let names: Vec<String> = names
+        .into_iter()
+        .map(|name| check_plain_name("folder.names", name))
+        .collect::<Result<_, _>>()?;
     let beside = read_beside(raw.beside)?;
     let marks = read_inside("folder.marks", raw.marks)?;
     if beside.is_empty() && marks.is_empty() {
         let reason = "needs `beside` or `marks`: a name alone does not say who made a folder";
         return Err(refuse("folder", reason));
     }
+    check_not_itself(&names, &beside)?;
     Ok(FolderSigns {
-        names: names
-            .map(|name| check_plain_name("folder.names", name))
-            .collect::<Result<_, _>>()?,
+        names,
         beside,
         marks,
         known: read_known(raw.known, raw.known_folders_with)?,
@@ -103,6 +105,23 @@ fn read_beside(groups: Vec<Vec<String>>) -> Result<Vec<Vec<Sign>>, RuleError> {
         signs.map(|sign| read_sign("folder.beside", sign)).collect()
     };
     groups.into_iter().map(read_group).collect()
+}
+
+/// Refuses a sign that the folder itself satisfies: it is beside itself, so it would be its own
+/// evidence.
+fn check_not_itself(names: &[String], beside: &[Vec<Sign>]) -> Result<(), RuleError> {
+    let matches_the_folder = |sign: &&Sign| {
+        let is_a_sibling_folder = sign.within.is_none() && sign.kind == SignKind::Folder;
+        let matches = |name: &String| level_matches(&sign.pattern, name.as_ref());
+        is_a_sibling_folder && names.iter().any(matches)
+    };
+    match beside.iter().flatten().find(matches_the_folder) {
+        None => Ok(()),
+        Some(sign) => {
+            let reason = format!("has `{}/`, which the folder itself is", sign.pattern);
+            Err(refuse("folder.beside", reason))
+        }
+    }
 }
 
 /// Signs for what is inside the folder, where there is no parent to name.
@@ -206,7 +225,10 @@ fn read_recipes(raw: Vec<RawRecipe>) -> Result<Vec<Recipe>, RuleError> {
     let mut recipes: Vec<Recipe> = Vec::new();
     for raw in raw {
         let recipe = read_recipe(raw)?;
-        let same = |other: &Recipe| other.file == recipe.file && other.mark == recipe.mark;
+        // Without case, as the usual volume of a Mac takes both spellings for one file.
+        let same = |other: &Recipe| {
+            is_same_name(&other.file, &recipe.file) && is_same_name(&other.mark, &recipe.mark)
+        };
         if recipes.iter().any(same) {
             let reason = "has two tables with the same `file` and `mark`";
             return Err(refuse("again", reason));
@@ -214,6 +236,14 @@ fn read_recipes(raw: Vec<RawRecipe>) -> Result<Vec<Recipe>, RuleError> {
         recipes.push(recipe);
     }
     Ok(recipes)
+}
+
+fn is_same_name(one: &Option<String>, other: &Option<String>) -> bool {
+    match (one, other) {
+        (Some(one), Some(other)) => one.eq_ignore_ascii_case(other),
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 fn read_recipe(raw: RawRecipe) -> Result<Recipe, RuleError> {
@@ -472,6 +502,41 @@ mod tests {
     fn refuses_known_folders_with_without_known() {
         let known = "known = [\"debug/\", \"scala-*\"]\n";
         assert_refused("folder.known_folders_with", &[(known, "")]);
+    }
+
+    #[test]
+    fn refuses_a_folder_that_would_be_its_own_evidence() {
+        for sign in ["\"target/\"", "\"targ*/\""] {
+            let to = format!("\"Cargo.toml\", {sign}");
+            assert_refused("folder.beside", &[("\"Cargo.toml\"", &to)]);
+        }
+        // A file of that name, or a folder in the parent, is something else than the folder.
+        for sign in ["\"target\"", "\"project/target/\""] {
+            let toml = changed("\"Cargo.toml\"", sign);
+            assert!(parse_project("cargo-target", &toml).is_ok(), "{sign}");
+        }
+    }
+
+    #[test]
+    fn refuses_two_recipes_that_differ_only_in_case() {
+        let second = "file = \"Cargo.lock\"\nmark = \"CACHEDIR.TAG\"\n";
+        let copy = |file, mark| {
+            format!(
+                "{PROJECT}\n[[again]]\ncommand = \"c\"\nfile = \"{file}\"\nmark = \"{mark}\"\n\
+                 source = \"https://example.com\"\nverified = \"pending\"\n"
+            )
+        };
+        assert!(PROJECT.contains(second));
+        for (file, mark) in [
+            ("cargo.lock", "CACHEDIR.TAG"),
+            ("Cargo.lock", "cachedir.tag"),
+        ] {
+            let message = parse_project("cargo-target", &copy(file, mark))
+                .expect_err(file)
+                .to_string();
+            assert!(message.contains("`again`"), "{message}");
+        }
+        assert!(parse_project("cargo-target", &copy("other.lock", "CACHEDIR.TAG")).is_ok());
     }
 
     #[test]
