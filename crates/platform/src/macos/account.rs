@@ -16,7 +16,11 @@ const MOST_ROOM: usize = 1 << 20;
 
 /// The home folder that the user database names for this account, whatever `HOME` says.
 pub fn account_home() -> Result<PathBuf, PortError> {
-    let user = effective_user();
+    home_of_user(effective_user())
+}
+
+/// The home folder of `user`, asked with more room until the entry fits.
+fn home_of_user(user: libc::uid_t) -> Result<PathBuf, PortError> {
     let mut room = 1024;
     while room <= MOST_ROOM {
         match home_of(user, room) {
@@ -61,23 +65,17 @@ fn home_of(user: libc::uid_t, room: usize) -> io::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::os::unix::fs::MetadataExt;
-
     use super::*;
 
-    // Reads only the folder itself, nothing in it.
+    // Every Mac has this account with this home, and looking it up reads no folder.
     #[test]
-    fn finds_a_folder_that_this_account_owns() {
-        let home = account_home().unwrap();
-        let metadata = fs::metadata(&home).unwrap();
-        assert!(home.is_absolute() && metadata.is_dir());
-        assert_eq!(metadata.uid(), effective_user());
+    fn finds_the_home_that_the_user_database_names() {
+        assert_eq!(home_of_user(0), Ok(PathBuf::from("/var/root")));
     }
 
     #[test]
     fn says_that_the_room_is_too_small() {
-        let error = home_of(effective_user(), 1).unwrap_err();
+        let error = home_of(0, 1).unwrap_err();
         assert_eq!(error.raw_os_error(), Some(libc::ERANGE));
     }
 }
