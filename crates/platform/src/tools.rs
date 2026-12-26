@@ -27,7 +27,7 @@ use errors::{ErrorEnd, error_line};
 
 /// Programs that only forward to Apple's developer tools. Without those, running one opens a
 /// dialog that offers to install them.
-const FORWARDERS: &[&str] = &["/usr/bin/pip3"];
+const FORWARDERS: &[&str] = &["/usr/bin/git", "/usr/bin/pip3"];
 /// Succeeds only when the developer tools are installed.
 const XCODE_SELECT: &str = "/usr/bin/xcode-select";
 const XCODE_SELECT_LIMIT: Duration = Duration::from_secs(2);
@@ -85,6 +85,17 @@ const OUTPUT_LIMIT: usize = 64 * 1024;
 const CLEAN_LIMIT: Duration = Duration::from_secs(600);
 /// How often to look whether a tool has exited.
 const POLL: Duration = Duration::from_millis(5);
+
+/// A question whose answer is only whether the program printed anything. Its arguments may be
+/// paths, which need not be UTF-8.
+pub(crate) struct Question<'a> {
+    pub program: &'a str,
+    pub args: &'a [OsString],
+    /// Variables of this process that the program does not get.
+    pub without: &'a [OsString],
+    /// Variables that it gets on top.
+    pub with: &'a [(&'a str, &'a str)],
+}
 
 /// Where programs are looked for, and the home they are run in.
 #[derive(Clone)]
@@ -149,22 +160,45 @@ impl Tools {
         String::from_utf8(output).map_err(|_| failure(program, "the output is not UTF-8"))
     }
 
+    /// Whether the program prints anything within `limit`, asked where [`Tools::capture`] asks.
+    /// It is stopped at the first byte, so however much it would print and however it would end,
+    /// the answer is yes. Printing nothing is a no only when it then exits with success.
+    pub(crate) fn prints_anything(
+        &self,
+        question: &Question<'_>,
+        limit: Duration,
+    ) -> Result<bool, PortError> {
+        let program = question.program;
+        let mut run = self.sandboxed(program, Path::new(SANDBOX))?;
+        run.args(question.args);
+        for name in question.without {
+            run.env_remove(name);
+        }
+        run.envs(question.with.iter().copied());
+        let child = start_asked(run, program)?;
+        let (status, printed) =
+            finish_with(child, program, |child| first_byte(child, program, limit))?;
+        if !printed && !status.success() {
+            return Err(failure(program, status));
+        }
+        Ok(printed)
+    }
+
     /// Starts `command` in home, inside `sandbox`, as the leader of its own process group.
-    #[expect(clippy::disallowed_methods, reason = "this is platform::tools")]
     fn start(&self, command: &OwnerCommand, sandbox: &Path) -> Result<Child, PortError> {
         let program = &command.program;
+        let mut run = self.sandboxed(program, sandbox)?;
+        run.args(&command.args);
+        start_asked(run, program)
+    }
+
+    /// `program` inside `sandbox`, set up to be asked. Its arguments are yet to be added.
+    #[expect(clippy::disallowed_methods, reason = "this is platform::tools")]
+    fn sandboxed(&self, program: &str, sandbox: &Path) -> Result<Command, PortError> {
         let mut sandboxed = Command::new(sandbox);
-        sandboxed
-            .args(["-p", PROFILE])
-            .arg(self.resolve(program)?)
-            .args(&command.args);
+        sandboxed.args(["-p", PROFILE]).arg(self.resolve(program)?);
         self.set_up(&mut sandboxed, program)?;
-        sandboxed
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()
-            .map_err(|error| failure(program, format!("its sandbox did not start: {error}")))
+        Ok(sandboxed)
     }
 
     /// What a tool gets whether it is asked or cleans: home as its folder and as `HOME`, the
@@ -311,14 +345,33 @@ fn has_developer_tools(xcode_select: &Path) -> bool {
     matches!(finished, Some(Ok((status, _))) if status.success())
 }
 
+/// Starts what [`Tools::sandboxed`] made, as the leader of its own process group.
+fn start_asked(mut run: Command, program: &str) -> Result<Child, PortError> {
+    run.stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map_err(|error| failure(program, format!("its sandbox did not start: {error}")))
+}
+
 /// Waits at most `limit` for `child`, which must lead a process group of its own, and returns how
 /// it exited and what it printed. In every case it and its group are killed, and it is reaped.
 fn finish(
-    mut child: Child,
+    child: Child,
     program: &str,
     limit: Duration,
 ) -> Result<(ExitStatus, Vec<u8>), PortError> {
-    let answer = listen(&mut child, program, limit);
+    finish_with(child, program, |child| listen(child, program, limit))
+}
+
+/// Lets `listen` hear `child`, which must lead a process group of its own, and returns how it
+/// exited and what was heard. In every case it and its group are killed, and it is reaped.
+fn finish_with<T>(
+    mut child: Child,
+    program: &str,
+    listen: impl FnOnce(&mut Child) -> Result<T, PortError>,
+) -> Result<(ExitStatus, T), PortError> {
+    let answer = listen(&mut child);
     // Before `wait` reaps the child: until then its id, which names the group, is not reused.
     process::kill_group(child.id());
     // It may have left the group, and `wait` has no limit. This fails only when it is gone.
@@ -333,8 +386,9 @@ fn finish(
 fn listen(child: &mut Child, program: &str, limit: Duration) -> Result<Vec<u8>, PortError> {
     let start = Instant::now();
     let too_late = || PortError::TimedOut(program.to_owned());
-    let reading =
-        read_in_background(child.stdout.take()).map_err(|error| failure(program, error))?;
+    // One byte more than the limit, to tell that there was more.
+    let reading = read_in_background(child.stdout.take(), OUTPUT_LIMIT as u64 + 1)
+        .map_err(|error| failure(program, error))?;
     let output = reading
         .recv_timeout(limit)
         .map_err(|_| too_late())?
@@ -342,26 +396,55 @@ fn listen(child: &mut Child, program: &str, limit: Duration) -> Result<Vec<u8>, 
     if output.len() > OUTPUT_LIMIT {
         return Err(failure(program, "it printed more than 64 KiB"));
     }
-    while !process::has_exited(child.id()).map_err(|error| failure(program, error))? {
-        if start.elapsed() >= limit {
-            return Err(too_late());
-        }
-        thread::sleep(POLL);
-    }
+    wait_until_exited(child, program, start, limit)?;
     Ok(output)
 }
 
-/// Reads in a thread of its own, because a read cannot be given a deadline. Sends at most one
-/// byte more than the limit, to tell that there was more.
-fn read_in_background(stdout: Option<ChildStdout>) -> io::Result<Receiver<io::Result<Vec<u8>>>> {
+/// Whether `child` prints a first byte. When it ends its output without one, it is waited for,
+/// so that how it exits is its own doing. Both within `limit`. It does not reap.
+fn first_byte(child: &mut Child, program: &str, limit: Duration) -> Result<bool, PortError> {
+    let start = Instant::now();
+    let reading = read_in_background(child.stdout.take(), 1);
+    let output = reading
+        .map_err(|error| failure(program, error))?
+        .recv_timeout(limit)
+        .map_err(|_| PortError::TimedOut(program.to_owned()))?
+        .map_err(|error| failure(program, error))?;
+    if !output.is_empty() {
+        return Ok(true);
+    }
+    wait_until_exited(child, program, start, limit)?;
+    Ok(false)
+}
+
+/// Waits until `limit` after `start` for `child` to exit. It does not reap.
+fn wait_until_exited(
+    child: &Child,
+    program: &str,
+    start: Instant,
+    limit: Duration,
+) -> Result<(), PortError> {
+    while !process::has_exited(child.id()).map_err(|error| failure(program, error))? {
+        if start.elapsed() >= limit {
+            return Err(PortError::TimedOut(program.to_owned()));
+        }
+        thread::sleep(POLL);
+    }
+    Ok(())
+}
+
+/// Reads in a thread of its own, because a read cannot be given a deadline. Sends what comes up
+/// to the end of the output, at most `most` bytes of it.
+fn read_in_background(
+    stdout: Option<ChildStdout>,
+    most: u64,
+) -> io::Result<Receiver<io::Result<Vec<u8>>>> {
     let (sender, receiver) = mpsc::channel();
     // `thread::spawn` would panic, and leave the child running.
     thread::Builder::new().spawn(move || {
         let mut output = Vec::new();
         let read = match stdout {
-            Some(stdout) => stdout
-                .take(OUTPUT_LIMIT as u64 + 1)
-                .read_to_end(&mut output),
+            Some(stdout) => stdout.take(most).read_to_end(&mut output),
             None => Err(io::Error::other("its output cannot be read")),
         };
         // Nobody listens any more after the deadline.
@@ -479,7 +562,7 @@ mod tests {
     use desilt_core::rule::OwnerCommand;
 
     use super::fakes::{Fakes, command, write_script};
-    use super::{CLEAN_LIMIT, PROFILE, Tools};
+    use super::{CLEAN_LIMIT, PROFILE, Question, Tools};
 
     const LIMIT: Duration = Duration::from_secs(10);
 
@@ -708,6 +791,55 @@ mod tests {
         let body = format!("sleep {child} >/dev/null &\necho /cache");
         assert_eq!(answer(&fake, &body), Ok("/cache\n".to_owned()));
         assert!(turns(&child, false));
+    }
+
+    /// Whether `body`, run with `sh`, prints anything, asked without `without`.
+    fn prints(fake: &Fakes, body: &str, without: &[&str]) -> Result<bool, PortError> {
+        let args = [OsString::from("-c"), OsString::from(body)];
+        let without: Vec<OsString> = without.iter().map(OsString::from).collect();
+        let question = Question {
+            program: "/bin/sh",
+            args: &args,
+            without: &without,
+            with: &[("DC_GIVEN", "yes")],
+        };
+        fake.tools()
+            .prints_anything(&question, Duration::from_secs(2))
+    }
+
+    #[test]
+    fn stops_listening_at_the_first_byte() {
+        let fake = Fakes::new();
+        let child = marked_sleep(5);
+        let start = Instant::now();
+
+        let printed = prints(&fake, &format!("printf x; sleep {child}; exit 3"), &[]);
+
+        assert_eq!(printed, Ok(true));
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(turns(&child, false));
+    }
+
+    #[test]
+    fn kills_a_silent_program_that_does_not_end() {
+        let fake = Fakes::new();
+        let child = marked_sleep(6);
+
+        let printed = prints(&fake, &format!("sleep {child} & sleep {child}"), &[]);
+
+        assert_eq!(printed, Err(PortError::TimedOut("/bin/sh".to_owned())));
+        assert!(turns(&child, false));
+    }
+
+    /// Cargo sets `CARGO_MANIFEST_DIR` for every test it runs.
+    #[test]
+    fn keeps_from_a_program_what_it_is_not_to_get() {
+        let fake = Fakes::new();
+        let body = r#"[ -n "$CARGO_MANIFEST_DIR" ] && echo x; true"#;
+        assert_eq!(prints(&fake, body, &[]), Ok(true));
+        assert_eq!(prints(&fake, body, &["CARGO_MANIFEST_DIR"]), Ok(false));
+        let given = r#"[ "$DC_GIVEN" = yes ] && echo x"#;
+        assert_eq!(prints(&fake, given, &[]), Ok(true));
     }
 
     /// The name, mode, modification time and content of `folder` and of everything in it.

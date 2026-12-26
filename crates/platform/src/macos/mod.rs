@@ -5,6 +5,7 @@ pub mod apps;
 pub mod bulk;
 mod crawl;
 pub(crate) mod folders;
+pub mod git;
 pub mod locator;
 pub mod meter;
 pub mod paths;

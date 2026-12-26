@@ -40,6 +40,7 @@ use crate::journal::FileJournal;
 use crate::macos::{
     account::account_home,
     apps::MacApps,
+    git::MacGit,
     locator::MacLocator,
     meter::MacMeter,
     paths::{MacPaths, effective_user, policy_for},
@@ -67,6 +68,7 @@ pub struct MacPlatform {
     apps: Box<dyn RunningApps>,
     space: MacSpace,
     prechecks: MacPrechecks,
+    git: MacGit,
     /// From the user database, so that `HOME` cannot say what it is.
     account_home: Result<PathBuf, PortError>,
 }
@@ -92,6 +94,9 @@ impl MacPlatform {
             meter: MacMeter::default(),
             apps: Box::new(MacApps),
             prechecks: prechecks(&home, tools.clone()),
+            git: MacGit {
+                tools: tools.clone(),
+            },
             space: MacSpace { home, tools },
             account_home: account_home(),
             policy,
@@ -156,6 +161,7 @@ impl MacPlatform {
             apps: self.apps.as_ref(),
             space: &self.space,
             prechecks: &self.prechecks,
+            git: &self.git,
         }
     }
 }

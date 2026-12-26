@@ -93,6 +93,15 @@ pub trait ProjectFinder {
     fn entries(&self, dir: &Path) -> Result<Vec<Named>, PortError>;
 }
 
+/// Asks Git about folders.
+pub trait Git {
+    /// The nearest folder around `folder` that holds a `.git`, whatever kind that is.
+    fn repository_of(&self, folder: &Path) -> Result<Option<PathBuf>, PortError>;
+    /// Whether Git sees a file in any of `folders`, which lie in `repository`: a committed one,
+    /// or one that it does not ignore.
+    fn sees_any(&self, repository: &Path, folders: &[PathBuf]) -> Result<bool, PortError>;
+}
+
 /// Adds up sizes.
 pub trait UsageMeter {
     /// Looks at everything inside an approved path. [`PortError::NotFound`] means the path
@@ -184,6 +193,7 @@ pub struct ReadPorts<'a> {
     pub apps: &'a dyn RunningApps,
     pub space: &'a dyn DiskSpace,
     pub prechecks: &'a dyn Prechecks,
+    pub git: &'a dyn Git,
 }
 
 #[cfg(test)]

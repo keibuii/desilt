@@ -13,9 +13,9 @@ use desilt_core::clean::{Outcome, Status};
 use desilt_core::guard::{ApprovedPath, ClearedPath, FileIdentity, PathFacts, Policy};
 use desilt_core::plan::Step;
 use desilt_core::ports::{
-    CacheLocator, DiskSpace, DisplaySize, FoundFolders, Journal, Measurement, Named, PathInspector,
-    PortError, Prechecks, ProjectFinder, ReadPorts, Remover, RunningApps, ToolRunner, UsageMeter,
-    WritePorts,
+    CacheLocator, DiskSpace, DisplaySize, FoundFolders, Git, Journal, Measurement, Named,
+    PathInspector, PortError, Prechecks, ProjectFinder, ReadPorts, Remover, RunningApps,
+    ToolRunner, UsageMeter, WritePorts,
 };
 use desilt_core::rule::{self, FolderSigns, Location, OwnerCommand, Precheck, Rule, Verified};
 use desilt_core::usage::{Bytes, FileRecord, Usage};
@@ -147,6 +147,8 @@ pub enum Call {
     SizeForDisplay(PathBuf),
     Find(PathBuf),
     Entries(PathBuf),
+    RepositoryOf(PathBuf),
+    SeesAny(PathBuf, Vec<PathBuf>),
     AnyRunning(Vec<String>),
     AnyRunningFrom(Vec<PathBuf>),
     Passes(Precheck),
@@ -171,6 +173,10 @@ pub struct Disk {
     /// What a search below a root finds.
     pub found: Answers<FoundFolders>,
     pub entries: Answers<Vec<Named>>,
+    /// The repository around a folder, by the folder.
+    pub repositories: Answers<Option<PathBuf>>,
+    /// Whether Git sees a file, by the repository.
+    pub seen_by_git: Answers<bool>,
 }
 
 /// What the fake system says.
@@ -263,6 +269,7 @@ impl Fakes {
             apps: self,
             space: self,
             prechecks: self,
+            git: self,
         }
     }
 
@@ -340,6 +347,18 @@ impl ProjectFinder for Fakes {
     fn entries(&self, dir: &Path) -> Result<Vec<Named>, PortError> {
         self.record(Call::Entries(dir.to_owned()));
         answer(&self.disk.entries, dir, "entries")
+    }
+}
+
+impl Git for Fakes {
+    fn repository_of(&self, folder: &Path) -> Result<Option<PathBuf>, PortError> {
+        self.record(Call::RepositoryOf(folder.to_owned()));
+        answer(&self.disk.repositories, folder, "repository_of")
+    }
+
+    fn sees_any(&self, repository: &Path, folders: &[PathBuf]) -> Result<bool, PortError> {
+        self.record(Call::SeesAny(repository.to_owned(), folders.to_vec()));
+        answer(&self.disk.seen_by_git, repository, "sees_any")
     }
 }
 
