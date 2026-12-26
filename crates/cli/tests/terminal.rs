@@ -229,6 +229,7 @@ mod tests {
         session.shows(LIST);
         session.types("\r");
         session.shows(QUESTION);
+        session.shows("Clean these now, for good where the plan says so? [y/N] ");
         session
     }
 
@@ -265,16 +266,30 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_c_at_either_question_is_a_cancel() {
-        let at_the_list = Session::start(Fake::new());
-        at_the_list.go();
-        at_the_list.shows(LIST);
+    fn ctrl_c_at_the_list_is_a_cancel() {
+        let mut session = Session::start(Fake::new());
+        session.go();
+        session.shows(LIST);
 
-        for mut session in [at_the_list, at_the_question()] {
-            session.types("\x03");
+        session.types("\x03");
 
-            session.was_cancelled();
-        }
+        session.was_cancelled();
+    }
+
+    // The question reads a line, so the terminal itself sends the signal, and it ends the
+    // program as anywhere else.
+    #[test]
+    fn ctrl_c_at_the_question_ends_the_program() {
+        let mut session = at_the_question();
+
+        session.types("\x03");
+
+        // `script` exits with the number of the signal, and nothing was returned.
+        let result = session.ends();
+        assert_eq!(result, "", "{}", session.screen());
+        assert_eq!(session.child.wait().unwrap().code(), Some(2));
+        assert!(session.kept_the_files());
+        assert!(!session.fake.home.join("Library/Logs").exists());
     }
 
     // A tool would inherit that Ctrl-C is ignored, and could then not be stopped.
@@ -320,17 +335,51 @@ mod tests {
         }
     }
 
-    // Esc takes the answer back, and Enter then leaves without one.
     #[test]
     fn esc_and_then_enter_is_a_cancel() {
         let mut session = at_the_question();
 
-        session.types("y");
-        session.types("\x1b");
-        thread::sleep(Duration::from_millis(300));
-        session.types("\r");
+        session.types("y\x1b\r");
 
         session.was_cancelled();
+    }
+
+    // Each of these removed the files when single keys decided.
+    #[test]
+    fn a_line_that_is_not_yes_removes_nothing() {
+        for line in ["no way\r", "not today\r", "y\x7f\r"] {
+            let mut session = at_the_question();
+
+            session.types(line);
+
+            session.was_cancelled();
+        }
+    }
+
+    #[test]
+    fn a_yes_line_removes() {
+        let mut session = at_the_question();
+
+        session.types("yes\r");
+
+        let result = session.ends();
+        assert_eq!(result, "Ok(ExitCode(unix_exit_status(0)))");
+        assert!(!session.kept_the_files(), "{}", session.screen());
+    }
+
+    #[test]
+    fn an_end_of_input_is_a_no_also_after_a_y() {
+        // After other keys a first Ctrl-D only hands them over, and a second ends the input.
+        for keys in [vec!["\x04"], vec!["y\x04", "\x04"]] {
+            let mut session = at_the_question();
+
+            for part in keys {
+                session.types(part);
+                thread::sleep(Duration::from_millis(300));
+            }
+
+            session.was_cancelled();
+        }
     }
 
     #[test]
