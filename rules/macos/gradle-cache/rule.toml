@@ -3,16 +3,18 @@ os = "macos"
 tier = "rebuild"
 action = "trash"
 # Not all of `~/.gradle`: it also holds settings, init scripts and downloaded JDKs.
-# A Gradle daemon runs under the name `java`.
+# An init script put by hand into a wrapper distribution's own `init.d` goes too.
+# A Gradle daemon runs under the name `java`. `studio` and `idea` are the executables of every
+# edition of Android Studio and IntelliJ IDEA, whose bundle names differ.
 location.paths = ["{home}/.gradle/caches", "{home}/.gradle/wrapper/dists"]
 
 [safety]
-running = ["java", "Android Studio.app", "IntelliJ IDEA.app", "IntelliJ IDEA CE.app"]
+running = ["java", "studio", "idea"]
 
 [text]
 name = "Gradle caches"
 recreated_by = "Gradle downloads or builds it again on the next build"
-cost = "The next build of every project takes much longer and needs a network connection"
+cost = "The next build of every project takes much longer and needs a network connection. A dependency that is gone from its server cannot be fetched again"
 
 [evidence]
 source = "https://docs.gradle.org/current/userguide/directory_layout.html"

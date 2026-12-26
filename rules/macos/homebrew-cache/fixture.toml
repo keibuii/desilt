@@ -1,8 +1,11 @@
 must_go = [
     "Library/Caches/Homebrew/downloads/x--a-1.0.tar.gz",
-    "Library/Caches/Homebrew/a--git/.git/HEAD",
+    "Library/Caches/Homebrew/api/x",
+    "Library/Caches/Homebrew/api-source/x",
+    "Library/Caches/Homebrew/bootsnap/x",
 ]
 must_stay = [
+    "Library/Caches/Homebrew/Backup/bin/x",
     "Library/Logs/Homebrew/x",
     "Library/Caches/Homebrew-other/x",
 ]

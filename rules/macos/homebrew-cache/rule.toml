@@ -2,12 +2,18 @@ id = "homebrew-cache"
 os = "macos"
 tier = "safe"
 action = "trash"
-# Not `brew cleanup`: it also removes the older versions of installed software.
-location.paths = ["{user_caches}/Homebrew"]
+# Only these parts: the folder can hold the user's own files, as Homebrew moves a file that a
+# formula overwrites to `Backup` here. Not `brew cleanup`: it also removes the older versions of
+# installed software.
+location.paths = [
+    "{user_caches}/Homebrew/downloads",
+    "{user_caches}/Homebrew/api",
+    "{user_caches}/Homebrew/api-source",
+    "{user_caches}/Homebrew/bootsnap",
+]
 
 [safety]
 running = ["brew"]
-allow_git = "Homebrew keeps its own clones of formula sources here, and nobody works in them"
 
 [text]
 name = "Homebrew downloads"

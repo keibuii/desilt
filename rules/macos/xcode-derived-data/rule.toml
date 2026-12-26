@@ -11,8 +11,8 @@ allow_git = "Xcode keeps its own clones of Swift packages here, and nobody works
 
 [text]
 name = "Xcode derived data"
-recreated_by = "Xcode builds and indexes each project again when you open it"
-cost = "The next build of every project takes much longer. Logs and test results of past runs are gone"
+recreated_by = "Xcode indexes a project again when you open it, and builds it again when you build"
+cost = "The next build of every project takes much longer, and needs a network connection if it uses Swift packages. Logs and test results of past runs, and packages that are gone from their server, do not come back"
 
 [evidence]
 source = "https://developer.apple.com/documentation/xcode-release-notes/xcode-26-release-notes"
