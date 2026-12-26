@@ -113,7 +113,12 @@ Ba điểm quan trọng:
 - **Kiểm tra lại nằm sát lúc xoá.** Giữa `guard::clear` và `perform` không được chen thêm việc gì.
 - **`clean::execute` là hàm duy nhất dẫn tới việc xoá.** Muốn rà soát an toàn thì bắt đầu đọc từ đây.
 
-Trước mỗi câu hỏi, `terminal::discard_typed_input` bỏ mọi phím đã gõ trong lúc quét. Nếu không, Enter, `y`, Enter gõ sớm sẽ tự trả lời cả hai câu hỏi. Trong lúc một câu hỏi đang mở, `terminal::InterruptIgnored` bỏ qua `SIGINT`, nên Ctrl-C là huỷ (mã `0`) và con trỏ được hiện lại. Tín hiệu được trả về như cũ trước khi chạy bất kỳ công cụ nào. Câu xác nhận phải có Enter.
+Trước mỗi câu hỏi, `terminal::discard_typed_input` bỏ mọi phím đã gõ trong lúc quét. Nếu không, Enter, `y`, Enter gõ sớm sẽ tự trả lời cả hai câu hỏi.
+
+Hai câu hỏi đọc phím theo hai cách:
+
+- **Chọn mục** đọc từng phím. Trong lúc đó `terminal::InterruptIgnored` bỏ qua `SIGINT`, nên Ctrl-C là huỷ (mã `0`) và con trỏ được hiện lại. Tín hiệu được trả về như cũ ngay sau câu hỏi, trước khi chạy bất kỳ công cụ nào.
+- **Xác nhận** đọc trọn một dòng. Chỉ `y` hoặc `yes` rồi Enter mới là đồng ý, mọi thứ khác là không. Ctrl-C ở đây kết thúc chương trình như bình thường, chưa xoá gì.
 
 ## `explain`
 
