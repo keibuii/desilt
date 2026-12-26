@@ -99,7 +99,8 @@ impl MacPlatform {
         self
     }
 
-    /// What the guard holds every path against.
+    /// What the guard holds every path against during the scan. Cleaning takes
+    /// [`Writers::policy`], which is read again.
     pub fn policy(&self) -> &Policy {
         &self.policy
     }
