@@ -4,16 +4,17 @@ tier = "rebuild"
 action.command = { program = "uv", args = ["cache", "prune"], partial = true }
 location.ask = { program = "uv", args = ["cache", "dir"] }
 
-# REBUILD, though uv calls what it removes unused: that takes in the environments of `uvx`, and
-# packages that a project installed with `link-mode = symlink` in its own settings still uses.
+# REBUILD, though uv calls what it removes unused: that takes in the environments of `uvx`, of
+# scripts and, with the preview feature `centralized-project-envs`, of projects. So are packages
+# that a project installed with `link-mode = symlink` in its own settings still uses.
 [safety]
 running = ["uv", "uvx"]
 precheck = "uv-link-mode-not-symlink"
 
 [text]
 name = "uv unused cache entries"
-recreated_by = "uv makes the environments of its tools again when you run them"
-cost = "The next uvx run takes longer and may need a network connection"
+recreated_by = "uv makes the environments of tools, scripts and projects again, without packages added by hand"
+cost = "The next run of a uvx tool, script or project takes longer and may need a network connection. Packages added by hand to an environment that uv keeps in its cache are gone"
 
 [evidence]
 source = "https://docs.astral.sh/uv/concepts/cache/"

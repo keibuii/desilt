@@ -14,7 +14,7 @@ allow_git = "uv keeps its own copies of Git dependencies here, and nobody works 
 [text]
 name = "uv download cache"
 recreated_by = "uv downloads or builds packages again when a project or tool needs them"
-cost = "The next install or uvx run takes longer and needs a network connection"
+cost = "The next install or uvx run takes longer and needs a network connection. Packages added by hand to an environment that uv keeps in its cache are gone"
 
 [evidence]
 source = "https://docs.astral.sh/uv/concepts/cache/"
