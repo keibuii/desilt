@@ -3,159 +3,19 @@
 #![cfg(target_os = "macos")]
 
 #[cfg(test)]
+mod common;
+
+#[cfg(test)]
 mod tests {
-    use std::ffi::OsString;
-    use std::fs::{self, File, Permissions};
-    use std::io::{self, Write};
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    use std::path::{Path, PathBuf};
-    use std::process::{Command, ExitCode, Output, Stdio};
+    use std::fs::{self, Permissions};
+    use std::io;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Stdio;
 
-    use clap::Parser;
-    use desilt::args::Args;
-    use desilt::{App, Console};
-    use desilt_core::ports::{PortError, RunningApps};
-    use desilt_core::rule::{self, Rule};
-    use desilt_platform::MacPlatform;
+    use desilt_core::rule;
     use serde_json::Value;
-    use tempfile::TempDir;
 
-    /// Nothing runs, whatever the Mac is doing.
-    struct Idle;
-
-    impl RunningApps for Idle {
-        fn any_running(&self, _: &[String]) -> Result<bool, PortError> {
-            Ok(false)
-        }
-
-        fn any_running_from(&self, _: &[PathBuf]) -> Result<bool, PortError> {
-            Ok(false)
-        }
-    }
-
-    /// A home and a folder of fake tools, inside a temporary folder of their own.
-    struct Fake {
-        _temp: TempDir,
-        home: PathBuf,
-        bin: PathBuf,
-    }
-
-    impl Fake {
-        fn new() -> Fake {
-            let temp = tempfile::tempdir().unwrap();
-            let root = fs::canonicalize(temp.path()).unwrap();
-            let (home, bin) = (root.join("home"), root.join("bin"));
-            fs::create_dir(&home).unwrap();
-            fs::create_dir(&bin).unwrap();
-            Fake {
-                _temp: temp,
-                home,
-                bin,
-            }
-        }
-
-        fn folder(&self, below_home: &str) -> PathBuf {
-            let folder = self.home.join(below_home);
-            fs::create_dir_all(&folder).unwrap();
-            folder
-        }
-
-        /// A file of `bytes` real bytes, so that they take room on the disk.
-        fn file(&self, below_home: &str, bytes: usize) {
-            let path = self.home.join(below_home);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            File::create(path)
-                .unwrap()
-                .write_all(&vec![1; bytes])
-                .unwrap();
-        }
-
-        fn tool(&self, name: &str, body: &str) {
-            let path = self.bin.join(name);
-            fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-            fs::set_permissions(&path, Permissions::from_mode(0o755)).unwrap();
-        }
-
-        /// What the program prints for these arguments and rules.
-        fn run(&self, rules: Vec<Rule>, arguments: &[&str]) -> String {
-            let platform = MacPlatform::new(&self.home, self.bin.clone().into_os_string());
-            let app = App {
-                rules,
-                platform: platform.unwrap().with_apps(Box::new(Idle)),
-            };
-            let args = Args::parse_from([&["desilt"], arguments].concat());
-            let mut out = Vec::new();
-            let mut console = Console {
-                out: &mut out,
-                interactive: false,
-            };
-            let code = desilt::run(args, &app, &mut console).unwrap();
-            assert_eq!(format!("{code:?}"), format!("{:?}", ExitCode::SUCCESS));
-            String::from_utf8(out).unwrap()
-        }
-
-        /// The binary, with nothing of this process's environment.
-        #[expect(clippy::disallowed_methods, reason = "runs the program under test")]
-        fn binary(&self, arguments: &[&str]) -> Command {
-            let path: OsString = self.bin.clone().into_os_string();
-            let mut command = Command::new(env!("CARGO_BIN_EXE_desilt"));
-            command
-                .args(arguments)
-                .env_clear()
-                .env("HOME", &self.home)
-                .env("PATH", path);
-            command
-        }
-
-        fn output(&self, arguments: &[&str]) -> Output {
-            self.binary(arguments).output().unwrap()
-        }
-    }
-
-    fn text(bytes: &[u8]) -> &str {
-        std::str::from_utf8(bytes).unwrap()
-    }
-
-    fn parsed(id: &str, tier: &str, body: &str) -> Rule {
-        let text = format!(
-            r#"
-id = "{id}"
-os = "macos"
-tier = "{tier}"
-{body}
-
-[safety]
-running = ["{id}-app"]
-
-[text]
-name = "The {id} cache"
-recreated_by = "It is filled again"
-cost = "Slower the first time"
-
-[evidence]
-source = "https://example.com"
-verified = "Tool 1.0, macOS 27, 2026-12-26"
-"#
-        );
-        rule::parse(id, &text).unwrap()
-    }
-
-    fn trash_rule(id: &str, tier: &str) -> Rule {
-        let body = format!("action = \"trash\"\nlocation.paths = [\"{{user_caches}}/{id}\"]");
-        parsed(id, tier, &body)
-    }
-
-    fn pnpm_rule() -> Rule {
-        let body = r#"action.command = { program = "pnpm", args = ["store", "prune"], partial = true }
-location.ask = { program = "pnpm", args = ["store", "path"] }"#;
-        parsed("pnpm-store", "safe", body)
-    }
-
-    fn npm_rule() -> Rule {
-        let body = r#"action.command = { program = "npm", args = ["cache", "clean", "--force"], partial = false }
-location.ask = { program = "npm", args = ["config", "get", "cache"], subdir = "_cacache" }"#;
-        parsed("npm-cache", "safe", body)
-    }
+    use crate::common::{Fake, npm_rule, pnpm_rule, snapshot, text, trash_rule};
 
     #[test]
     fn prints_groups_like_the_design() {
@@ -514,23 +374,6 @@ Source                https://example.com/uv
 
         assert_eq!(output.status.code(), Some(1));
         assert!(text(&output.stderr).contains("HOME is not set"));
-    }
-
-    /// Every entry below `folder`, and the folder itself, with size and modification time.
-    fn snapshot(folder: &Path, into: &mut Vec<(PathBuf, u64, i64, i64)>) {
-        let metadata = fs::symlink_metadata(folder).unwrap();
-        let changed = (metadata.mtime(), metadata.mtime_nsec());
-        into.push((folder.to_owned(), metadata.len(), changed.0, changed.1));
-        if metadata.is_dir() {
-            let mut entries: Vec<_> = fs::read_dir(folder)
-                .unwrap()
-                .map(|entry| entry.unwrap().path())
-                .collect();
-            entries.sort();
-            for entry in entries {
-                snapshot(&entry, into);
-            }
-        }
     }
 
     #[test]
