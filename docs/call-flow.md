@@ -63,18 +63,24 @@ sequenceDiagram
     participant G as core::guard
     participant R as ReadPorts
     participant W as WritePorts
-    C->>K: survey::survey, giống hệt scan
+    Note over C: Sai id, hoặc không có terminal mà thiếu --yes và --dry-run: mã 2, chưa quét gì
+    C->>K: survey::survey, giống hệt scan, luôn đủ mọi luật
     K-->>C: Survey
-    C->>U: prompt::choose
-    U-->>C: các mục đã chọn
+    opt không có --only, --yes, --dry-run
+        C->>U: prompt::choose
+        U-->>C: các mục đã chọn
+    end
     C->>K: plan::build(survey, chosen, removal)
     K-->>C: Plan, chưa chạm ổ đĩa
+    C->>C: platform.tool_path, đường dẫn đầy đủ của từng công cụ
     C->>U: render::plan
     alt có --dry-run
         Note over U,W: Dừng ở đây. WritePorts chưa được tạo ra.
     else chạy thật
-        C->>U: prompt::confirm
-        U-->>C: đồng ý
+        opt không có --yes
+            C->>U: prompt::confirm, mặc định là không
+            U-->>C: đồng ý
+        end
         C->>W: platform.open_writers, giờ mới có quyền ghi
         C->>R: space.available, trước khi xoá
         C->>K: clean::execute(plan, policy, read, write)
@@ -105,6 +111,8 @@ Ba điểm quan trọng:
 - **Kiểm tra lại nằm sát lúc xoá.** Giữa `guard::clear` và `perform` không được chen thêm việc gì.
 - **`clean::execute` là hàm duy nhất dẫn tới việc xoá.** Muốn rà soát an toàn thì bắt đầu đọc từ đây.
 
+Trước mỗi câu hỏi, `terminal::discard_typed_input` bỏ mọi phím đã gõ trong lúc quét. Nếu không, Enter rồi `y` gõ sớm sẽ tự trả lời cả hai câu hỏi.
+
 ## `explain`
 
 ```mermaid
@@ -126,7 +134,7 @@ flowchart LR
 | Một bước xoá lỗi | `Failed`, các bước sau vẫn chạy |
 | Lỗi khiến cả lệnh không chạy được | `Err` đi thẳng lên `main` |
 
-Chỉ `main` đổi lỗi thành mã thoát: `0` là xong, `1` là cả lệnh thất bại, `2` là sai tham số, `3` là có mục bị bỏ qua hoặc lỗi.
+Chỉ `main` đổi lỗi thành mã thoát: `0` là xong, `1` là cả lệnh thất bại, `2` là sai tham số, `3` là có bước bị bỏ qua hoặc lỗi, hoặc một luật được nêu tên bằng `--only` đang bị giữ. Người dùng huỷ là `0`. Với `clean`, đầu ra bị đóng trước khi xoá là `1`, còn sau khi xoá thì giữ nguyên mã của kết quả.
 
 ## Quy tắc gọi hàm
 

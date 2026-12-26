@@ -85,7 +85,7 @@ Các con số trên là ví dụ. Dung lượng hiển thị theo hệ thập ph
 | `clean` | Quét, cho chọn mục, hỏi xác nhận một lần, xoá, rồi báo kết quả. |
 | `clean --dry-run` | In đúng những gì sẽ làm, không thay đổi gì. |
 | `clean --only <id,...>` | Chỉ làm với các luật được nêu tên. |
-| `clean --yes` | Bỏ qua câu hỏi. Chỉ áp dụng cho nhóm SAFE, trừ khi nêu tên bằng `--only`. |
+| `clean --yes` | Bỏ qua câu hỏi. Chỉ áp dụng cho những mục `scan` chọn sẵn (nhóm SAFE, không bị giữ), trừ khi nêu tên bằng `--only`. |
 | `clean --permanent` | Xoá thẳng thay vì đưa vào Trash. |
 | `explain <id>` | In toàn bộ nội dung luật, kèm link nguồn. |
 
@@ -180,7 +180,7 @@ Trường hợp đặc biệt:
    - `trash`: đưa **nội dung bên trong** thư mục cache vào Trash và giữ lại thư mục gốc. Với `--permanent` thì xoá thẳng và không theo symlink. Trước **mỗi** mục con, đối chiếu lại mã ổ đĩa và inode của thư mục cache, khác thì dừng. Mục con có ổ đĩa khác gắn bên trong thì để yên.
    - `command`: tìm chương trình trong `PATH`, hiện đường dẫn đầy đủ ở bước xác nhận, gọi trực tiếp không qua shell, có giới hạn thời gian. Các lệnh này luôn xoá thẳng, và giao diện phải ghi rõ điều đó. Nếu chương trình không được cài thì mục đó chuyển thành chỉ hiển thị.
 4. Một mục lỗi không làm dừng các mục khác. Cuối cùng liệt kê mục nào xong, mục nào bị bỏ qua và lý do.
-5. Báo dung lượng trống trước và sau, đặt cạnh con số dự đoán. Với mục vào Trash, ghi rõ dung lượng chỉ trả lại sau khi dọn Trash.
+5. Báo dung lượng trống trước và sau, đặt cạnh con số dự đoán của những bước đã xong. Khi có mục vào Trash thì không báo số đo này, mà ghi rõ bao nhiêu đang nằm trong Trash và chỉ trả lại sau khi dọn Trash. Chỉ nhắc dọn Trash khi thật sự có thứ đã vào đó.
 6. Ghi kết quả vào log. Log có dạng JSON theo dòng, nằm tại `~/Library/Logs/desilt/`: thời gian, luật, đường dẫn, hành động, dự đoán, kết quả.
 
 ## 6. Bộ luật đầu tiên
