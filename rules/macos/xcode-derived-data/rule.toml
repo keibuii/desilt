@@ -16,4 +16,4 @@ cost = "The next build of every project takes much longer, and needs a network c
 
 [evidence]
 source = "https://developer.apple.com/documentation/xcode-release-notes/xcode-26-release-notes"
-verified = "pending"
+verified = "Xcode 26.6, macOS 26.7.3, 2026-12-26"
