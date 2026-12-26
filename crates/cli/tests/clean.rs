@@ -38,6 +38,8 @@ mod tests {
         confirmed: usize,
         /// The last question.
         question: String,
+        /// Where the output of the run goes.
+        screen: Screen,
     }
 
     impl<'a> Script<'a> {
@@ -140,15 +142,7 @@ mod tests {
 
     /// Runs `clean` through the whole of `desilt::run`.
     fn clean(fake: &Fake, rules: Vec<Rule>, arguments: &[&str], script: &mut Script<'_>) -> Ran {
-        clean_on(Screen::default(), fake, rules, (arguments, script))
-    }
-
-    fn clean_on(
-        mut screen: Screen,
-        fake: &Fake,
-        rules: Vec<Rule>,
-        (arguments, script): (&[&str], &mut Script<'_>),
-    ) -> Ran {
+        let mut screen = script.screen.clone();
         let harmless = ["--permanent", "--dry-run"];
         let is_harmless = arguments.iter().any(|a| harmless.contains(a));
         assert!(is_harmless, "a test may not move files to the Trash");
@@ -597,11 +591,13 @@ mod tests {
     fn an_output_that_closes_before_the_removal_is_a_failure() {
         for last in ["", "Looking for caches", "In all:"] {
             let fake = with_registry();
-            let screen = Screen::closed_after(last);
-            let arguments: &[&str] = &["--yes", "--permanent"];
-            let mut script = Script::default();
+            let mut script = Script {
+                screen: Screen::closed_after(last),
+                ..Script::default()
+            };
+            let arguments = ["--yes", "--permanent"];
 
-            let ran = clean_on(screen, &fake, vec![cargo_rule()], (arguments, &mut script));
+            let ran = clean(&fake, vec![cargo_rule()], &arguments, &mut script);
 
             let error = ran.result.expect_err(last);
             assert!(matches!(error, AppError::Unshown(_)), "{last}: {error:?}");
@@ -614,7 +610,6 @@ mod tests {
     fn an_output_that_closes_after_the_removal_does_not_change_the_exit_code() {
         for (link, code) in [(false, 0), (true, 3)] {
             let fake = with_registry();
-            let screen = Screen::closed_after("Cleaning...\n");
             let documents = fake.home.join("Documents");
             let src = fake.home.join(".cargo/registry/src");
             // With the link, the folder of one step is protected once it is cleaned.
@@ -624,11 +619,12 @@ mod tests {
             };
             let mut script = Script {
                 confirm: Some(Box::new(move || protect().map(|()| Some(true)))),
+                screen: Screen::closed_after("Cleaning...\n"),
                 ..Script::default()
             };
-            let arguments: &[&str] = &["--only", "cargo-registry", "--permanent"];
+            let arguments = ["--only", "cargo-registry", "--permanent"];
 
-            let ran = clean_on(screen, &fake, vec![cargo_rule()], (arguments, &mut script));
+            let ran = clean(&fake, vec![cargo_rule()], &arguments, &mut script);
 
             ran.exits_with(code);
             drop(script);
@@ -692,11 +688,12 @@ mod tests {
                 at_the_question = seen.text();
                 Ok(Some(false))
             })),
+            screen,
             ..Script::default()
         };
-        let arguments: &[&str] = &["--only", "cargo-registry", "--permanent"];
+        let arguments = ["--only", "cargo-registry", "--permanent"];
 
-        clean_on(screen, &fake, vec![cargo_rule()], (arguments, &mut script)).exits_with(0);
+        clean(&fake, vec![cargo_rule()], &arguments, &mut script).exits_with(0);
         drop(script);
 
         let src = fake.home.join(".cargo/registry/src");

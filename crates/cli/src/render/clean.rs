@@ -261,10 +261,8 @@ pub fn outcomes(out: &mut dyn Write, report: &Report<'_>, layout: &Layout<'_>) -
 
 /// The steps that move to the Trash and ended as `wanted` says.
 fn any_trash_step(report: &Report<'_>, wanted: impl Fn(&Status) -> bool) -> bool {
-    let steps = report.cleaned.outcomes.iter().zip(&report.cleaned.in_trash);
-    steps
-        .into_iter()
-        .any(|(outcome, &in_trash)| in_trash && wanted(&outcome.status))
+    let mut steps = report.cleaned.outcomes.iter().zip(&report.cleaned.in_trash);
+    steps.any(|(outcome, &in_trash)| in_trash && wanted(&outcome.status))
 }
 
 /// What is in the Trash still takes its room, so it is counted apart from what is gone.
@@ -282,10 +280,8 @@ fn in_the_trash(out: &mut dyn Write, report: &Report<'_>) -> io::Result<()> {
 
 /// What was expected from the steps that deleted or cleaned, when one of them was done.
 fn freed(out: &mut dyn Write, report: &Report<'_>) -> io::Result<()> {
-    let steps = report.cleaned.outcomes.iter().zip(&report.cleaned.in_trash);
-    let is_gone =
-        |(outcome, in_trash): (&Outcome, &bool)| outcome.status == Status::Done && !in_trash;
-    if !steps.into_iter().any(is_gone) {
+    let mut steps = report.cleaned.outcomes.iter().zip(&report.cleaned.in_trash);
+    if !steps.any(|(outcome, &trashed)| !trashed && outcome.status == Status::Done) {
         return Ok(());
     }
     let (total, unknown) = done_total(report, false);
@@ -361,8 +357,8 @@ fn done_targets<'a>(
     let items = report.survey.items.iter();
     let targets = items.flat_map(|item| item.targets.iter().map(move |target| (item, target)));
     targets.filter(move |(item, target)| {
-        let steps = report.cleaned.outcomes.iter().zip(&report.cleaned.in_trash);
-        steps.into_iter().any(|(outcome, &trashed)| {
+        let mut steps = report.cleaned.outcomes.iter().zip(&report.cleaned.in_trash);
+        steps.any(|(outcome, &trashed)| {
             trashed == in_trash
                 && outcome.status == Status::Done
                 && outcome.rule == item.rule.id
