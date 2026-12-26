@@ -16,4 +16,4 @@ cost = "The next build and test run take longer"
 
 [evidence]
 source = "https://pkg.go.dev/cmd/go#hdr-Build_and_test_caching"
-verified = "pending"
+verified = "Go 1.27.5, macOS 26.7.3, 2026-12-26"
