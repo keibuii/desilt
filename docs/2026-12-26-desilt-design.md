@@ -197,7 +197,7 @@ Trường hợp đặc biệt:
 | Playwright | REBUILD | Trash, chỉ các thư mục trình duyệt (`chromium-*`, `firefox-*`, `webkit-*`...) | [Playwright](https://playwright.dev/docs/browsers): cài lại bằng `npx playwright install`. **Không dọn cả thư mục `ms-playwright`:** các bản cũ của [Playwright MCP](https://raw.githubusercontent.com/microsoft/playwright-mcp/v0.0.40/README.md) lưu hồ sơ trình duyệt đã đăng nhập ngay trong đó (`mcp-{channel}-profile`). |
 | Chrome, Edge, Brave, Firefox | SAFE | Trash, chỉ phần trong `~/Library/Caches` | [Apple](https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/FileSystemOverview/FileSystemOverview.html): ứng dụng phải tạo lại được nội dung trong Caches |
 
-**Ứng viên, chỉ thêm khi tìm được nguồn chính thức:** Homebrew, Gradle, node-gyp, Xcode DerivedData, Bun, log cũ trong `~/Library/Logs`.
+**Ứng viên, chỉ thêm khi tìm được nguồn chính thức:** Homebrew, Gradle, node-gyp, Xcode DerivedData, Bun, log cũ trong `~/Library/Logs`. Kết quả tìm nguồn: [nghiên cứu luật mới](2026-12-26-rule-research.md).
 
 Hồ sơ trình duyệt (bookmark, mật khẩu, cookie, extension) nằm trong `Application Support` và luôn bị chốt chặn từ chối.
 
