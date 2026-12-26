@@ -38,6 +38,8 @@ pub enum AppError {
     /// The command line asked for something that does not exist.
     Usage(String),
     Platform(PortError),
+    /// `clean` could not write what comes before a removal, so nothing was removed.
+    Unshown(io::Error),
     /// No answer could be read, so nothing was removed.
     Prompt(io::Error),
     /// The tool that would clean cannot be named, so nothing was removed.
@@ -60,7 +62,8 @@ pub fn run(args: Args, app: &App, console: &mut Console<'_>) -> Result<ExitCode,
         .unwrap_or_else(|| Command::Scan(ScanArgs::default()));
     let code = match command {
         Command::Scan(args) => scan::run(&args, app, console)?,
-        Command::Clean(args) => clean::run(&args, app, console)?,
+        // It flushes by itself.
+        Command::Clean(args) => return clean::run(&args, app, console),
         Command::Explain(args) => explain::run(&args, app, console)?,
     };
     console.out.flush()?;

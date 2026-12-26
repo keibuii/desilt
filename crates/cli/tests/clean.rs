@@ -8,10 +8,12 @@ mod common;
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
     use std::fs::{self, Permissions};
-    use std::io;
+    use std::io::{self, Write};
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::process::{ExitCode, Stdio};
+    use std::rc::Rc;
     use std::time::{Duration, Instant};
 
     use clap::Parser;
@@ -93,8 +95,57 @@ mod tests {
         }
     }
 
+    /// Where the output goes. Once `closed_after` has been written, whatever follows fails, as
+    /// on a pipe whose reader has gone.
+    #[derive(Clone, Default)]
+    struct Screen {
+        printed: Rc<RefCell<Vec<u8>>>,
+        closed_after: Option<&'static str>,
+    }
+
+    impl Screen {
+        fn closed_after(text: &'static str) -> Screen {
+            Screen {
+                closed_after: Some(text),
+                ..Screen::default()
+            }
+        }
+
+        fn text(&self) -> String {
+            String::from_utf8(self.printed.borrow().clone()).unwrap()
+        }
+
+        fn check_open(&self) -> io::Result<()> {
+            match self.closed_after {
+                Some(last) if self.text().contains(last) => Err(io::ErrorKind::BrokenPipe.into()),
+                _ => Ok(()),
+            }
+        }
+    }
+
+    impl Write for Screen {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.check_open()?;
+            self.printed.borrow_mut().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
     /// Runs `clean` through the whole of `desilt::run`.
     fn clean(fake: &Fake, rules: Vec<Rule>, arguments: &[&str], script: &mut Script<'_>) -> Ran {
+        clean_on(Screen::default(), fake, rules, (arguments, script))
+    }
+
+    fn clean_on(
+        mut screen: Screen,
+        fake: &Fake,
+        rules: Vec<Rule>,
+        (arguments, script): (&[&str], &mut Script<'_>),
+    ) -> Ran {
         let harmless = ["--permanent", "--dry-run"];
         let is_harmless = arguments.iter().any(|a| harmless.contains(a));
         assert!(is_harmless, "a test may not move files to the Trash");
@@ -104,16 +155,15 @@ mod tests {
             platform: platform.unwrap().with_apps(Box::new(Idle)),
         };
         let args = Args::parse_from([&["desilt", "clean"], arguments].concat());
-        let mut out = Vec::new();
         let mut console = Console {
-            out: &mut out,
+            out: &mut screen,
             interactive: true,
             prompt: script,
         };
         let result = desilt::run(args, &app, &mut console);
         Ran {
             result,
-            printed: String::from_utf8(out).unwrap(),
+            printed: screen.text(),
         }
     }
 
@@ -538,6 +588,80 @@ mod tests {
         assert!(said.contains("cannot start cleaning"), "{said}");
         assert!(!said.contains("look at this Mac"), "{said}");
         assert!(is_there(&fake, CRATE));
+    }
+
+    #[test]
+    fn an_output_that_closes_before_the_removal_is_a_failure() {
+        for last in ["", "Looking for caches", "In all:"] {
+            let fake = with_registry();
+            let screen = Screen::closed_after(last);
+            let arguments: &[&str] = &["--yes", "--permanent"];
+            let mut script = Script::default();
+
+            let ran = clean_on(screen, &fake, vec![cargo_rule()], (arguments, &mut script));
+
+            let error = ran.result.expect_err(last);
+            assert!(matches!(error, AppError::Unshown(_)), "{last}: {error:?}");
+            assert!(is_there(&fake, CRATE), "{last}");
+            assert!(!is_there(&fake, "Library/Logs"), "{last}");
+        }
+    }
+
+    #[test]
+    fn an_output_that_closes_after_the_removal_does_not_change_the_exit_code() {
+        for (link, code) in [(false, 0), (true, 3)] {
+            let fake = with_registry();
+            let screen = Screen::closed_after("Cleaning...\n");
+            let documents = fake.home.join("Documents");
+            let src = fake.home.join(".cargo/registry/src");
+            // With the link, the folder of one step is protected once it is cleaned.
+            let protect = || match link {
+                true => symlink(&src, &documents),
+                false => Ok(()),
+            };
+            let mut script = Script {
+                confirm: Some(Box::new(move || protect().map(|()| Some(true)))),
+                ..Script::default()
+            };
+            let arguments: &[&str] = &["--only", "cargo-registry", "--permanent"];
+
+            let ran = clean_on(screen, &fake, vec![cargo_rule()], (arguments, &mut script));
+
+            ran.exits_with(code);
+            drop(script);
+            ran.never_says("folders.");
+            assert!(!is_there(&fake, CRATE));
+        }
+    }
+
+    #[test]
+    fn a_closed_pipe_fails_a_cleaning_and_not_a_dry_run() {
+        let fake = with_registry();
+        for (mode, code) in [("--yes", 1), ("--dry-run", 0)] {
+            let (reader, writer) = io::pipe().unwrap();
+            drop(reader);
+            let child = fake
+                .binary(&["clean", mode, "--permanent"])
+                .stdout(writer)
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+
+            let output = child.wait_with_output().unwrap();
+
+            let said = text(&output.stderr);
+            assert_eq!(output.status.code(), Some(code), "{mode}: {said}");
+            assert_eq!(said.contains("nothing was removed"), code == 1, "{said}");
+        }
+    }
+
+    #[test]
+    fn says_that_it_is_cleaning_after_the_yes() {
+        let fake = with_registry();
+
+        let ran = unasked(&fake, vec![cargo_rule()], &["--yes", "--permanent"]);
+
+        ran.says("\nCleaning...\n");
     }
 
     #[test]

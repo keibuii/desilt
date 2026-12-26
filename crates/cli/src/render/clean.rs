@@ -77,6 +77,10 @@ pub fn unchanged(out: &mut dyn Write) -> io::Result<()> {
     writeln!(out, "Nothing was changed.")
 }
 
+pub fn cleaning(out: &mut dyn Write) -> io::Result<()> {
+    writeln!(out, "\nCleaning...")
+}
+
 pub fn cancelled(out: &mut dyn Write) -> io::Result<()> {
     writeln!(out, "Cancelled. Nothing was changed.")
 }

@@ -76,6 +76,7 @@ mod macos {
             }
             AppError::Usage(_) => 2,
             AppError::Platform(_)
+            | AppError::Unshown(_)
             | AppError::Prompt(_)
             | AppError::Tool(_)
             | AppError::Writers(_)

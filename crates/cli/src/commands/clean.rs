@@ -32,33 +32,66 @@ struct Settled {
     held: bool,
 }
 
+/// Where `clean` stands once everything before the removal is over.
+enum Next {
+    End(ExitCode),
+    Remove(Settled),
+}
+
+/// Unlike the other commands, this one flushes its output itself: what cannot be written
+/// after a removal must not hide how it ended.
 pub fn run(args: &CleanArgs, app: &App, console: &mut Console<'_>) -> Result<ExitCode, AppError> {
     check(args, app, console.interactive)?;
     let rules = scan::in_printed_order(&app.rules);
     let layout = scan::layout(app, &rules);
-    let survey = look(args, app, console, &layout)?;
-    let held = render::left_alone(console.out, &survey, &args.only, &layout)?;
+    let next = until_yes(args, app, console, &layout);
+    match next.map_err(|error| unshown(args, error))? {
+        Next::End(code) => Ok(code),
+        Next::Remove(settled) => remove(settled, app, console, &layout),
+    }
+}
+
+/// An output that cannot be written is a failure of a cleaning: the person has not seen what
+/// it says. `--dry-run` only shows, so whoever reads it may stop early, as with `scan`.
+fn unshown(args: &CleanArgs, error: AppError) -> AppError {
+    match error {
+        AppError::Output(cause) if !args.dry_run => AppError::Unshown(cause),
+        other => other,
+    }
+}
+
+/// Everything before the removal: nothing here can change the disk.
+fn until_yes(
+    args: &CleanArgs,
+    app: &App,
+    console: &mut Console<'_>,
+    layout: &Layout<'_>,
+) -> Result<Next, AppError> {
+    let survey = look(args, app, console, layout)?;
+    let held = render::left_alone(console.out, &survey, &args.only, layout)?;
     let Some(chosen) = choose(args, &survey, console)? else {
         return cancelled(console);
     };
     let plan = plan::build(&survey, &chosen, removal(args));
     let settled = Settled { plan, survey, held };
-    if settled.plan.steps().is_empty() {
+    let is_empty = settled.plan.steps().is_empty();
+    if is_empty {
         render::nothing_to_clean(console.out)?;
     } else {
         show(args, app, console, &settled)?;
     }
     if args.dry_run {
         render::unchanged(console.out)?;
-        return Ok(code(held));
-    }
-    if settled.plan.steps().is_empty() {
-        return Ok(code(held));
-    }
-    if !args.yes && !is_confirmed(console)? {
+    } else if !is_empty && !args.yes && !is_confirmed(console)? {
         return cancelled(console);
     }
-    remove(settled, app, console, &layout)
+    if args.dry_run || is_empty {
+        console.out.flush()?;
+        return Ok(Next::End(code(held)));
+    }
+    render::cleaning(console.out)?;
+    console.out.flush()?;
+    Ok(Next::Remove(settled))
 }
 
 /// Refuses, before the scan, arguments that cannot work.
@@ -167,9 +200,10 @@ fn is_confirmed(console: &mut Console<'_>) -> Result<bool, AppError> {
     Ok(answer.map_err(AppError::Prompt)? == Some(true))
 }
 
-fn cancelled(console: &mut Console<'_>) -> Result<ExitCode, AppError> {
+fn cancelled(console: &mut Console<'_>) -> Result<Next, AppError> {
     render::cancelled(console.out)?;
-    Ok(ExitCode::SUCCESS)
+    console.out.flush()?;
+    Ok(Next::End(ExitCode::SUCCESS))
 }
 
 /// Removes what the plan names and reports it.
@@ -189,7 +223,9 @@ fn remove(
         survey: &settled.survey,
         cleaned: &cleaned,
     };
-    render::outcomes(console.out, &report, layout)?;
+    let told = render::outcomes(console.out, &report, layout);
+    // The removal is over: a report that cannot be written does not change how it ended.
+    let _ = told.and_then(|()| console.out.flush());
     let left = cleaned.outcomes.iter().any(|o| o.status != Status::Done);
     Ok(code(settled.held || left))
 }

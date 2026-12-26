@@ -20,7 +20,7 @@ use desilt_core::usage::Reclaimable;
 use crate::AppError;
 
 pub use clean::{
-    Cleaned, PlanView, Report, cancelled, choice, left_alone, looking, needs_a_terminal,
+    Cleaned, PlanView, Report, cancelled, choice, cleaning, left_alone, looking, needs_a_terminal,
     nothing_to_clean, outcomes, plan, unchanged,
 };
 pub use document::json;
@@ -150,6 +150,9 @@ pub fn error(out: &mut dyn Write, error: &AppError) -> io::Result<()> {
         AppError::Usage(text) => text.clone(),
         AppError::Platform(error) => format!("cannot look at this Mac: {error}"),
         AppError::Output(error) => format!("cannot write the result: {error}"),
+        AppError::Unshown(error) => {
+            format!("cannot write the result, so nothing was removed: {error}")
+        }
         AppError::Prompt(error) => {
             format!("could not read your answer, nothing was removed: {error}")
         }
