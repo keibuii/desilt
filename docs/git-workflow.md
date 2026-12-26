@@ -4,7 +4,7 @@ Mục tiêu: `main` lúc nào cũng phát hành được, và đọc lịch sử
 
 ## Nhánh
 
-- `main` là nhánh dài hạn duy nhất. Không đẩy thẳng lên `main`, trừ commit đầu tiên tạo repo.
+- `main` là nhánh dài hạn duy nhất. Không đẩy lên `main` thứ chưa qua PR và CI, trừ commit đầu tiên tạo repo.
 - Mỗi việc một nhánh, tách từ `main` mới nhất, nên sống vài ngày trở lại.
 - Tên nhánh là `<loại>/<mô-tả-ngắn>`, tiếng Anh, chữ thường:
 
@@ -76,7 +76,7 @@ Verified by hand: bookmarks and sessions intact after removal.
 ## Pull request
 
 - Mỗi PR một mục đích. Nên dưới khoảng 400 dòng thay đổi, không tính file sinh tự động.
-- **Mỗi luật một PR.**
+- **Mỗi luật mới một PR.** Ghi kết quả thử (`verified`) của nhiều luật thì chung một PR được, mỗi luật một commit.
 - Tiêu đề PR viết đúng dạng commit, vì nó sẽ thành commit trên `main`.
 - Nội dung gồm: vấn đề, cách giải quyết, đã kiểm tra bằng cách nào.
 
@@ -89,14 +89,23 @@ Verified by hand: bookmarks and sessions intact after removal.
 
 ## Merge
 
-Dùng **squash merge**. Mỗi PR thành một commit trên `main`, nên lịch sử thẳng và hoàn tác được bằng một lần `git revert`.
+Lịch sử của `main` là một đường thẳng, và mỗi commit hoàn tác được bằng một lần `git revert`:
+
+- Bình thường mỗi PR thành **một commit** trên `main`: gộp các commit của nhánh lại trước khi merge.
+- PR mà từng commit tự đứng được, như mở khoá nhiều luật, thì **giữ nguyên các commit**. Muốn khoá lại một luật thì chỉ hoàn tác commit của luật đó.
+
+Merge bằng cách đẩy đúng commit đã qua CI, không bấm nút trên GitHub, vì nút đó tạo commit mới và có thể ghi email riêng của tài khoản vào đó:
+
+```bash
+git push origin <commit>:refs/heads/main
+```
 
 Điều kiện:
 
 1. CI xanh.
 2. Nhánh đã rebase lên `main` mới nhất.
 3. Mọi góp ý đã được xử lý.
-4. Có một người khác duyệt. Khi dự án mới có một người thì tự merge được, nhưng PR ở vùng nhạy cảm phải được đọc lại toàn bộ diff trên GitHub trước khi bấm.
+4. Có một người khác duyệt. Khi dự án mới có một người thì tự merge được, nhưng PR ở vùng nhạy cảm phải được đọc lại toàn bộ diff trên GitHub trước khi đẩy.
 
 Cập nhật nhánh bằng rebase, không merge `main` vào nhánh:
 
