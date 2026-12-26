@@ -5,6 +5,7 @@
 
 mod checks;
 pub mod clean;
+pub mod evidence;
 pub mod guard;
 pub mod plan;
 pub mod ports;

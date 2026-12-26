@@ -13,10 +13,11 @@ use desilt_core::clean::{Outcome, Status};
 use desilt_core::guard::{ApprovedPath, ClearedPath, FileIdentity, PathFacts, Policy};
 use desilt_core::plan::Step;
 use desilt_core::ports::{
-    CacheLocator, DiskSpace, DisplaySize, Journal, Measurement, PathInspector, PortError,
-    Prechecks, ReadPorts, Remover, RunningApps, ToolRunner, UsageMeter, WritePorts,
+    CacheLocator, DiskSpace, DisplaySize, FoundFolders, Journal, Measurement, Named, PathInspector,
+    PortError, Prechecks, ProjectFinder, ReadPorts, Remover, RunningApps, ToolRunner, UsageMeter,
+    WritePorts,
 };
-use desilt_core::rule::{self, Location, OwnerCommand, Precheck, Rule, Verified};
+use desilt_core::rule::{self, FolderSigns, Location, OwnerCommand, Precheck, Rule, Verified};
 use desilt_core::usage::{Bytes, FileRecord, Usage};
 
 const HOME: &str = "/Users/u";
@@ -144,6 +145,8 @@ pub enum Call {
     Children(PathBuf),
     Measure(PathBuf),
     SizeForDisplay(PathBuf),
+    Find(PathBuf),
+    Entries(PathBuf),
     AnyRunning(Vec<String>),
     AnyRunningFrom(Vec<PathBuf>),
     Passes(Precheck),
@@ -165,6 +168,9 @@ pub struct Disk {
     pub measurements: Answers<Measurement>,
     pub children: Answers<Vec<PathBuf>>,
     pub sizes: Answers<DisplaySize>,
+    /// What a search below a root finds.
+    pub found: Answers<FoundFolders>,
+    pub entries: Answers<Vec<Named>>,
 }
 
 /// What the fake system says.
@@ -252,6 +258,7 @@ impl Fakes {
         ReadPorts {
             paths: self,
             locator: self,
+            projects: self,
             meter: self,
             apps: self,
             space: self,
@@ -321,6 +328,18 @@ impl CacheLocator for Fakes {
             panic!("unexpected locate of {location:?}");
         };
         answer.clone()
+    }
+}
+
+impl ProjectFinder for Fakes {
+    fn find(&self, root: &Path, _: &[FolderSigns]) -> Result<FoundFolders, PortError> {
+        self.record(Call::Find(root.to_owned()));
+        answer(&self.disk.found, root, "find")
+    }
+
+    fn entries(&self, dir: &Path) -> Result<Vec<Named>, PortError> {
+        self.record(Call::Entries(dir.to_owned()));
+        answer(&self.disk.entries, dir, "entries")
     }
 }
 

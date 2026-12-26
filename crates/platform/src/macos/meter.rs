@@ -96,7 +96,7 @@ fn scan(folder: &Path, device: u64, scanner: &mut Scanner, subfolders: &mut Vec<
 /// macOS reads a path ending in `..namedfork/rsrc` as the resource fork of what comes before,
 /// so a real folder of that name is "not found" although it is there.
 /// Test: counts_a_folder_that_the_system_takes_for_a_resource_fork.
-fn reads_as_resource_fork(path: &Path) -> bool {
+pub(super) fn reads_as_resource_fork(path: &Path) -> bool {
     path.components()
         .any(|part| is_named(part.as_os_str(), "..namedfork"))
 }

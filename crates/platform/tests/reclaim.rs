@@ -17,10 +17,12 @@ mod tests {
 
     use super::support::{ApfsImage, formatters, output_within};
     use desilt_core::guard::approve;
-    use desilt_core::ports::{Measurement, PathInspector, UsageMeter};
+    use desilt_core::ports::{FoundFolders, Measurement, PathInspector, ProjectFinder, UsageMeter};
+    use desilt_core::rule::FolderSigns;
     use desilt_core::usage::Reclaimable;
     use desilt_platform::macos::meter::MacMeter;
     use desilt_platform::macos::paths::{MacPaths, policy_for};
+    use desilt_platform::macos::projects::MacProjects;
 
     const LIMIT: Duration = Duration::from_secs(60);
     const MIB: u64 = 1 << 20;
@@ -122,6 +124,34 @@ mod tests {
         file.seek(SeekFrom::Start(40 * MIB)).unwrap();
         file.write_all(&noise(10 * MIB, 2)).unwrap();
         file.sync_all().unwrap();
+    }
+
+    /// A volume mounted below the folder that is searched: a rule is neither told about its
+    /// mount point nor about anything on it.
+    #[test]
+    #[ignore = "makes an APFS disk image, which has left a hung formatter on a Mac; CI runs it"]
+    fn stays_on_the_volume() {
+        let temp = tempfile::tempdir().unwrap();
+        let mount = temp.path().join("code/mounted");
+        fs::create_dir_all(&mount).unwrap();
+        let root = fs::canonicalize(temp.path().join("code")).unwrap();
+        let image = ApfsImage::mounted_in("dc-projects-mount", temp, &mount);
+        fs::create_dir_all(image.path().join("app/target")).unwrap();
+        fs::write(image.path().join("app/Cargo.toml"), "x").unwrap();
+        let search = |name: &str| {
+            let signs = [FolderSigns {
+                names: vec![name.to_owned()],
+                beside: Vec::new(),
+                marks: Vec::new(),
+                known: None,
+            }];
+            MacProjects::default().find(&root, &signs)
+        };
+
+        // Not gone into, and not reported itself.
+        for name in ["target", "mounted"] {
+            assert_eq!(search(name), Ok(FoundFolders::default()), "{name}");
+        }
     }
 
     #[test]

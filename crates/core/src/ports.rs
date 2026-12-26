@@ -3,12 +3,13 @@
 //! The ports come in two bundles: [`ReadPorts`] cannot change anything, and [`WritePorts`] is
 //! only handed to [`crate::clean::execute`].
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::clean::Outcome;
 use crate::guard::{ApprovedPath, ClearedPath, PathFacts};
 use crate::plan::Step;
-use crate::rule::{Location, OwnerCommand, Precheck};
+use crate::rule::{FolderSigns, Location, OwnerCommand, Precheck};
 use crate::usage::{Bytes, Usage};
 
 /// Why a port could not answer.
@@ -44,6 +45,31 @@ pub struct DisplaySize {
     pub unreadable: u64,
 }
 
+/// One thing directly in a folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    pub name: OsString,
+    pub kind: NamedKind,
+}
+
+/// What a [`Named`] is, itself and not what it leads to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NamedKind {
+    File,
+    Folder,
+    /// A link, a socket or anything else that is neither.
+    Other,
+}
+
+/// The folders that a search came upon.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FoundFolders {
+    /// Sorted.
+    pub folders: Vec<PathBuf>,
+    /// How many folders on the way could not be looked into.
+    pub unreadable: u64,
+}
+
 /// Reads what is at a path.
 pub trait PathInspector {
     /// What the path itself leads to.
@@ -57,6 +83,14 @@ pub trait PathInspector {
 pub trait CacheLocator {
     /// The folders of the cache. Empty when it is not on this Mac.
     fn locate(&self, location: &Location) -> Result<Vec<PathBuf>, PortError>;
+}
+
+/// Looks for build folders in projects.
+pub trait ProjectFinder {
+    /// Every folder below `root` that one of `signs` is about, none inside another.
+    fn find(&self, root: &Path, signs: &[FolderSigns]) -> Result<FoundFolders, PortError>;
+    /// What is directly in `dir`, in no promised order. Fails when `dir` is a link or no folder.
+    fn entries(&self, dir: &Path) -> Result<Vec<Named>, PortError>;
 }
 
 /// Adds up sizes.
@@ -145,6 +179,7 @@ pub struct WritePorts<'a> {
 pub struct ReadPorts<'a> {
     pub paths: &'a dyn PathInspector,
     pub locator: &'a dyn CacheLocator,
+    pub projects: &'a dyn ProjectFinder,
     pub meter: &'a dyn UsageMeter,
     pub apps: &'a dyn RunningApps,
     pub space: &'a dyn DiskSpace,

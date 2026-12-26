@@ -44,6 +44,7 @@ use crate::macos::{
     meter::MacMeter,
     paths::{MacPaths, effective_user, policy_for},
     prechecks::{MacPrechecks, go_cache, uv_config_files},
+    projects::MacProjects,
     space::MacSpace,
 };
 #[cfg(target_os = "macos")]
@@ -61,6 +62,7 @@ pub struct MacPlatform {
     policy: Policy,
     paths: MacPaths,
     locator: MacLocator,
+    projects: MacProjects,
     meter: MacMeter,
     apps: Box<dyn RunningApps>,
     space: MacSpace,
@@ -86,6 +88,7 @@ impl MacPlatform {
                 home: home.clone(),
                 tools: tools.clone(),
             },
+            projects: MacProjects::default(),
             meter: MacMeter::default(),
             apps: Box::new(MacApps),
             prechecks: prechecks(&home, tools.clone()),
@@ -148,6 +151,7 @@ impl MacPlatform {
         ReadPorts {
             paths: &self.paths,
             locator: &self.locator,
+            projects: &self.projects,
             meter: &self.meter,
             apps: self.apps.as_ref(),
             space: &self.space,
