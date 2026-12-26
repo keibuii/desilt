@@ -3,6 +3,7 @@
 //! Both empty a cache folder and leave the folder itself. No link is followed, and nothing is
 //! forced: an entry that cannot be removed stays, and the others are still removed.
 
+use std::cell::Cell;
 use std::fs::{self, Metadata};
 use std::io;
 use std::os::unix::fs::MetadataExt;
@@ -75,24 +76,40 @@ fn empty(
         fs::read_dir(folder).and_then(|entries| entries.map(|entry| Ok(entry?.path())).collect());
     let entries = listed.map_err(port_error)?;
     let volume = target.identity().device;
+    // Noted as it happens: an entry of a folder that was moved away reads as gone, and so
+    // drops out of `left`.
+    let partly = Cell::new(false);
+    let remove = |entry: &Path, metadata: &Metadata| {
+        remove(entry, metadata).inspect_err(|stuck| partly.set(partly.get() || stuck.partly))
+    };
+    let tried = |count| Tried {
+        count,
+        partly: partly.get(),
+    };
     let count = entries.len();
     let mut left = Vec::new();
-    for (tried, entry) in entries.into_iter().enumerate() {
+    for (index, entry) in entries.into_iter().enumerate() {
         // Before every entry: each is reached by its path, which a replaced folder would lead
         // somewhere else.
-        check_unchanged(target, tried)?;
-        if let Err(stuck) = remove_entry(&entry, volume, &remove) {
+        check_unchanged(target, tried(index))?;
+        if let Err(stuck) = remove_entry(&entry, volume, remove) {
             left.push((entry, stuck));
         }
     }
-    // An entry of a folder that was moved away reads as gone, the last one too.
-    check_unchanged(target, count)?;
+    // Once more, for the last entry.
+    check_unchanged(target, tried(count))?;
     report(&left)
 }
 
+/// The entries that removal was tried on so far.
+struct Tried {
+    count: usize,
+    /// Whether one of them failed after part of what it held may have gone.
+    partly: bool,
+}
+
 /// Fails unless the path still leads to the folder that was cleared, itself and no link.
-/// `tried` is how many entries removal was tried on.
-fn check_unchanged(target: &ClearedPath, tried: usize) -> Result<(), PortError> {
+fn check_unchanged(target: &ClearedPath, tried: Tried) -> Result<(), PortError> {
     let found = match fs::symlink_metadata(target.as_path()) {
         Ok(metadata) => Some(FileIdentity {
             device: metadata.dev(),
@@ -104,20 +121,31 @@ fn check_unchanged(target: &ClearedPath, tried: usize) -> Result<(), PortError> 
     if found == Some(target.identity()) {
         return Ok(());
     }
-    let text = if tried == 0 {
-        "the folder was replaced after it was checked, so nothing was removed"
-    } else {
-        "the folder was replaced while it was being emptied, so the rest was left alone"
-    };
-    Err(PortError::Other(text.to_owned()))
+    if tried.count == 0 {
+        let text = "the folder was replaced after it was checked, so nothing was removed";
+        return Err(PortError::Other(text.to_owned()));
+    }
+    let text = "the folder was replaced while it was being emptied, so the rest was left alone";
+    Err(PortError::Other(format!("{text}{}", tried.note())))
 }
 
-fn cannot_check(error: io::Error, tried: usize) -> PortError {
-    if tried == 0 {
+fn cannot_check(error: io::Error, tried: Tried) -> PortError {
+    if tried.count == 0 {
         return port_error(error);
     }
     let text = "the folder could not be checked while it was being emptied, so the rest was left";
-    PortError::Other(format!("{text} alone: {error}"))
+    PortError::Other(format!("{text} alone{}: {error}", tried.note()))
+}
+
+impl Tried {
+    /// What a removal that stopped midway has to add about the entries it was tried on.
+    fn note(&self) -> &'static str {
+        if self.partly {
+            ", though part of an entry tried before may already be removed"
+        } else {
+            ""
+        }
+    }
 }
 
 /// Removes one entry of a folder on `volume`. One that is gone already is done.
@@ -189,15 +217,18 @@ fn folders_on(
     if device_of(folder)? != volume {
         return Err(io::Error::other("another volume is mounted in it"));
     }
-    subfolders(folder)
+    subfolders(folder, |entry| Ok(entry.file_type()?.is_dir()))
 }
 
 fn device_of(folder: &Path) -> io::Result<u64> {
     fs::symlink_metadata(folder).map(|metadata| metadata.dev())
 }
 
-/// The folders directly inside `folder`, links left out.
-fn subfolders(folder: &Path) -> io::Result<Vec<PathBuf>> {
+/// The folders directly inside `folder`, links left out. `is_dir` says what an entry is.
+fn subfolders(
+    folder: &Path,
+    is_dir: impl Fn(&fs::DirEntry) -> io::Result<bool>,
+) -> io::Result<Vec<PathBuf>> {
     let entries = match fs::read_dir(folder) {
         // Deleting cannot get into a folder that cannot be read either. The Trash moves an
         // entry whole and deletes nothing, whatever such a folder holds.
@@ -206,7 +237,11 @@ fn subfolders(folder: &Path) -> io::Result<Vec<PathBuf>> {
     };
     let folder_of = |entry: io::Result<fs::DirEntry>| {
         let entry = entry?;
-        Ok(entry.file_type()?.is_dir().then(|| entry.path()))
+        match is_dir(&entry) {
+            // Only this entry is gone. The others may still hold a mounted volume.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            is_dir => Ok(is_dir?.then(|| entry.path())),
+        }
     };
     entries
         .filter_map(|entry| folder_of(entry).transpose())
@@ -241,8 +276,8 @@ fn report(left: &[(PathBuf, Stuck)]) -> Result<(), PortError> {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
-    use std::fs;
-    use std::os::unix::fs::symlink;
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
     use desilt_core::guard::{approve, clear};
     use desilt_core::ports::PathInspector;
@@ -352,6 +387,89 @@ mod tests {
 
         assert_stopped_midway(result);
         assert_eq!(count(&home.aside), 1);
+    }
+
+    // The answer for one entry must not stand for the whole folder.
+    #[test]
+    fn skips_only_the_entry_that_vanished_in_a_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        for name in ["gone", "kept", "other"] {
+            fs::create_dir(temp.path().join(name)).unwrap();
+        }
+
+        let mut found = subfolders(temp.path(), |entry| {
+            if entry.file_name() == "gone" {
+                return Err(io::ErrorKind::NotFound.into());
+            }
+            Ok(true)
+        })
+        .unwrap();
+
+        found.sort();
+        assert_eq!(found, [temp.path().join("kept"), temp.path().join("other")]);
+    }
+
+    /// Fails to remove the first entry, saying whether part of it is gone, and calls `then`
+    /// during the try numbered `when`.
+    fn stop_after_a_stuck_entry(partly: bool, when: usize, then: fn(&Home)) -> String {
+        let home = Home::new(&["a", "b", "c"]);
+        let tries = Cell::new(0);
+        let result = empty(&home.cleared(), |entry, metadata| {
+            tries.set(tries.get() + 1);
+            if tries.get() == when {
+                then(&home);
+            }
+            if tries.get() > 1 {
+                return delete(entry, metadata);
+            }
+            let reason = io::Error::other("no");
+            Err(Stuck { reason, partly })
+        });
+        result.unwrap_err().to_string()
+    }
+
+    /// Takes away the right to look into the folder that holds the cache.
+    fn close_the_parent(home: &Home) {
+        set_mode(home.cache.parent().unwrap(), 0o000);
+    }
+
+    fn set_mode(folder: &Path, mode: u32) {
+        fs::set_permissions(folder, Permissions::from_mode(mode)).unwrap();
+    }
+
+    // Replaced while the stuck entry is tried, and while the one after it is.
+    #[test]
+    fn says_that_something_may_be_gone_when_the_folder_is_replaced_midway() {
+        for when in [1, 2] {
+            let replaced = |partly| stop_after_a_stuck_entry(partly, when, Home::move_cache_away);
+
+            assert_eq!(
+                replaced(true),
+                "the folder was replaced while it was being emptied, so the rest was left \
+                 alone, though part of an entry tried before may already be removed"
+            );
+            assert!(replaced(false).ends_with("the rest was left alone"));
+        }
+    }
+
+    #[test]
+    fn says_that_something_may_be_gone_when_the_folder_cannot_be_checked_midway() {
+        let home = Home::new(&["a", "b"]);
+
+        let result = empty(&home.cleared(), |_, _| {
+            close_the_parent(&home);
+            let reason = io::Error::other("no");
+            Err(Stuck {
+                reason,
+                partly: true,
+            })
+        });
+
+        set_mode(home.cache.parent().unwrap(), 0o755);
+        let message = result.unwrap_err().to_string();
+        assert!(message.contains("could not be checked"), "{message}");
+        assert!(message.contains("may already be removed"), "{message}");
+        assert!(!message.contains('\n'), "{message}");
     }
 
     #[test]
