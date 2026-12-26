@@ -1,0 +1,42 @@
+# Dùng thử trên dữ liệu giả
+
+`scripts/demo.sh` chạy chính chương trình thật, nhưng trên một thư mục home giả trong `target/demo/home`. Nhờ vậy có thể thử cả lệnh dọn mà không đụng tới cache thật.
+
+## Thử lần lượt
+
+```bash
+scripts/demo.sh                 # xem có gì để dọn
+scripts/demo.sh explain gradle-cache
+scripts/demo.sh clean           # chọn, xem kế hoạch, xác nhận, dọn
+scripts/demo.sh check           # cache nào đã xoá, file riêng còn nguyên không
+scripts/demo.sh reset           # đặt lại mọi file giả
+```
+
+Trong danh sách của `clean`: phím mũi tên để di chuyển, Space để chọn hoặc bỏ chọn, `a` để chọn hoặc bỏ chọn tất cả, Enter để xem kế hoạch, Esc để huỷ. Chưa có gì bị xoá trước khi trả lời `y`.
+
+Vài thứ đáng thử:
+
+| Lệnh | Phải thấy |
+|---|---|
+| `scripts/demo.sh clean`, rồi trả lời `n` | `Cancelled. Nothing was changed.` |
+| `scripts/demo.sh clean --dry-run` | Kế hoạch, và `Nothing was changed.` |
+| `scripts/demo.sh clean --yes` | Chỉ dọn nhóm SAFE, không hỏi |
+| `scripts/demo.sh clean --only gradle-cache` | Chỉ dọn Gradle, dù nó thuộc nhóm REBUILD |
+| `scripts/demo.sh clean --only firefox-cache` | Bị bỏ qua, vì Firefox được giả vờ là đang chạy |
+| Chọn cả hai mục uv | Chỉ một lệnh chạy, có dòng `Covers: uv unused cache entries` |
+| `scripts/demo.sh scan --json` | Dữ liệu JSON |
+
+## Vì sao không đụng tới dữ liệu thật
+
+- Home giả là một thư mục cố định trong dự án. Bản dùng thử không lấy home từ biến `HOME`, và từ chối chạy nếu thư mục đó là liên kết dẫn ra ngoài.
+- `uv`, `npm`, `pip3`, `pnpm` và `go` ở đây là script giả. Mỗi script chỉ xoá đúng vài file giả, ghi bằng đường dẫn đầy đủ.
+- `clean` luôn xoá thẳng, vì macOS sẽ đưa file vào Thùng rác **thật** của tài khoản, dù home là giả.
+- Đây là bản debug, và bản debug từ chối dọn trong home thật của tài khoản.
+
+## Bản dùng thử không cho biết
+
+- **Từng luật có an toàn với ứng dụng thật không.** Mọi luật được mở khoá chỉ để dùng thử. Bản chính thức vẫn khoá luật cho tới khi được thử xoá trên máy ảo.
+- **Thùng rác.** Bản chính thức mặc định đưa file vào Thùng rác, trừ các mục do lệnh của công cụ tự dọn.
+- **Tốc độ.** Home giả chỉ có hơn 20 file.
+
+Bộ dữ liệu giả chiếm khoảng 180 MB. Xoá thư mục `target/demo` là gỡ hết.
