@@ -28,6 +28,8 @@ impl Prechecks for MacPrechecks {
     fn passes(&self, precheck: Precheck) -> Result<bool, PortError> {
         match precheck {
             Precheck::UvLinkModeNotSymlink => self.uv_links_are_safe(),
+            // Nothing looks for them yet, and not knowing counts as failed.
+            Precheck::NoGoFuzzInputs => Ok(false),
         }
     }
 }

@@ -284,6 +284,36 @@ Source                https://example.com/uv
     }
 
     #[test]
+    fn explains_when_the_go_build_cache_may_be_cleaned() {
+        let text = r#"
+id = "go-build-cache"
+os = "macos"
+tier = "safe"
+action.command = { program = "go", args = ["clean", "-cache"], partial = false }
+location.ask = { program = "go", args = ["env", "GOCACHE"] }
+
+[safety]
+running = ["go"]
+precheck = "no-go-fuzz-inputs"
+
+[text]
+name = "Go build cache"
+recreated_by = "Go fills it again"
+cost = "Slower builds"
+
+[evidence]
+source = "https://example.com/go"
+verified = "pending"
+"#;
+        let rules = vec![rule::parse("go-build-cache", text).unwrap()];
+
+        let printed = Fake::new().run(rules, &["explain", "go-build-cache"]);
+
+        let line = "Only when             Go's fuzzing inputs are not in the cache\n";
+        assert!(printed.contains(line), "{printed}");
+    }
+
+    #[test]
     fn names_the_home_that_cannot_be_used() {
         let fake = Fake::new();
         fake.file("plain", 1);

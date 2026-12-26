@@ -87,6 +87,7 @@ fn hold_message(hold: &Hold, item: &Item, rules: &[Rule]) -> String {
 fn precheck_message(check: Precheck) -> &'static str {
     match check {
         Precheck::UvLinkModeNotSymlink => "skipped: uv may be set to link packages into its cache",
+        Precheck::NoGoFuzzInputs => "skipped: it holds fuzzing inputs, which Go keeps",
     }
 }
 

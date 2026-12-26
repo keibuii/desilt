@@ -73,6 +73,7 @@ fn cleaned_by(action: &Action) -> String {
 fn checks(rule: &Rule) -> Vec<(&'static str, String)> {
     let precheck = rule.safety.precheck.map(|check| match check {
         Precheck::UvLinkModeNotSymlink => "uv is not set to link packages into its cache",
+        Precheck::NoGoFuzzInputs => "Go's fuzzing inputs are not in the cache",
     });
     let git = rule.safety.allow_git.as_ref();
     let precheck = precheck.map(|check| ("Only when", check.to_owned()));

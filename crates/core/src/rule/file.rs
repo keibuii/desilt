@@ -80,6 +80,7 @@ struct RawSafety {
 )]
 enum RawPrecheck {
     UvLinkModeNotSymlink,
+    NoGoFuzzInputs,
 }
 
 #[derive(Deserialize)]
@@ -187,6 +188,7 @@ fn read_safety(raw: RawSafety) -> Result<Safety, RuleError> {
         allow_git: require_text_if_present("safety.allow_git", raw.allow_git)?,
         precheck: raw.precheck.map(|check| match check {
             RawPrecheck::UvLinkModeNotSymlink => Precheck::UvLinkModeNotSymlink,
+            RawPrecheck::NoGoFuzzInputs => Precheck::NoGoFuzzInputs,
         }),
     })
 }

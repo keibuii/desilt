@@ -33,20 +33,34 @@ pub(super) fn check_identity(folder: &str, id: &str, os: &str) -> Result<(), Rul
     Ok(())
 }
 
-fn find_tool(field: &'static str, program: &str) -> Result<OwnerTool, RuleError> {
-    let tool = OWNER_TOOLS.into_iter().find(|tool| tool.program == program);
-    tool.ok_or_else(|| {
-        let programs = OWNER_TOOLS.map(|tool| tool.program).join(", ");
-        let reason = format!(
-            "is {program:?}, but only these may run: {programs}. A new tool has to be added to \
-             `OWNER_TOOLS` in code"
-        );
-        refuse(field, reason)
-    })
+/// Every entry of [`OWNER_TOOLS`] for `program`, at least one.
+fn find_tools(field: &'static str, program: &str) -> Result<Vec<OwnerTool>, RuleError> {
+    let entries = OWNER_TOOLS.into_iter();
+    let found: Vec<OwnerTool> = entries.filter(|tool| tool.program == program).collect();
+    if !found.is_empty() {
+        return Ok(found);
+    }
+    let reason = format!(
+        "is {program:?}, but only these may run: {}. A new tool has to be added to \
+         `OWNER_TOOLS` in code",
+        program_names()
+    );
+    Err(refuse(field, reason))
 }
 
-/// Accepts only the arguments that `allowed` picks from the tool's entry in [`OWNER_TOOLS`].
-/// `fields` names the program and the arguments, for the error message.
+/// Each program of [`OWNER_TOOLS`] once, in the order of the table.
+fn program_names() -> String {
+    let mut names: Vec<&str> = Vec::new();
+    for tool in OWNER_TOOLS {
+        if !names.contains(&tool.program) {
+            names.push(tool.program);
+        }
+    }
+    names.join(", ")
+}
+
+/// Accepts only arguments that `allowed` picks from one of the program's entries in
+/// [`OWNER_TOOLS`]. `fields` names the program and the arguments, for the error message.
 pub(super) fn check_command(
     fields: [&'static str; 2],
     program: String,
@@ -54,13 +68,40 @@ pub(super) fn check_command(
     allowed: fn(&OwnerTool) -> &'static [&'static str],
 ) -> Result<OwnerCommand, RuleError> {
     let [program_field, args_field] = fields;
-    let tool = find_tool(program_field, &program)?;
-    let expected = allowed(&tool);
-    if args != expected {
-        let reason = format!("is {args:?}, but for {program} it must be {expected:?}");
+    let entries = find_tools(program_field, &program)?;
+    if !entries.iter().any(|tool| args == allowed(tool)) {
+        let expected: Vec<String> = entries
+            .iter()
+            .map(|tool| format!("{:?}", allowed(tool)))
+            .collect();
+        let expected = expected.join(" or ");
+        let reason = format!("is {args:?}, but for {program} it must be {expected}");
         return Err(refuse(args_field, reason));
     }
     Ok(OwnerCommand { program, args })
+}
+
+/// The entry that has both the arguments that ask and those that clean. Each was found in some
+/// entry of the program, which does not say that they are the same one.
+fn matched_tool(ask: &OwnerCommand, clean: &OwnerCommand) -> Result<OwnerTool, RuleError> {
+    let entries = find_tools("location.ask.program", &ask.program)?;
+    let mut matching = entries.iter();
+    if let Some(tool) = matching.find(|tool| ask.args == tool.ask && clean.args == tool.clean) {
+        return Ok(*tool);
+    }
+    let pairs: Vec<String> = entries
+        .iter()
+        .map(|tool| format!("{:?} with {:?}", tool.ask, tool.clean))
+        .collect();
+    let reason = format!(
+        "is {:?}, which does not belong with `location.ask.args` {:?}; for {} these go \
+         together: {}",
+        clean.args,
+        ask.args,
+        ask.program,
+        pairs.join(", or ")
+    );
+    Err(refuse("action.command.args", reason))
 }
 
 /// The tool that reports a folder is the one that cleans it, and fixed paths go to the Trash.
@@ -96,8 +137,14 @@ pub(super) fn check_tool_facts(
     precheck: Option<Precheck>,
 ) -> Result<(), RuleError> {
     match (location, action) {
-        (Location::Ask { command, subdir }, Action::Command { partial, .. }) => {
-            let tool = find_tool("location.ask.program", &command.program)?;
+        (
+            Location::Ask { command, subdir },
+            Action::Command {
+                command: clean,
+                partial,
+            },
+        ) => {
+            let tool = matched_tool(command, clean)?;
             check_precheck(tool.precheck, precheck)?;
             check_subdir(tool.subdir, subdir.as_deref())?;
             check_partial(tool.partial, *partial)
@@ -145,6 +192,7 @@ fn check_partial(required: bool, declared: bool) -> Result<(), RuleError> {
 fn spell_precheck(check: Precheck) -> &'static str {
     match check {
         Precheck::UvLinkModeNotSymlink => "uv-link-mode-not-symlink",
+        Precheck::NoGoFuzzInputs => "no-go-fuzz-inputs",
     }
 }
 
@@ -284,10 +332,12 @@ mod tests {
         );
         assert_refused(COMMAND, "location.ask.program", &[ask]);
         assert_refused(COMMAND, "action.command.program", &[clean]);
-        assert!(refusal(COMMAND, ask.0, ask.1).contains("uv, npm, pip3, pnpm"));
+        assert!(refusal(COMMAND, ask.0, ask.1).contains("uv, npm, pip3, pnpm, go. "));
     }
 
     const UV_PRECHECK: &str = "precheck = \"uv-link-mode-not-symlink\"\n";
+
+    const GO_PRECHECK: &str = "precheck = \"no-go-fuzz-inputs\"\n";
 
     const NPM_SUBDIR: &str = ", subdir = \"_cacache\"";
 
@@ -316,6 +366,10 @@ mod tests {
                 let rule = changed(&rule, NPM_SUBDIR, "");
                 changed(&rule, "partial = false", "partial = true")
             }
+            "go" if ask.contains("GOCACHE") => {
+                let rule = changed(&rule, NPM_SUBDIR, "");
+                changed(&rule, "[safety]\n", &format!("[safety]\n{GO_PRECHECK}"))
+            }
             _ => changed(&rule, NPM_SUBDIR, ""),
         }
     }
@@ -327,6 +381,8 @@ mod tests {
             ("npm", "config get cache", "cache clean --force"),
             ("pip3", "cache dir", "cache purge"),
             ("pnpm", "store path", "store prune"),
+            ("go", "env GOCACHE", "clean -cache"),
+            ("go", "env GOMODCACHE", "clean -modcache"),
         ];
         for (program, ask, clean) in tools {
             let rule = command_rule(program, ask, clean);
@@ -390,6 +446,20 @@ mod tests {
             ("npm", clean, clean, "location.ask.args"),
             ("npm", ask, ask, "action.command.args"),
             ("npm", clean, ask, "location.ask.args"),
+            (
+                "go",
+                "env GOCACHE",
+                "clean -cache -modcache",
+                "action.command.args",
+            ),
+            (
+                "go",
+                "env GOCACHE",
+                "clean -fuzzcache",
+                "action.command.args",
+            ),
+            ("go", "env GOCACHE", "clean", "action.command.args"),
+            ("go", "env GOPATH", "clean -cache", "location.ask.args"),
         ];
         for (program, ask, clean, field) in cases {
             let outcome = parse("npm-cache", &command_rule(program, ask, clean));
@@ -407,6 +477,44 @@ mod tests {
         );
         let ask = refusal(COMMAND, "\"get\", ", "");
         assert!(ask.contains("[\"config\", \"get\", \"cache\"]"), "{ask}");
+    }
+
+    #[test]
+    fn lists_what_is_allowed_for_a_program_with_several_entries() {
+        let rule = command_rule("go", "env GOMODCACHE", "clean -testcache");
+        let message = parse("npm-cache", &rule).unwrap_err().to_string();
+        let allowed = "[\"clean\", \"-cache\"] or [\"clean\", \"-modcache\"]";
+        assert!(message.contains(allowed), "{message}");
+    }
+
+    #[test]
+    fn rejects_an_ask_and_a_clean_of_different_entries() {
+        let pairs = [
+            ("env GOCACHE", "clean -modcache"),
+            ("env GOMODCACHE", "clean -cache"),
+        ];
+        for (ask, clean) in pairs {
+            let rule = command_rule("go", ask, clean);
+            let message = parse("npm-cache", &rule).expect_err(clean).to_string();
+            assert!(message.contains("`action.command.args`"), "{message}");
+            assert!(message.contains("does not belong with"), "{message}");
+        }
+    }
+
+    #[test]
+    fn only_the_go_build_cache_declares_the_fuzz_precheck() {
+        let build = command_rule("go", "env GOCACHE", "clean -cache");
+        let rule = parse("npm-cache", &build).unwrap();
+        assert_eq!(rule.safety.precheck, Some(Precheck::NoGoFuzzInputs));
+        let without = changed(&build, GO_PRECHECK, "");
+        let message = parse("npm-cache", &without).unwrap_err().to_string();
+        let line = "add `precheck = \"no-go-fuzz-inputs\"`";
+        assert!(message.contains(line), "{message}");
+
+        let modules = command_rule("go", "env GOMODCACHE", "clean -modcache");
+        let with = changed(&modules, "[safety]\n", &format!("[safety]\n{GO_PRECHECK}"));
+        let message = parse("npm-cache", &with).unwrap_err().to_string();
+        assert!(message.contains("safety.precheck"), "{message}");
     }
 
     #[test]
