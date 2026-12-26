@@ -18,20 +18,21 @@ use crate::tools::{Question, Tools};
 
 /// How long Git may take to answer one question.
 const LIMIT: Duration = Duration::from_secs(10);
+/// The longest answer to [`IN_WORK_TREE`] that is read.
+const ANSWER_LIMIT: usize = 1024;
 /// The longest list of tracked files that is read.
 const LIST_LIMIT: usize = 256 << 20;
-/// What both questions of section 4.3 of the design begin with, after `-C <repository>`.
-/// `core.fsmonitor` may name any program in the settings of a repository, which Git would run.
-/// The pathspecs are literal, so that `*` or `[` in a name is no pattern.
-const LS_FILES: &[&str] = &[
-    "--literal-pathspecs",
-    "-c",
-    "core.fsmonitor=false",
-    "ls-files",
-    "-z",
-];
+/// What every question begins with, after `-C <repository>`. `core.fsmonitor` may name any
+/// program in the settings of a repository, which Git would run. The pathspecs are literal, so
+/// that `*` or `[` in a name is no pattern.
+const COMMON: &[&str] = &["--literal-pathspecs", "-c", "core.fsmonitor=false"];
+/// Is the repository folder in the work tree? `core.worktree` can set the work tree to a folder
+/// inside it, and then what Git tracks is listed by paths from there.
+const IN_WORK_TREE: &[&str] = &["rev-parse", "--is-inside-work-tree"];
 /// Which files in the folders that follow are neither tracked nor ignored?
 const UNTRACKED: &[&str] = &[
+    "ls-files",
+    "-z",
     "--others",
     "--exclude-standard",
     "--directory",
@@ -40,7 +41,7 @@ const UNTRACKED: &[&str] = &[
 ];
 /// Which files are tracked, in the whole repository? Git is not asked about the folders, as it
 /// compares paths byte by byte: see [`tracked`].
-const TRACKED: &[&str] = &["--cached"];
+const TRACKED: &[&str] = &["ls-files", "-z", "--cached"];
 /// Git takes no lock to refresh its index, and does not fetch what a partial clone lacks, which
 /// would run programs that the settings of the repository name.
 const VARIABLES: &[(&str, &str)] = &[("GIT_OPTIONAL_LOCKS", "0"), ("GIT_NO_LAZY_FETCH", "1")];
@@ -80,6 +81,12 @@ impl Git for MacGit {
             without: &without,
             with: &with,
         };
+        let args = arguments(repository, IN_WORK_TREE);
+        let inside = self.tools.read_all(&question(&args), LIMIT, ANSWER_LIMIT)?;
+        if inside != b"true\n" {
+            let text = "Git does not take the repository folder to be in its work tree";
+            return Err(PortError::Other(text.to_owned()));
+        }
         let mut args = arguments(repository, UNTRACKED);
         args.extend(folders.iter().map(OsString::from));
         if self.tools.prints_anything(&question(&args), LIMIT)? {
@@ -94,7 +101,7 @@ impl Git for MacGit {
 /// The arguments of one question about `repository`.
 fn arguments(repository: &Path, question: &[&str]) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec!["-C".into(), repository.into()];
-    args.extend(LS_FILES.iter().chain(question).map(OsString::from));
+    args.extend(COMMON.iter().chain(question).map(OsString::from));
     args
 }
 
@@ -555,6 +562,44 @@ mod tests {
         assert!(fixture.sees(&repository, &[target]));
     }
 
+    /// A repository `p` whose work tree is `work_tree`, seen from its `.git`, with a committed
+    /// file in the ignored folder `folder` of `p`.
+    fn with_work_tree(fixture: &Fixture, work_tree: &str, folder: &str) -> (PathBuf, PathBuf) {
+        let repository = fixture.repository("p", "");
+        fixture.run(&repository, &["config", "core.worktree", work_tree]);
+        let folder = repository.join(folder);
+        write(&folder.parent().unwrap().join(".gitignore"), "dist/\n");
+        let kept = folder.join("kept");
+        write(&kept, "mine");
+        fixture.run(&repository, &["add", "-f", kept.to_str().unwrap()]);
+        fixture.run(&repository, &["commit", "-qm", "kept"]);
+        (repository, folder)
+    }
+
+    /// Git then prints the paths of what it tracks from the work tree, not from the repository.
+    #[test]
+    fn fails_when_the_work_tree_is_inside_the_repository_folder() {
+        let fixture = Fixture::new();
+        fs::create_dir_all(fixture.root.join("p/app")).unwrap();
+        let (repository, dist) = with_work_tree(&fixture, "../app", "app/dist");
+
+        let answer = fixture.git().sees_any(&repository, &[dist]);
+
+        assert!(matches!(answer, Err(PortError::Other(_))), "{answer:?}");
+    }
+
+    #[test]
+    fn answers_for_a_work_tree_further_up() {
+        let fixture = Fixture::new();
+        // Seen from `p/.git`, the folder that `p` is in.
+        let (repository, dist) = with_work_tree(&fixture, "../..", "dist");
+        let empty = repository.join("target");
+        fs::create_dir(&empty).unwrap();
+
+        assert!(fixture.sees(&repository, &[dist]));
+        assert!(!fixture.sees(&repository, &[empty]));
+    }
+
     /// Names the repository for the run of this test that asks with `GIT_DIR` set.
     const ASKED: &str = "DC_TEST_REPOSITORY";
 
@@ -642,7 +687,17 @@ mod tests {
         answered(&fixture, (&repository, &[target]), body)
     }
 
+    /// As [`scripted`], for a `git` that says first that the repository is in its work tree.
     fn answered(
+        fixture: &Fixture,
+        asked: (&Path, &[PathBuf]),
+        body: &str,
+    ) -> Result<bool, PortError> {
+        let inside = r#"case "$*" in *rev-parse*) echo true; exit 0 ;; esac"#;
+        scripted(fixture, asked, &format!("{inside}\n{body}"))
+    }
+
+    fn scripted(
         fixture: &Fixture,
         (repository, folders): (&Path, &[PathBuf]),
         body: &str,
@@ -668,7 +723,8 @@ mod tests {
         let folders = [repository.join("a"), repository.join("b c")];
         folders.iter().for_each(|one| fs::create_dir(one).unwrap());
         let (r, root) = (repository.display(), fixture.root.display());
-        let asked = format!("-C {r} --literal-pathspecs -c core.fsmonitor=false ls-files -z");
+        let common = format!("-C {r} --literal-pathspecs -c core.fsmonitor=false");
+        let asked = format!("{common} ls-files -z");
         let others = format!(
             "{asked} --others --exclude-standard --directory --no-empty-directory -- \
              {r}/a {r}/b c"
@@ -677,13 +733,14 @@ mod tests {
             r#"[ "$GIT_OPTIONAL_LOCKS$GIT_NO_LAZY_FETCH" = 01 ] || exit 3
 [ "$GIT_CEILING_DIRECTORIES" = "{root}" ] || exit 3
 case "$*" in
+"{common} rev-parse --is-inside-work-tree") [ "$#" = 7 ] && echo true ;;
 "{others}") [ "$#" = 14 ] || exit 3 ;;
 "{asked} --cached") [ "$#" = 8 ] && printf 'b c/kept\\0' ;;
 *) exit 3 ;;
 esac"#
         );
 
-        assert_eq!(answered(&fixture, (&repository, &folders), &body), Ok(true));
+        assert_eq!(scripted(&fixture, (&repository, &folders), &body), Ok(true));
     }
 
     /// Answers the first question with nothing, and the second as `cached` says.
@@ -700,6 +757,36 @@ esac"#
             assert!(
                 matches!(answer, Err(PortError::Other(_))),
                 "{cached}: {answer:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn asks_nothing_more_unless_git_says_it_is_in_the_work_tree() {
+        let fixture = Fixture::new();
+        let (repository, target) = with_target(&fixture);
+        let says = |first: &str| {
+            let body = format!(r#"case "$*" in *rev-parse*) {first} ;; *) echo seen ;; esac"#);
+            scripted(
+                &fixture,
+                (&repository, std::slice::from_ref(&target)),
+                &body,
+            )
+        };
+
+        assert_eq!(says("echo true"), Ok(true));
+        let others = [
+            "echo false",
+            "true",
+            "echo truely",
+            "printf 'true\\ntrue\\n'",
+            "echo true; exit 3",
+        ];
+        for first in others {
+            let answer = says(first);
+            assert!(
+                matches!(answer, Err(PortError::Other(_))),
+                "{first}: {answer:?}"
             );
         }
     }
