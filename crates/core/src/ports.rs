@@ -1,11 +1,14 @@
 //! What the use cases need from the system. `platform` implements these, tests fake them.
 //!
-//! Every port here only reads.
+//! The ports come in two bundles: [`ReadPorts`] cannot change anything, and [`WritePorts`] is
+//! only handed to [`crate::clean::execute`].
 
 use std::path::{Path, PathBuf};
 
-use crate::guard::{ApprovedPath, PathFacts};
-use crate::rule::{Location, Precheck};
+use crate::clean::Outcome;
+use crate::guard::{ApprovedPath, ClearedPath, PathFacts};
+use crate::plan::Step;
+use crate::rule::{Location, OwnerCommand, Precheck};
 use crate::usage::{Bytes, Usage};
 
 /// Why a port could not answer.
@@ -89,7 +92,55 @@ pub trait Prechecks {
     fn passes(&self, precheck: Precheck) -> Result<bool, PortError>;
 }
 
-/// Every port that only reads.
+/// Removes what is in a folder. Each call uses up one clearance.
+pub trait Remover {
+    /// Moves it to the Trash.
+    fn trash_contents(&self, target: ClearedPath) -> Result<(), PortError>;
+    /// Deletes it for good.
+    fn delete_contents(&self, target: ClearedPath) -> Result<(), PortError>;
+}
+
+/// Lets a tool clean its own cache.
+pub trait ToolRunner {
+    /// Runs the command, which cleans the folder of `target`.
+    fn run(&self, command: &OwnerCommand, target: ClearedPath) -> Result<(), PortError>;
+}
+
+/// Keeps the log of removals.
+pub trait Journal {
+    /// Writes down what is about to be removed. Nothing is removed when this fails.
+    fn started(&self, step: &Step) -> Result<(), PortError>;
+    /// Writes down how it ended. A failure here cannot undo anything, so none is returned.
+    fn finished(&self, outcome: &Outcome);
+}
+
+/// Every port that changes the disk.
+pub struct WritePorts<'a> {
+    pub remover: &'a dyn Remover,
+    pub tools: &'a dyn ToolRunner,
+    pub journal: &'a dyn Journal,
+}
+
+/// Every port that only reads. `scan` and `--dry-run` get nothing else, so they have no way to
+/// remove anything:
+///
+/// ```compile_fail
+/// use desilt_core::guard::ClearedPath;
+/// use desilt_core::ports::{ReadPorts, Remover};
+/// fn remove(ports: &ReadPorts<'_>, cleared: ClearedPath) {
+///     let _ = ports.remover.delete_contents(cleared);
+/// }
+/// ```
+///
+/// Only the type of the ports differs from this, which compiles:
+///
+/// ```
+/// use desilt_core::guard::ClearedPath;
+/// use desilt_core::ports::{Remover, WritePorts};
+/// fn remove(ports: &WritePorts<'_>, cleared: ClearedPath) {
+///     let _ = ports.remover.delete_contents(cleared);
+/// }
+/// ```
 #[derive(Clone, Copy)]
 pub struct ReadPorts<'a> {
     pub paths: &'a dyn PathInspector,

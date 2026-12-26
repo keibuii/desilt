@@ -4,7 +4,9 @@
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
 mod checks;
+pub mod clean;
 pub mod guard;
+pub mod plan;
 pub mod ports;
 pub mod rule;
 pub mod survey;

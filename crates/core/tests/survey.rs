@@ -1,5 +1,6 @@
 //! The survey against fake ports.
 
+#[expect(dead_code, reason = "the fakes for cleaning are not used here")]
 mod support;
 
 use std::collections::BTreeMap;

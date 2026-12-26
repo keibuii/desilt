@@ -2,18 +2,21 @@
 //!
 //! Every call is recorded, so that a test can show that something was not measured, and a call
 //! that was not prepared panics. [`Fakes::new`] and [`Fakes::locates`] prepare the answers of an
-//! idle Mac.
+//! idle Mac. The ports that write are fakes too, and record into the same list, so that the
+//! order of all calls can be compared.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use desilt_core::guard::{ApprovedPath, FileIdentity, PathFacts, Policy};
+use desilt_core::clean::{Outcome, Status};
+use desilt_core::guard::{ApprovedPath, ClearedPath, FileIdentity, PathFacts, Policy};
+use desilt_core::plan::Step;
 use desilt_core::ports::{
-    CacheLocator, DiskSpace, DisplaySize, Measurement, PathInspector, PortError, Prechecks,
-    ReadPorts, RunningApps, UsageMeter,
+    CacheLocator, DiskSpace, DisplaySize, Journal, Measurement, PathInspector, PortError,
+    Prechecks, ReadPorts, Remover, RunningApps, ToolRunner, UsageMeter, WritePorts,
 };
-use desilt_core::rule::{self, Location, Precheck, Rule, Verified};
+use desilt_core::rule::{self, Location, OwnerCommand, Precheck, Rule, Verified};
 use desilt_core::usage::{Bytes, FileRecord, Usage};
 
 const HOME: &str = "/Users/u";
@@ -136,6 +139,11 @@ pub enum Call {
     Passes(Precheck),
     HasSnapshots,
     Available,
+    Started(PathBuf),
+    Trash(PathBuf),
+    Delete(PathBuf),
+    Run(OwnerCommand, PathBuf),
+    Finished(PathBuf, Status),
 }
 
 type Answers<T> = HashMap<PathBuf, Result<T, PortError>>;
@@ -159,6 +167,10 @@ pub struct System {
     pub precheck: Option<Result<bool, PortError>>,
     pub snapshots: Option<Result<bool, PortError>>,
     pub available: Option<Result<Bytes, PortError>>,
+    /// Whether the start of a step can be written to the log.
+    pub log: Result<(), PortError>,
+    /// The folders whose removal fails, by path.
+    pub stuck: HashMap<PathBuf, PortError>,
 }
 
 pub struct Fakes {
@@ -183,6 +195,8 @@ impl Fakes {
                 precheck: None,
                 snapshots: Some(Ok(false)),
                 available: None,
+                log: Ok(()),
+                stuck: HashMap::new(),
             },
             locations: Vec::new(),
             calls: RefCell::default(),
@@ -201,6 +215,12 @@ impl Fakes {
         self.locations.push((rule.location.clone(), answer));
         let names = rule.safety.running.clone();
         self.system.running.entry(names).or_insert(Ok(false));
+    }
+
+    /// Replaces the answer for the cache of this rule.
+    pub fn relocates(&mut self, rule: &Rule, answer: Result<Vec<PathBuf>, PortError>) {
+        self.locations.retain(|(known, _)| known != &rule.location);
+        self.locates(rule, answer);
     }
 
     pub fn answers_running(&mut self, rule: &Rule, answer: Result<bool, PortError>) {
@@ -229,6 +249,19 @@ impl Fakes {
         }
     }
 
+    pub fn write(&self) -> WritePorts<'_> {
+        WritePorts {
+            remover: self,
+            tools: self,
+            journal: self,
+        }
+    }
+
+    /// Forgets the calls made so far, such as those of the survey.
+    pub fn forget_calls(&self) {
+        self.calls.borrow_mut().clear();
+    }
+
     pub fn calls(&self) -> Vec<Call> {
         self.calls.borrow().clone()
     }
@@ -244,6 +277,11 @@ impl Fakes {
 
     fn record(&self, call: Call) {
         self.calls.borrow_mut().push(call);
+    }
+
+    fn remove(&self, call: Call, path: &Path) -> Result<(), PortError> {
+        self.record(call);
+        self.system.stuck.get(path).cloned().map_or(Ok(()), Err)
     }
 }
 
@@ -329,5 +367,36 @@ impl Prechecks for Fakes {
             panic!("unexpected precheck {precheck:?}");
         };
         answer.clone()
+    }
+}
+
+impl Remover for Fakes {
+    fn trash_contents(&self, target: ClearedPath) -> Result<(), PortError> {
+        let path = target.as_path();
+        self.remove(Call::Trash(path.to_owned()), path)
+    }
+
+    fn delete_contents(&self, target: ClearedPath) -> Result<(), PortError> {
+        let path = target.as_path();
+        self.remove(Call::Delete(path.to_owned()), path)
+    }
+}
+
+impl ToolRunner for Fakes {
+    fn run(&self, command: &OwnerCommand, target: ClearedPath) -> Result<(), PortError> {
+        let path = target.as_path();
+        self.remove(Call::Run(command.clone(), path.to_owned()), path)
+    }
+}
+
+impl Journal for Fakes {
+    fn started(&self, step: &Step) -> Result<(), PortError> {
+        self.record(Call::Started(step.target.as_path().to_owned()));
+        self.system.log.clone()
+    }
+
+    fn finished(&self, outcome: &Outcome) {
+        let path = outcome.target.as_path().to_owned();
+        self.record(Call::Finished(path, outcome.status.clone()));
     }
 }
