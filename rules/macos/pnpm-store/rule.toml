@@ -6,11 +6,12 @@ location.ask = { program = "pnpm", args = ["store", "path"] }
 
 [safety]
 running = ["pnpm", "pn", "pnpx", "pnx"]
+precheck = "pnpm-12.23-or-later"
 
 [text]
 name = "pnpm package store"
 recreated_by = "pnpm downloads a removed package again when a project needs it"
-cost = "Needs pnpm 12 or later. What nothing uses any more is removed. So are pnpm's list of known packages and pnpm versions that were not used lately. All of it is downloaded again when needed, which takes a network connection"
+cost = "Needs pnpm 12.23 or later. What nothing uses any more is removed. So are pnpm's list of known packages and pnpm versions that were not used since the last time this was cleaned. All of it is downloaded again when needed, which takes a network connection. A project with links into this store (pnpm's global virtual store) needs `pnpm install` again if it was moved, or if its disk is not connected while this is cleaned"
 
 [evidence]
 source = "https://pnpm.io/cli/store"

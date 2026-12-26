@@ -81,6 +81,8 @@ struct RawSafety {
 enum RawPrecheck {
     UvLinkModeNotSymlink,
     NoGoFuzzInputs,
+    #[serde(rename = "pnpm-12.23-or-later")]
+    Pnpm12_23OrLater,
 }
 
 #[derive(Deserialize)]
@@ -189,6 +191,7 @@ fn read_safety(raw: RawSafety) -> Result<Safety, RuleError> {
         precheck: raw.precheck.map(|check| match check {
             RawPrecheck::UvLinkModeNotSymlink => Precheck::UvLinkModeNotSymlink,
             RawPrecheck::NoGoFuzzInputs => Precheck::NoGoFuzzInputs,
+            RawPrecheck::Pnpm12_23OrLater => Precheck::Pnpm12_23OrLater,
         }),
     })
 }

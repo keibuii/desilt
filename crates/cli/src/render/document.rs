@@ -265,6 +265,11 @@ verified = "pending"
                 "precheck_failed",
             ),
             (
+                Hold::PrecheckFailed(Precheck::Pnpm12_23OrLater),
+                "skipped: it needs pnpm 12.23 or later",
+                "precheck_failed",
+            ),
+            (
                 Hold::NotVerified,
                 "shown only: removing it has not been tested yet",
                 "not_verified",

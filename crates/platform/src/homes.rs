@@ -60,6 +60,7 @@ location.ask = { program = "pnpm", args = ["store", "path"] }
 
 [safety]
 running = ["pnpm"]
+precheck = "pnpm-12.23-or-later"
 
 [text]
 name = "pnpm store"
@@ -131,14 +132,15 @@ impl Home {
     }
 }
 
-/// Says its folder when asked with `question` among the first two arguments, and else
-/// leaves a mark in home. It names both by their full paths, never through `HOME`.
+/// Says its folder when asked with `question` among the first two arguments, and its version,
+/// and else leaves a mark in home. It names both by their full paths, never through `HOME`.
 fn fake_tool(fakes: &Fakes, name: &str, question: &str, folder: &str) {
     let home: &Path = &fakes.home;
     let folder = home.join(folder);
     let mark = home.join(format!("{name}-cleaned"));
     let body = format!(
-        "case \"$1 $2\" in\n*{question}*) echo '{}' ;;\n*) echo \"$@\" > '{}' ;;\nesac",
+        "case \"$1 $2\" in\n*{question}*) echo '{}' ;;\n*--version*) echo 12.23.0 ;;\n\
+         *) echo \"$@\" > '{}' ;;\nesac",
         folder.display(),
         mark.display()
     );

@@ -193,6 +193,7 @@ fn spell_precheck(check: Precheck) -> &'static str {
     match check {
         Precheck::UvLinkModeNotSymlink => "uv-link-mode-not-symlink",
         Precheck::NoGoFuzzInputs => "no-go-fuzz-inputs",
+        Precheck::Pnpm12_23OrLater => "pnpm-12.23-or-later",
     }
 }
 
@@ -339,6 +340,8 @@ mod tests {
 
     const GO_PRECHECK: &str = "precheck = \"no-go-fuzz-inputs\"\n";
 
+    const PNPM_PRECHECK: &str = "precheck = \"pnpm-12.23-or-later\"\n";
+
     const NPM_SUBDIR: &str = ", subdir = \"_cacache\"";
 
     fn command_rule(program: &str, ask: &str, clean: &str) -> String {
@@ -368,6 +371,7 @@ mod tests {
             }
             "pnpm" => {
                 let rule = changed(&rule, NPM_SUBDIR, "");
+                let rule = changed(&rule, "[safety]\n", &format!("[safety]\n{PNPM_PRECHECK}"));
                 changed(&rule, "partial = false", "partial = true")
             }
             "go" if ask.contains("GOCACHE") => {
@@ -524,22 +528,30 @@ mod tests {
 
     #[test]
     fn a_command_rule_declares_the_precheck_of_its_tool() {
-        for clean in ["cache clean", "cache prune"] {
-            let uv = command_rule("uv", "cache dir", clean);
-            let rule = parse("npm-cache", &uv).unwrap();
-            assert_eq!(rule.safety.precheck, Some(Precheck::UvLinkModeNotSymlink));
+        let uv = Precheck::UvLinkModeNotSymlink;
+        let pnpm = Precheck::Pnpm12_23OrLater;
+        for (program, ask, clean, line, check) in [
+            ("uv", "cache dir", "cache clean", UV_PRECHECK, uv),
+            ("uv", "cache dir", "cache prune", UV_PRECHECK, uv),
+            ("pnpm", "store path", "store prune", PNPM_PRECHECK, pnpm),
+        ] {
+            let text = command_rule(program, ask, clean);
+            let rule = parse("npm-cache", &text).unwrap();
+            assert_eq!(rule.safety.precheck, Some(check));
 
-            let without = changed(&uv, UV_PRECHECK, "");
-            let message = parse("npm-cache", &without).unwrap_err().to_string();
-            assert!(message.contains("safety.precheck"), "{message}");
-            let line = "add `precheck = \"uv-link-mode-not-symlink\"`";
-            assert!(message.contains(line), "{message}");
+            // That of another tool does not do in its place.
+            for to in ["", GO_PRECHECK] {
+                let outcome = parse("npm-cache", &changed(&text, line, to));
+                let message = outcome.expect_err(program).to_string();
+                assert!(message.contains("safety.precheck"), "{message}");
+                let add = format!("add `{}`", line.trim_end());
+                assert!(message.contains(&add), "{message}");
+            }
         }
 
         for (program, ask, clean) in [
             ("npm", "config get cache", "cache clean --force"),
             ("pip3", "cache dir", "cache purge"),
-            ("pnpm", "store path", "store prune"),
         ] {
             let rule = command_rule(program, ask, clean);
             let with = changed(&rule, "[safety]\n", &format!("[safety]\n{UV_PRECHECK}"));

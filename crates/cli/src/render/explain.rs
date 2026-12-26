@@ -74,6 +74,7 @@ fn checks(rule: &Rule) -> Vec<(&'static str, String)> {
     let precheck = rule.safety.precheck.map(|check| match check {
         Precheck::UvLinkModeNotSymlink => "uv is not set to link packages into its cache",
         Precheck::NoGoFuzzInputs => "Go's fuzzing inputs are not in the cache",
+        Precheck::Pnpm12_23OrLater => "pnpm is version 12.23 or later",
     });
     let git = rule.safety.allow_git.as_ref();
     let precheck = precheck.map(|check| ("Only when", check.to_owned()));

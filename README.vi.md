@@ -87,7 +87,7 @@ Nhóm **SAFE** tự quay lại và được chọn sẵn. Nhóm **REBUILD** có 
 | Cache build của Go | `go-build-cache` | SAFE | `go clean -cache` | Lần build và chạy test sau lâu hơn |
 | Gói npm đã tải | `npm-cache` | SAFE | `npm cache clean --force` | Lần cài sau phải tải lại |
 | Gói pip đã tải | `pip-cache` | SAFE | `pip3 cache purge` | Lần cài sau phải tải lại |
-| Kho gói của pnpm | `pnpm-store` | SAFE | `pnpm store prune` | Xoá phần không còn gì dùng, danh sách các gói mà pnpm đã biết, và các phiên bản pnpm lâu không dùng. Cần pnpm 12 trở lên |
+| Kho gói của pnpm | `pnpm-store` | SAFE | `pnpm store prune` | Xoá phần không còn gì dùng, danh sách các gói mà pnpm đã biết, và các phiên bản pnpm không được dùng kể từ lần dọn trước. Dự án có liên kết vào kho này (global virtual store của pnpm) phải chạy lại `pnpm install` nếu đã bị chuyển chỗ, hoặc nếu ổ đĩa chứa nó không được nối trong lúc dọn. Cần pnpm 12.23 trở lên |
 | Mã nguồn Git của Cargo | `cargo-git` | REBUILD | Thùng rác | Repo đã biến mất khỏi máy chủ thì không tải lại được |
 | Module Go đã tải | `go-module-cache` | REBUILD | `go clean -modcache` | Module đã biến mất khỏi máy chủ và proxy thì không tải lại được |
 | Cache của Gradle | `gradle-cache` | REBUILD | Thùng rác | Lần build sau của mọi dự án lâu hơn nhiều. Thư viện đã biến mất khỏi máy chủ thì không tải lại được |

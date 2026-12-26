@@ -74,6 +74,17 @@ impl Fake {
         fs::set_permissions(&path, Permissions::from_mode(0o755)).unwrap();
     }
 
+    /// A `pnpm` of this version, whose store is in home. It only notes what it is told to clean.
+    #[allow(dead_code, reason = "not every test program uses it")]
+    pub fn pnpm(&self, version: &str) {
+        self.file("Library/pnpm/store/v11/data", 1_000);
+        let body = format!(
+            "case \"$*\" in 'store path') echo \"$HOME/Library/pnpm/store/v11\";; \
+             --version) echo {version};; *) echo \"$*\" >> \"$HOME/told\";; esac"
+        );
+        self.tool("pnpm", &body);
+    }
+
     #[allow(dead_code, reason = "not every test program uses it")]
     /// What the program prints for these arguments and rules.
     pub fn run(&self, rules: Vec<Rule>, arguments: &[&str]) -> String {
@@ -120,6 +131,11 @@ pub fn text(bytes: &[u8]) -> &str {
 }
 
 pub fn parsed(id: &str, tier: &str, body: &str) -> Rule {
+    checked(id, tier, body, "")
+}
+
+/// Like [`parsed`], with a line about its precheck.
+fn checked(id: &str, tier: &str, body: &str, precheck: &str) -> Rule {
     let text = format!(
         r#"
 id = "{id}"
@@ -129,6 +145,7 @@ tier = "{tier}"
 
 [safety]
 running = ["{id}-app"]
+{precheck}
 
 [text]
 name = "The {id} cache"
@@ -153,7 +170,12 @@ pub fn trash_rule(id: &str, tier: &str) -> Rule {
 pub fn pnpm_rule() -> Rule {
     let body = r#"action.command = { program = "pnpm", args = ["store", "prune"], partial = true }
 location.ask = { program = "pnpm", args = ["store", "path"] }"#;
-    parsed("pnpm-store", "safe", body)
+    checked(
+        "pnpm-store",
+        "safe",
+        body,
+        "precheck = \"pnpm-12.23-or-later\"",
+    )
 }
 
 pub fn npm_rule() -> Rule {

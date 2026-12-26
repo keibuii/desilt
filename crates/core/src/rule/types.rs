@@ -60,7 +60,7 @@ pub const OWNER_TOOLS: [OwnerTool; 7] = [
         program: "pnpm",
         ask: &["store", "path"],
         clean: &["store", "prune"],
-        precheck: None,
+        precheck: Some(Precheck::Pnpm12_23OrLater),
         subdir: None,
         partial: true,
         folders: &["{home}/Library/pnpm"],
@@ -143,6 +143,10 @@ pub enum Precheck {
     /// `go clean -cache` keeps the fuzzing inputs, so a cache that holds some would free less
     /// than it was said to.
     NoGoFuzzInputs,
+    /// Until 12.23.0 `pnpm store prune` also removed files that projects still used, and that
+    /// version fixed the last such fault that pnpm's changelog names:
+    /// <https://github.com/pnpm/pnpm/releases/tag/v12.23.0>
+    Pnpm12_23OrLater,
 }
 
 /// Whether removing the cache has been tried for real.

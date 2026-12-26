@@ -105,7 +105,10 @@ mod demo {
     /// Reads as an empty settings file too.
     const OWN_TEXT: &str = "# Made up for the demo. No cleaning may remove this.\n";
 
-    /// A made-up tool: what it answers, and which files it removes.
+    /// What every made-up tool says to `--version`. Only pnpm is asked, as an old one is held.
+    const VERSION: &str = "12.23.0";
+
+    /// A made-up tool: the folders it names, and which files it removes.
     struct Tool {
         name: &'static str,
         answers: &'static [(&'static str, &'static str)],
@@ -211,7 +214,7 @@ mod demo {
         /// A script that names each file it removes by its whole path. It uses no variable, so
         /// it does the same to nothing else, whoever runs it and from wherever.
         fn make_tool(&self, tool: &Tool) -> io::Result<()> {
-            let mut script = "#!/bin/sh\ncase \"$*\" in\n".to_owned();
+            let mut script = format!("#!/bin/sh\ncase \"$*\" in\n--version) echo {VERSION} ;;\n");
             for (question, folder) in tool.answers {
                 let folder = quoted(&self.home.join(folder));
                 script += &format!("'{question}') echo {folder} ;;\n");

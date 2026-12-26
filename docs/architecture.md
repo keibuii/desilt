@@ -101,7 +101,7 @@ Giới hạn cần biết: trình biên dịch bảo đảm mọi lần xoá **c
 | `UsageMeter` | đọc | Các file bên trong chiếm bao nhiêu |
 | `RunningApps` | đọc | Ứng dụng có đang chạy không, có chương trình nào chạy từ trong một thư mục không |
 | `DiskSpace` | đọc | Ổ đĩa còn trống bao nhiêu, có snapshot không |
-| `Prechecks` | đọc | Cấu hình của công cụ có cho phép xoá an toàn không |
+| `Prechecks` | đọc | Cấu hình, dữ liệu và phiên bản của công cụ có cho phép xoá an toàn không |
 | `Remover` | ghi | Đưa vào Trash, hoặc xoá thẳng |
 | `ToolRunner` | ghi | Chạy lệnh chính chủ như `uv cache clean` |
 | `Journal` | ghi | Ghi log |

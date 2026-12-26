@@ -134,7 +134,7 @@ mod tests {
         }
 
         /// One script for each program, which answers by its arguments, because one program
-        /// may be asked about several caches.
+        /// may be asked about several caches. The version is one of pnpm, which is asked for it.
         fn add_tools(&self, rules: &[(Rule, Fixture)]) {
             let mut answers: BTreeMap<&str, String> = BTreeMap::new();
             let each = rules.iter();
@@ -143,6 +143,7 @@ mod tests {
             }
             for (program, answers) in answers {
                 let tool = self.bin.join(program);
+                let answers = answers + "--version) echo 12.23.0 ;;\n";
                 let script = format!("#!/bin/sh\ncase \"$*\" in\n{answers}*) exit 1 ;;\nesac\n");
                 fs::write(&tool, script).unwrap();
                 fs::set_permissions(&tool, Permissions::from_mode(0o755)).unwrap();

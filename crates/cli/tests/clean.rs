@@ -830,13 +830,30 @@ mod tests {
     #[test]
     fn names_what_is_counted_only_after_cleaning() {
         let fake = with_registry();
-        fake.file("Library/pnpm/store/v10/data", 1_000);
-        fake.tool("pnpm", "echo \"$HOME/Library/pnpm/store/v10\"");
+        fake.pnpm("12.23.0");
 
         let ran = unasked(&fake, vec![cargo_rule(), pnpm_rule()], &["--dry-run"]);
 
         ran.says("The pnpm-store cache: what it would free is known only after cleaning\n");
         ran.says("In all: would free at least 3 MB, not counting The pnpm-store cache\n");
+    }
+
+    #[test]
+    fn lets_only_a_new_enough_pnpm_clean() {
+        let arguments = ["--only", "pnpm-store", "--yes", "--permanent"];
+        let fake = Fake::new();
+        fake.pnpm("12.22.0");
+
+        let ran = unasked(&fake, vec![pnpm_rule()], &arguments);
+
+        ran.exits_with(3);
+        ran.says("Left alone: The pnpm-store cache: skipped: it needs pnpm 12.23 or later\n");
+        assert!(!is_there(&fake, "told"));
+
+        fake.pnpm("12.23.0");
+        unasked(&fake, vec![pnpm_rule()], &arguments).exits_with(0);
+        let told = fs::read_to_string(fake.home.join("told")).unwrap();
+        assert_eq!(told, "store prune\n");
     }
 
     #[test]

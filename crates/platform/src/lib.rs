@@ -88,7 +88,7 @@ impl MacPlatform {
             },
             meter: MacMeter::default(),
             apps: Box::new(MacApps),
-            prechecks: prechecks(&home),
+            prechecks: prechecks(&home, tools.clone()),
             space: MacSpace { home, tools },
             account_home: account_home(),
             policy,
@@ -211,7 +211,7 @@ impl Writers {
 }
 
 #[cfg(target_os = "macos")]
-fn prechecks(home: &Path) -> MacPrechecks {
+fn prechecks(home: &Path, tools: Tools) -> MacPrechecks {
     let link_mode = env::var_os("UV_LINK_MODE");
     let [config_home, config_dirs, config_file] =
         ["XDG_CONFIG_HOME", "XDG_CONFIG_DIRS", "UV_CONFIG_FILE"].map(env::var_os);
@@ -224,6 +224,7 @@ fn prechecks(home: &Path) -> MacPrechecks {
             config_file.as_deref(),
         ),
         go_cache: go_cache(home, env::var_os("GOCACHE").as_deref()),
+        tools,
     }
 }
 

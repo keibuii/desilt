@@ -72,7 +72,8 @@ pub fn pnpm_rule() -> Rule {
     let action =
         "action.command = { program = \"pnpm\", args = [\"store\", \"prune\"], partial = true }";
     let location = "location.ask = { program = \"pnpm\", args = [\"store\", \"path\"] }";
-    parse("pnpm-store", action, location, "")
+    let precheck = "precheck = \"pnpm-12.23-or-later\"";
+    parse("pnpm-store", action, location, precheck)
 }
 
 fn parse(id: &str, action: &str, location: &str, safety: &str) -> Rule {

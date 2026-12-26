@@ -254,6 +254,7 @@ location.ask = { program = "pnpm", args = ["store", "path"] }
 
 [safety]
 running = ["pnpm-app"]
+precheck = "pnpm-12.23-or-later"
 
 [text]
 name = "pnpm store"
@@ -405,6 +406,10 @@ verified = "pending"
             (
                 Hold::PrecheckFailed(Precheck::UvLinkModeNotSymlink),
                 "skipped: uv may be set to link packages into its cache",
+            ),
+            (
+                Hold::PrecheckFailed(Precheck::Pnpm12_23OrLater),
+                "skipped: it needs pnpm 12.23 or later",
             ),
             (
                 Hold::NotVerified,

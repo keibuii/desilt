@@ -71,8 +71,7 @@ mod tests {
     #[test]
     fn shows_an_unknown_size_for_a_partial_command() {
         let fake = Fake::new();
-        fake.file("Library/pnpm/store/v10/data", 2_000_000);
-        fake.tool("pnpm", "echo \"$HOME/Library/pnpm/store/v10\"");
+        fake.pnpm("12.23.0");
 
         let printed = fake.run(vec![pnpm_rule(), npm_rule()], &["scan"]);
 
@@ -86,6 +85,17 @@ mod tests {
             "{printed}"
         );
         assert!(!printed.contains("The npm-cache cache"), "{printed}");
+    }
+
+    #[test]
+    fn holds_the_store_of_a_pnpm_that_is_too_old() {
+        let fake = Fake::new();
+        fake.pnpm("12.22.0");
+
+        let printed = fake.run(vec![pnpm_rule()], &["scan"]);
+
+        let line = "[ ] The pnpm-store cache    unknown   skipped: it needs pnpm 12.23 or later; ";
+        assert!(printed.contains(line), "{printed}");
     }
 
     #[test]
@@ -281,6 +291,14 @@ Source                https://example.com/uv
         assert_eq!(printed, expected);
         let keeps = "Cleaned by            running `pnpm store prune`, which keeps part of it\n";
         assert!(partial.contains(keeps), "{partial}");
+    }
+
+    #[test]
+    fn explains_which_pnpm_may_clean() {
+        let printed = Fake::new().run(vec![pnpm_rule()], &["explain", "pnpm-store"]);
+
+        let line = "Only when             pnpm is version 12.23 or later\n";
+        assert!(printed.contains(line), "{printed}");
     }
 
     #[test]

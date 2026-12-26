@@ -300,8 +300,10 @@ mod tests {
         assert_eq!(reasons[10], "unreadable: permission denied");
         assert_eq!(reasons[11], "overlaps: other");
         assert_eq!(reasons[13], "tool_failed: uv: permission denied");
-        let fuzzing = Hold::PrecheckFailed(Precheck::NoGoFuzzInputs);
-        assert_eq!(super::reason(&fuzzing), "precheck_failed");
+        for check in [Precheck::NoGoFuzzInputs, Precheck::Pnpm12_23OrLater] {
+            let failed = Hold::PrecheckFailed(check);
+            assert_eq!(super::reason(&failed), "precheck_failed");
+        }
         reasons.sort();
         reasons.dedup();
         assert_eq!(reasons.len(), holds.len());

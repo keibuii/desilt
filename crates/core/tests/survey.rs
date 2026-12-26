@@ -44,6 +44,10 @@ fn one(rule: Rule, change: impl FnOnce(&mut Fakes)) -> (Item, Fakes) {
     (survey.items.remove(0), fakes)
 }
 
+fn passes_its_precheck(fakes: &mut Fakes) {
+    fakes.system.precheck = Some(Ok(true));
+}
+
 fn overlaps(id: &str) -> Option<Hold> {
     Some(Hold::Overlaps(RuleId(id.to_owned())))
 }
@@ -245,7 +249,7 @@ fn gives_no_count_when_a_path_was_left_unmeasured() {
 
 #[test]
 fn gives_no_count_for_a_folder_that_is_not_measured() {
-    let (item, _) = one(pnpm_rule(), |_| {});
+    let (item, _) = one(pnpm_rule(), passes_its_precheck);
 
     assert_eq!(item.unreadable(), None);
 }
@@ -280,7 +284,7 @@ fn holds_a_failed_precheck() {
 
 #[test]
 fn offers_a_rule_whose_precheck_passes() {
-    let (item, _) = one(uv_rule(), |fakes| fakes.system.precheck = Some(Ok(true)));
+    let (item, _) = one(uv_rule(), passes_its_precheck);
 
     assert_eq!(item.hold, None);
 }
@@ -781,6 +785,7 @@ fn names_the_first_other_rule_before_its_own() {
 fn items_come_in_the_order_given() {
     let rules = [trash_rule("b"), pnpm_rule(), trash_rule("a"), npm_rule()];
     let mut fakes = Fakes::new();
+    passes_its_precheck(&mut fakes);
     for rule in &rules {
         fakes.finds(rule, &[cache(&rule.id.0)]);
     }
@@ -834,7 +839,7 @@ fn an_overlap_with_a_held_item_is_still_held() {
 
 #[test]
 fn does_not_measure_a_partial_command() {
-    let (item, fakes) = one(pnpm_rule(), |_| {});
+    let (item, fakes) = one(pnpm_rule(), passes_its_precheck);
 
     assert_eq!(item.hold, None);
     assert_eq!(targets(&item), [cache("x")]);
@@ -1018,7 +1023,7 @@ fn preselects_neither_a_held_item_nor_a_rebuild_one() {
 
 #[test]
 fn preselects_a_partial_command_though_it_is_not_measured() {
-    let (item, _) = one(pnpm_rule(), |_| {});
+    let (item, _) = one(pnpm_rule(), passes_its_precheck);
 
     assert!(item.is_preselected(), "{item:?}");
 }

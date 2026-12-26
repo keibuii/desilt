@@ -80,7 +80,7 @@ Các con số trên là ví dụ. Dung lượng hiển thị theo hệ thập ph
 
 | Lệnh | Hành vi |
 |---|---|
-| `scan` | Chỉ đọc. In kết quả dần theo từng luật. Có `--json`. Khi hỏi `uv`, `npm`, `pip3`, `pnpm`, `go` vị trí cache, tool chạy chúng trong sandbox của macOS, bị cấm ghi và cấm mạng. |
+| `scan` | Chỉ đọc. In kết quả dần theo từng luật. Có `--json`. Khi hỏi `uv`, `npm`, `pip3`, `pnpm`, `go` vị trí cache, hay hỏi `pnpm` phiên bản, tool chạy chúng trong sandbox của macOS, bị cấm ghi và cấm mạng. |
 | `scan --personal` | Thêm dung lượng Downloads và Trash, chỉ để xem. Tách riêng vì macOS có thể hỏi quyền. |
 | `clean` | Quét, cho chọn mục, hỏi xác nhận một lần, xoá, rồi báo kết quả. |
 | `clean --dry-run` | In đúng những gì sẽ làm, không thay đổi gì. |
@@ -195,7 +195,7 @@ Trường hợp đặc biệt:
 | uv, chỉ phần không dùng | REBUILD | `uv cache prune` | [uv](https://docs.astral.sh/uv/concepts/cache/). Giữ lại các gói vẫn đang dùng. Không vào SAFE vì nó xoá cả môi trường của `uvx`, script và dự án mà uv đặt trong cache (gói cài thêm bằng tay vào đó sẽ mất), và xoá gói mà trong cache không còn gì trỏ tới: dự án dùng `link-mode = symlink` có thể vẫn cần. Cùng `precheck` với luật trên. |
 | npm | SAFE | `npm cache clean --force` | [npm](https://docs.npmjs.com/cli/v11/commands/npm-cache) |
 | pip | SAFE | `pip cache purge` | [pip](https://pip.pypa.io/en/stable/topics/caching/) |
-| pnpm | SAFE | `pnpm store prune` | [pnpm](https://pnpm.io/cli/store): không ảnh hưởng dự án. Ngoài phần không còn gì dùng trong kho, lệnh này còn xoá danh sách các gói mà pnpm đã biết (`metadata*` trong `~/Library/Caches/pnpm`) và các phiên bản pnpm lâu không dùng (`~/Library/pnpm/package-manager-store`). Khi cần, pnpm tải lại qua mạng. |
+| pnpm | SAFE | `pnpm store prune` | [pnpm](https://pnpm.io/cli/store): không ảnh hưởng dự án. Ngoài phần không còn gì dùng trong kho, lệnh này còn xoá danh sách các gói mà pnpm đã biết (`metadata*` trong `~/Library/Caches/pnpm`) và các phiên bản pnpm không được dùng kể từ lần dọn trước (`~/Library/pnpm/package-manager-store`). Khi cần, pnpm tải lại qua mạng. Dự án có liên kết vào kho này (global virtual store) mà đã bị chuyển chỗ, hoặc nằm trên ổ đĩa không được nối trong lúc dọn, thì pnpm không tìm thấy nên xoá cả gói của nó, và phải chạy lại `pnpm install`. `precheck` chỉ cho qua pnpm 12.23 trở lên, lý do ở mục 11. |
 | Cargo | SAFE | Trash, chỉ `registry/cache` và `registry/src` | [Cargo](https://doc.rust-lang.org/cargo/guide/cargo-home.html): có thể xoá bất kỳ phần nào của cache |
 | Cargo Git | REBUILD | Trash, chỉ `git/db` và `git/checkouts` | [Cargo](https://doc.rust-lang.org/cargo/guide/cargo-home.html). Repo đã biến mất khỏi máy chủ thì không tải lại được. |
 | Homebrew | SAFE | Trash, chỉ `downloads`, `api`, `api-source`, `bootsnap` | [Homebrew](https://github.com/Homebrew/brew/blob/main/Library/Homebrew/cmd/cleanup.rb). **Không dọn cả thư mục:** khi cài đè, Homebrew cất file có sẵn của người dùng vào `Backup` ở đó. |
@@ -256,5 +256,5 @@ Thư viện CLI và chọn mục, số luồng, cách nhận biết ứng dụng
 - **Ứng dụng đổi vị trí hoặc ý nghĩa thư mục.** Mỗi luật có nguồn và bộ thử, và thứ không khớp thì không bị xoá.
 - **Thuộc tính clone mới chỉ được thử trên macOS 27.3.** Có đường lui "estimate".
 - **`sandbox-exec` bị Apple đánh dấu là lỗi thời**, dù vẫn còn trên macOS 27.3. Nếu nó mất đi, các mục của `uv`, `npm`, `pip3`, `pnpm`, `go` sẽ bị giữ lại kèm lý do, chứ tool không chạy chúng ngoài sandbox.
-- **Chỉ hỗ trợ pnpm 12 trở lên.** Các bản cũ hơn phải ghi một file tạm rồi mới cho biết vị trí store, mà sandbox không cho ghi, nên mục này bị giữ lại.
+- **Chỉ hỗ trợ pnpm 12.23 trở lên.** Trước bản đó, `pnpm store prune` còn xoá cả thứ mà dự án đang dùng. Changelog của pnpm ghi các lỗi này được sửa ở 12.16.0, 12.18.0, 12.19.0, và lỗi cuối cùng ở [12.23.0](https://github.com/pnpm/pnpm/releases/tag/v12.23.0). Vì vậy `precheck` hỏi `pnpm --version`, và mục này bị giữ lại khi bản đang cài cũ hơn hoặc không hỏi được. Từ pnpm 11 trở xuống còn một lý do nữa: chúng phải ghi một file tạm rồi mới cho biết vị trí store, mà sandbox không cho ghi.
 - **Không tool nào an toàn tuyệt đối.** README phải nói rõ điều này và khuyên có bản sao lưu.
