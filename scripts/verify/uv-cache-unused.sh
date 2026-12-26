@@ -33,13 +33,10 @@ uv_tool_and_script_run
 
 # One command does the work of both, so only one step may be logged.
 say "together with uv-cache"
-is_offered uv-cache
-promised=$PROMISED
 remove uv-cache-unused uv-cache
 [ "$(jq -r 'select(.event == "started").operation' "$WORK/logged")" = "uv cache clean" ] ||
   fail "not exactly one command ran"
-echo "SPACE both: promised at least $promised, freed $FREED"
-[ "$FREED" -ge $((promised - TOLERANCE)) ] || fail "less was freed than promised"
+kept_promise both
 uv_cache_is_empty
 uv_installs_work_offline
 rm -r .venv

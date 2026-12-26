@@ -11,7 +11,9 @@ fi
 # From here on there are only definitions. A trial sets two lists of its own:
 #   CACHE   what the rule names, where a `*` is allowed
 #   AROUND  what has to stay as it is, except for what CACHE names in it
-# and may set REWRITTEN: single files in AROUND that the tool itself writes when it is asked.
+# and may set two more, each entry with the reason:
+#   REWRITTEN  single files in AROUND that the tool itself writes when it is asked
+#   GONE_TOO   what the tool's own cleaning removes besides CACHE
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 DESILT=$ROOT/target/release/desilt
 LOG=$HOME/Library/Logs/desilt/operations.jsonl
@@ -23,6 +25,12 @@ APP=$WORK/app
 export HOLD=$WORK/hold
 # Made at the moment from which the free space is measured.
 START=$WORK/start
+# Where macOS removes files of its own at any time: the index of Spotlight, what Siri suggests, its
+# record of what is done on the Mac, and the folders that its services name after Apple, for
+# downloads, logs and locks.
+MACOS=("$HOME/Library/Metadata/CoreSpotlight" "$HOME/Library/Suggestions" "$HOME/Library/Biome"
+  "$HOME/Library/Caches/com.apple.*" "$HOME/Library/Logs/com.apple.*"
+  "$HOME/Library/Group Containers/group.com.apple.*")
 # How much less than promised may be freed, as other programs write to the disk meanwhile.
 TOLERANCE=4000000
 
@@ -99,6 +107,14 @@ folders() {
   done
 }
 
+# A folder of the rule that is not there would not be tried.
+all_folders_exist() {
+  local path
+  for path in "${CACHE[@]}"; do
+    compgen -G "$path" > /dev/null || fail "nothing is there to be removed: $path"
+  done
+}
+
 cache() {
   local IFS=$'\n'
   # shellcheck disable=SC2046 # One argument for each line.
@@ -111,6 +127,37 @@ around() {
     skip+=(-o -path "$path")
   done
   fingerprint "${AROUND[@]}" \( "${skip[@]}" \) -prune -o
+}
+
+# The names of all files in the home folder, except for what CACHE names and what macOS removes.
+names() {
+  local path skip=(-false)
+  for path in "${CACHE[@]}" "${MACOS[@]}"; do
+    skip+=(-o -path "$path")
+  done
+  # A file can go while `find` reads its folder.
+  { /usr/bin/find "$HOME" \( "${skip[@]}" \) -prune -o -print || true; } | LC_ALL=C sort
+}
+
+# only_what_may_go <before> <after>: proves that no other name is gone than those of GONE_TOO.
+only_what_may_go() {
+  local gone path others=0
+  [ -s "$1" ] || fail "no names in the home folder were read"
+  : > "$WORK/gone.too"
+  while IFS= read -r gone; do
+    # Of a folder that is gone only its own name is told.
+    [ -e "${gone%/*}" ] || continue
+    for path in ${GONE_TOO[@]+"${GONE_TOO[@]}"}; do
+      # shellcheck disable=SC2053 # A pattern.
+      [[ $gone != $path ]] || { echo "$gone" >> "$WORK/gone.too"; continue 2; }
+    done
+    echo "gone, and nothing says so: $gone"
+    others=$((others + 1))
+  done < <(LC_ALL=C comm -23 "$1" "$2")
+  [ "$others" = 0 ] || fail "the cleaning removed what the rule does not name"
+  echo "names in the home folder: $(($(wc -l < "$1"))) compared," \
+    "gone as expected: $(($(wc -l < "$WORK/gone.too")))"
+  sed -n 1,5p "$WORK/gone.too"
 }
 
 # same <before> <after> <what they are of>
@@ -149,27 +196,45 @@ settled_free_space() {
   echo "$now"
 }
 
-# The bytes in all files that macOS has made for its own services since START, and which files.
-# One of them is its list of applications: 11 MB at once, some minutes after the machine starts.
-made_by_macos() {
-  local files
-  files=$(sudo find /private/var/{folders/zz,log,db} -type f -newerBm "$START" \
-    -exec stat -f '%b blocks: %N' {} + 2> /dev/null || true)
-  [ -z "$files" ] || printf 'made by macOS meanwhile:\n%s\n' "$files" >&2
-  awk '{ sum += $1 * 512 } END { print sum + 0 }' <<< "$files"
-}
-
-# The most free space that is seen within ten seconds. APFS gives some of it back late, and what
-# others write meanwhile would hide it. What others remove makes this a little too high.
-most_free_space() {
-  local most now
-  most=$(($(made_by_macos) + $(free_space)))
+# The most free space that is seen within ten seconds, as APFS gives some of it back late.
+highest_free_space() {
+  local most=0 now
   for _ in {1..20}; do
-    sleep 0.5
     now=$(free_space)
     [ "$now" -le "$most" ] || most=$now
+    sleep 0.5
   done
   echo "$most"
+}
+
+# The files that macOS has made for its own services since START. They can explain why a trial
+# is short, and count for nothing: one that replaces another costs nothing in the end.
+made_by_macos() {
+  echo "made by macOS meanwhile:"
+  sudo find /private/var/{folders/zz,log,db} -type f -newerBm "$START" \
+    -exec stat -f '%b blocks: %N' {} + 2> /dev/null || true
+}
+
+# told_by_desilt <bytes>: whether desilt has printed that the free space grew by so much. It cuts
+# off what it prints: to whole megabytes, and from 1 GB on to tenths of one.
+told_by_desilt() {
+  awk -v needed="$1" '
+    /^Free space grew by/ {
+      unit = $6 == "GB" ? 1e9 : $6 == "MB" ? 1e6 : $6 == "KB" ? 1e3 : 1
+      step = $6 == "GB" ? 1e8 : unit
+      enough = int($5 * 10 + 0.5) * unit / 10 >= int(needed / step) * step
+    }
+    END { exit !enough }' "$WORK/cleaned"
+}
+
+# kept_promise <rule>: proves that the last cleaning freed what was PROMISED, as measured here and
+# as desilt says. A trial that is short because others wrote to the disk has to be started again.
+kept_promise() {
+  local needed=$((PROMISED - TOLERANCE))
+  echo "SPACE $1: free before $BEFORE, highest after $AFTER, freed $((AFTER - BEFORE)), promised $PROMISED"
+  [ $((AFTER - BEFORE)) -ge "$needed" ] && told_by_desilt "$needed" && return
+  made_by_macos
+  fail "less was freed than promised"
 }
 
 # --- What desilt says ---
@@ -215,8 +280,8 @@ held_while() {
   "$@" > "$WORK/running.log" 2>&1 &
   job=$!
   wait_until_ready "$job"
-  # shellcheck disable=SC2009 # `pgrep` does not show how a program was run.
-  ps -axww -o pid=,ucomm=,args= | grep -iF -- "$name" | grep -v 'grep' | cut -c 1-300 || true
+  ps -axww -o pid=,ucomm=,args= > "$WORK/processes"
+  grep -iF -- "$name" "$WORK/processes" | cut -c 1-300 || true
   is_held "$id" app_running
   : > "$WORK/release"
   # How it ends says nothing: some are stopped.
@@ -264,42 +329,45 @@ stop() {
 
 # --- The removal ---
 
-# Removes for good all that the rules name, and proves what is said of it.
+# Removes for good all that the rule names, and proves what is said of it.
 clean_all() {
-  local left promised
-  is_offered "$1"
-  promised=$PROMISED
-  [ "$promised" -gt 0 ] || fail "$1 has no size"
+  local left
   remove "$1"
-  echo "SPACE $1: promised at least $promised, freed $FREED"
-  [ "$FREED" -ge $((promised - TOLERANCE)) ] || fail "less was freed than promised"
+  [ "$PROMISED" -gt 0 ] || fail "$1 had no size"
+  kept_promise "$1"
   left=$(item "$1")
   echo "scan afterwards: ${left:-does not show $1}"
   # A held one can have no size.
   left=$(jq -r '.at_least // 0' <<< "$left")
-  [ $((${left:-0} * 20)) -le "$promised" ] || fail "$1 is shown as before"
+  [ $((${left:-0} * 20)) -le "$PROMISED" ] || fail "$1 is shown as before"
 }
 
 # Like clean_all, for a rule that keeps a part of its cache. It has no size, before or after.
 clean_a_part() {
-  is_offered "$1"
-  [ "$PROMISED" = null ] || fail "$1 promises a size, though it keeps a part"
   remove "$1"
-  echo "SPACE $1: promises none, freed $FREED"
+  [ "$PROMISED" = null ] || fail "$1 promises a size, though it keeps a part"
+  echo "SPACE $1: free before $BEFORE, highest after $AFTER, freed $((AFTER - BEFORE)), promises none"
 }
 
 # remove <rule>...: cleans, and proves that it ended well, was logged and left the rest alone.
+# Notes what the last of the rules PROMISED, and the free space BEFORE and AFTER.
 remove() {
-  local before logged=0 code=0 only
+  local logged=0 code=0 only id
   only=$(IFS=,; echo "$*")
   say "clean --only $only --yes --permanent"
+  all_folders_exist
   around > "$WORK/around.before"
+  names > "$WORK/names.before"
   [ ! -e "$LOG" ] || logged=$(wc -l < "$LOG")
-  before=$(settled_free_space)
+  # As late as can be: what a new file takes on the disk can shrink within minutes.
+  for id in "$@"; do is_offered "$id"; done
+  BEFORE=$(settled_free_space)
   : > "$START"
-  "$DESILT" clean --only "$only" --yes --permanent || code=$?
+  "$DESILT" clean --only "$only" --yes --permanent | tee "$WORK/cleaned" || code=$?
+  AFTER=$(highest_free_space)
   [ "$code" = 0 ] || fail "the cleaning ended with $code"
-  FREED=$(($(most_free_space) - before))
+  names > "$WORK/names.after"
+  only_what_may_go "$WORK/names.before" "$WORK/names.after"
   around > "$WORK/around.after"
   same "$WORK/around.before" "$WORK/around.after" "what lies around the cache"
   tail -n +$((logged + 1)) "$LOG" | tee "$WORK/logged"

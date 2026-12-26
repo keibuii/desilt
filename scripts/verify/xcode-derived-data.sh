@@ -84,6 +84,8 @@ held_while xcode-derived-data Xcode until_released /Applications/Xcode.app/Conte
 clean_all xcode-derived-data
 is_emptied
 
+# The program that was built is not tried before it is built again: it lay in DerivedData, and is
+# gone with it, as the rule says.
 say "the package after it"
 builds
 

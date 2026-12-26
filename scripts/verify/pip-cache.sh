@@ -58,6 +58,9 @@ held_while pip-cache pip python3 -m pip wheel --no-deps --wheel-dir "$WORK" "$WA
 clean_all pip-cache
 say "what pip leaves of its cache"
 find "${CACHE[@]}" -type f
+# There pip notes when it last looked for a newer version of itself.
+left=$(find "${CACHE[@]}" -type f ! -path "${CACHE[0]}/selfcheck/*")
+[ -z "$left" ] || fail "still there: $left"
 
 say "the environment after it"
 works offline

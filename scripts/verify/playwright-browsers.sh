@@ -71,10 +71,10 @@ held_while_downloading() {
     node -e 'require("child_process").fork(process.env.PROGRAM); setInterval(() => {}, 1000)'
 }
 
-say "make a project with chromium"
+say "make a project with all browsers"
 make_project
 begin "Playwright $(version_in "$(npx playwright --version)")" playwright-browsers
-npx playwright install chromium
+npx playwright install
 make_profiles
 opens_a_page
 ls -A "$BROWSERS"
@@ -86,6 +86,9 @@ held_while_open chrome-headless-shell 'chromium_headless_shell-*/*/chrome-headle
 held_while_open "Google Chrome for Testing" \
   'chromium-*/*/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing' \
   --user-data-dir="$WORK/profile" "${CHROMIUM_OPTIONS[@]}"
+held_while_open Nightly 'firefox-*/firefox/Nightly.app/Contents/MacOS/firefox' \
+  --headless --profile "$(mktemp -d)"
+held_while playwright-browsers Playwright.app until_released webkit
 held_while_downloading oopBrowserDownload
 
 clean_all playwright-browsers
@@ -98,10 +101,7 @@ grep 'npx playwright install' "$WORK/test.log"
 npx playwright install
 opens_a_page
 
-say "the other browsers, and the names that an older Playwright uses"
-held_while_open Nightly 'firefox-*/firefox/Nightly.app/Contents/MacOS/firefox' \
-  --headless --profile "$(mktemp -d)"
-held_while playwright-browsers Playwright.app until_released webkit
+say "the names that an older Playwright uses"
 npm install --save-dev "@playwright/test@$OLDER"
 npx playwright install chromium
 held_while_open Chromium 'chromium-*/*/Chromium.app/Contents/MacOS/Chromium' \
