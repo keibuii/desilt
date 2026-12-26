@@ -358,25 +358,51 @@ mod tests {
 
     #[test]
     fn a_yes_line_removes() {
-        let mut session = at_the_question();
+        for line in ["y\r", "yes\r"] {
+            let mut session = at_the_question();
 
-        session.types("yes\r");
+            session.types(line);
 
-        let result = session.ends();
-        assert_eq!(result, "Ok(ExitCode(unix_exit_status(0)))");
-        assert!(!session.kept_the_files(), "{}", session.screen());
+            let result = session.ends();
+            assert_eq!(result, "Ok(ExitCode(unix_exit_status(0)))");
+            assert!(!session.kept_the_files(), "{}", session.screen());
+        }
+    }
+
+    // Keys with which the terminal hands over a part of a line: what comes after can no
+    // longer correct it.
+    #[test]
+    fn a_line_handed_over_in_parts_removes_nothing() {
+        let sequences: [&[&str]; 5] = [
+            // Ctrl-D, then Backspace or Ctrl-U to take the y back.
+            &["y\x04", "\x7f\r"],
+            &["y\x04", "\x15\r"],
+            &["y\x04", "\r"],
+            // Ctrl-Y.
+            &["y\x19", "\r"],
+            // Ctrl-V and Ctrl-J put a line break inside the line.
+            &["y\x16\nno way\r"],
+        ];
+        for parts in sequences {
+            let mut session = at_the_question();
+
+            for part in parts {
+                // The program may have ended, and then nothing takes the rest.
+                let _ = session.keys.write_all(part.as_bytes());
+                let _ = session.keys.flush();
+                thread::sleep(Duration::from_millis(300));
+            }
+
+            session.was_cancelled();
+        }
     }
 
     #[test]
     fn an_end_of_input_is_a_no_also_after_a_y() {
-        // After other keys a first Ctrl-D only hands them over, and a second ends the input.
-        for keys in [vec!["\x04"], vec!["y\x04", "\x04"]] {
+        for keys in ["\x04", "y\x04"] {
             let mut session = at_the_question();
 
-            for part in keys {
-                session.types(part);
-                thread::sleep(Duration::from_millis(300));
-            }
+            session.types(keys);
 
             session.was_cancelled();
         }

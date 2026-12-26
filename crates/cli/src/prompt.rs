@@ -29,15 +29,22 @@ pub trait Prompt {
 pub struct Terminal;
 
 impl Prompt for Terminal {
+    // Ctrl-C reaches the list as a byte, for which `console` raises the signal itself: with
+    // the signal ignored, the list ends with `Interrupted`. It is ignored only until the
+    // list is over, as a tool that is started later would inherit it.
     fn choose(&mut self, entries: &[Entry]) -> io::Result<Option<Vec<usize>>> {
         let items = entries.iter().map(|entry| (&entry.label, entry.checked));
-        ask(|term| {
-            MultiSelect::new()
-                .with_prompt(CHOOSE)
-                .items_checked(items)
-                .report(false)
-                .interact_on_opt(term)
-        })
+        let list = MultiSelect::new()
+            .with_prompt(CHOOSE)
+            .items_checked(items)
+            .report(false);
+        let term = Term::stdout();
+        discard_typed_input()?;
+        let answer = {
+            let _ignored = InterruptIgnored::new()?;
+            list.interact_on_opt(&term)
+        };
+        answer.or_else(|error| cancel_or_fail(&term, error.into()))
     }
 
     // A line in the terminal's normal mode, so that it can be corrected before Enter, and
@@ -47,8 +54,7 @@ impl Prompt for Terminal {
         let mut out = io::stdout();
         write!(out, "{question} [y/N] ")?;
         out.flush()?;
-        let mut line = Vec::new();
-        io::stdin().lock().read_until(b'\n', &mut line)?;
+        let line = read_once(&mut io::stdin().lock())?;
         if !line.ends_with(b"\n") {
             // The end of the input left the cursor behind the question.
             writeln!(out)?;
@@ -57,41 +63,44 @@ impl Prompt for Terminal {
     }
 }
 
-/// Whether `line`, as it was read, says yes: `y` or `yes`, ended by Enter.
-fn is_yes(line: &[u8]) -> bool {
-    let Some(typed) = line.strip_suffix(b"\n") else {
-        return false;
-    };
-    let answer = typed.trim_ascii();
-    answer.eq_ignore_ascii_case(b"y") || answer.eq_ignore_ascii_case(b"yes")
+/// What one read gives. It is judged whole and nothing is read after it: the terminal can
+/// hand over a part of a line, which what is typed next no longer corrects.
+fn read_once(input: &mut impl BufRead) -> io::Result<Vec<u8>> {
+    loop {
+        match input.fill_buf() {
+            Ok(read) => return Ok(read.to_vec()),
+            // Nothing was read then.
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
 }
 
-/// Asks the list, after throwing away what was typed before it.
-///
-/// Ctrl-C reaches the question as a byte, for which `console` raises the signal itself: with
-/// the signal ignored, the question ends with [`io::ErrorKind::Interrupted`]. It is ignored
-/// only until the question is over, as a tool that is started later would inherit it.
-fn ask<T>(question: impl FnOnce(&Term) -> dialoguer::Result<Option<T>>) -> io::Result<Option<T>> {
-    let term = Term::stdout();
-    discard_typed_input()?;
-    let answer = {
-        let _ignored = InterruptIgnored::new()?;
-        question(&term)
+/// Whether `line`, as it was read, says yes: `y` or `yes` with spaces around it, then the one
+/// line break of Enter.
+fn is_yes(line: &[u8]) -> bool {
+    let typed = str::from_utf8(line).ok();
+    let Some(typed) = typed.and_then(|line| line.strip_suffix('\n')) else {
+        return false;
     };
-    answer.or_else(|error| {
-        // A question that failed leaves the cursor hidden. There is nothing more to do when
-        // this fails too.
-        let _ = term.show_cursor();
-        let error = io::Error::from(error);
-        match error.kind() {
-            io::ErrorKind::Interrupted => {
-                // The question ends without a line break.
-                let _ = term.write_line("");
-                Ok(None)
-            }
-            _ => Err(error),
+    // Not every white space: a line break inside what was read is a no.
+    let answer = typed.trim_matches([' ', '\t']);
+    answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes")
+}
+
+/// What the list ends with when it could not be answered: Ctrl-C is a cancel.
+fn cancel_or_fail<T>(term: &Term, error: io::Error) -> io::Result<Option<T>> {
+    // A list that failed leaves the cursor hidden. There is nothing more to do when this
+    // fails too.
+    let _ = term.show_cursor();
+    match error.kind() {
+        io::ErrorKind::Interrupted => {
+            // The list ends without a line break.
+            let _ = term.write_line("");
+            Ok(None)
         }
-    })
+        _ => Err(error),
+    }
 }
 
 #[cfg(test)]
@@ -109,7 +118,7 @@ mod tests {
 
     #[test]
     fn takes_every_other_line_for_a_no() {
-        let lines: [&[u8]; 19] = [
+        let lines: [&[u8]; 26] = [
             b"",
             b"\n",
             b"y",
@@ -124,6 +133,14 @@ mod tests {
             b"say\n",
             b"okay\n",
             b"y e s\n",
+            // A line break inside, before or after the word.
+            b"\ny\n",
+            b" \n yes\n",
+            b"y\n\n",
+            b"yes \n \n",
+            b"y\nno way\n",
+            b"no\ny\n",
+            b"y\r\n",
             // Backspace and Esc, where the terminal does not edit the line.
             b"y\x7f\n",
             b"y\x1b\n",
