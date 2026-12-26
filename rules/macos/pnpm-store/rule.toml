@@ -17,4 +17,4 @@ cost = "You have to run `pnpm install` again in a project with links into this s
 
 [evidence]
 source = "https://pnpm.io/cli/store"
-verified = "pending"
+verified = "pnpm 12.31.0, macOS 26.7.3, 2026-12-26"
