@@ -14,4 +14,4 @@ cost = "Pages load slower the first time"
 
 [evidence]
 source = "https://chromium.googlesource.com/chromium/src/+/main/docs/user_data_dir.md"
-verified = "pending"
+verified = "Google Chrome 159.0.8154.59, macOS 26.7.3, 2026-12-26"
