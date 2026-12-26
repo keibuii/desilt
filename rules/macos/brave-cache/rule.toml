@@ -15,4 +15,4 @@ cost = "Pages load slower the first time"
 [evidence]
 # The page does not name Brave, which is built on Chromium and finds its cache in the same way.
 source = "https://chromium.googlesource.com/chromium/src/+/main/docs/user_data_dir.md"
-verified = "pending"
+verified = "Brave Browser 159.1.101.68, macOS 26.7.3, 2026-12-26"
