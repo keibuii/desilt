@@ -2,6 +2,7 @@
 
 use std::io::{self, Write};
 
+use desilt_core::APP_NAME;
 use desilt_core::ports::{DisplaySize, PortError};
 use desilt_core::rule::{Rule, Tier};
 use desilt_core::survey::{Hold, Item, Survey};
@@ -174,7 +175,12 @@ fn summary(out: &mut dyn Write, items: &[Item]) -> io::Result<()> {
     let marked = items.iter().filter(|item| item.is_preselected());
     let sizes = marked.filter_map(size_of).map(|size| size.at_least.0);
     let selected = Bytes(sizes.fold(0, u64::saturating_add));
-    writeln!(out, "\nSelected: at least {selected}")?;
+    let next = if items.iter().any(Item::is_preselected) {
+        format!("        Next: {APP_NAME} clean")
+    } else {
+        String::new()
+    };
+    writeln!(out, "\nSelected: at least {selected}{next}")?;
     let mut missing: Vec<&str> = Vec::new();
     for item in items {
         if let Some(Hold::ToolMissing(tool)) = &item.hold
@@ -509,7 +515,10 @@ verified = "pending"
         });
 
         assert!(line.contains("[x] Alpha cache             1 MB "), "{line}");
-        assert!(tail.contains("Selected: at least 1 MB\n"), "{tail}");
+        assert!(
+            tail.contains("Selected: at least 1 MB        Next: desilt clean\n"),
+            "{tail}"
+        );
     }
 
     #[test]
@@ -571,7 +580,7 @@ REBUILD: you may have to download or build again
 NOT RECOGNIZED: shown only, never deleted
       ~/.cache/big 317 MB
 
-Selected: at least 5 MB
+Selected: at least 5 MB        Next: desilt clean
 ";
         assert_eq!(String::from_utf8(out).unwrap(), expected);
     }
@@ -702,7 +711,10 @@ Selected: at least 5 MB
             items: vec![item],
             unrecognized: Vec::new(),
         });
-        assert!(tail.contains("Selected: at least 7 MB\n"), "{tail}");
+        assert!(
+            tail.contains("Selected: at least 7 MB        Next: desilt clean\n"),
+            "{tail}"
+        );
     }
 
     #[test]
@@ -719,7 +731,10 @@ Selected: at least 5 MB
             items: vec![item],
             unrecognized: Vec::new(),
         });
-        assert!(tail.contains("Selected: at least 0 B\n"), "{tail}");
+        assert!(
+            tail.contains("Selected: at least 0 B        Next: desilt clean\n"),
+            "{tail}"
+        );
     }
 
     #[test]
@@ -738,7 +753,10 @@ Selected: at least 5 MB
             unrecognized: Vec::new(),
         });
 
-        assert!(tail.contains("Selected: at least 5 MB\n"), "{tail}");
+        assert!(
+            tail.contains("Selected: at least 5 MB        Next: desilt clean\n"),
+            "{tail}"
+        );
     }
 
     #[test]

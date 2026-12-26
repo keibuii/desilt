@@ -1,0 +1,551 @@
+//! `clean` on a made-up home. Nothing of the user's is read or written, and every run that
+//! may remove something deletes it for good: moved files would end up in the user's Trash.
+
+#![cfg(target_os = "macos")]
+
+#[cfg(test)]
+mod common;
+
+#[cfg(test)]
+mod tests {
+    use std::fs::{self, Permissions};
+    use std::io;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::process::{ExitCode, Stdio};
+    use std::time::{Duration, Instant};
+
+    use clap::Parser;
+    use desilt::args::Args;
+    use desilt::prompt::{Entry, Prompt};
+    use desilt::{App, AppError, Console, render};
+    use desilt_core::rule::{self, Rule, Verified};
+    use desilt_platform::MacPlatform;
+
+    use crate::common::{Fake, Idle, npm_rule, snapshot, text, trash_rule};
+
+    type Answer<T> = io::Result<Option<T>>;
+    type Choose<'a> = Box<dyn FnMut(&[Entry]) -> Answer<Vec<usize>> + 'a>;
+    type Confirm<'a> = Box<dyn FnMut() -> Answer<bool> + 'a>;
+
+    /// Answers as the test says, and fails the test when asked what it did not expect.
+    #[derive(Default)]
+    struct Script<'a> {
+        choose: Option<Choose<'a>>,
+        confirm: Option<Confirm<'a>>,
+        /// How often it was asked to confirm.
+        confirmed: usize,
+    }
+
+    impl<'a> Script<'a> {
+        fn saying(answer: Option<bool>) -> Script<'a> {
+            Script {
+                confirm: Some(Box::new(move || Ok(answer))),
+                ..Script::default()
+            }
+        }
+
+        fn choosing(mut self, choose: impl FnMut(&[Entry]) -> Answer<Vec<usize>> + 'a) -> Self {
+            self.choose = Some(Box::new(choose));
+            self
+        }
+    }
+
+    impl Prompt for Script<'_> {
+        fn choose(&mut self, entries: &[Entry]) -> Answer<Vec<usize>> {
+            let choose = self.choose.as_mut().expect("not to be asked to choose");
+            choose(entries)
+        }
+
+        fn confirm(&mut self, _: &str) -> Answer<bool> {
+            self.confirmed += 1;
+            let confirm = self.confirm.as_mut().expect("not to be asked to confirm");
+            confirm()
+        }
+    }
+
+    struct Ran {
+        result: Result<ExitCode, AppError>,
+        printed: String,
+    }
+
+    impl Ran {
+        fn code(&self) -> String {
+            match &self.result {
+                Ok(code) => format!("{code:?}"),
+                Err(error) => panic!("{error:?}\n{}", self.printed),
+            }
+        }
+
+        #[track_caller]
+        fn exits_with(&self, code: u8) {
+            let expected = format!("{:?}", ExitCode::from(code));
+            assert_eq!(self.code(), expected, "{}", self.printed);
+        }
+
+        #[track_caller]
+        fn says(&self, part: &str) {
+            assert!(self.printed.contains(part), "{part:?}:\n{}", self.printed);
+        }
+
+        #[track_caller]
+        fn never_says(&self, part: &str) {
+            assert!(!self.printed.contains(part), "{part:?}:\n{}", self.printed);
+        }
+    }
+
+    /// Runs `clean` through the whole of `desilt::run`.
+    fn clean(fake: &Fake, rules: Vec<Rule>, arguments: &[&str], script: &mut Script<'_>) -> Ran {
+        let harmless = ["--permanent", "--dry-run"];
+        let is_harmless = arguments.iter().any(|a| harmless.contains(a));
+        assert!(is_harmless, "a test may not move files to the Trash");
+        let platform = MacPlatform::new(&fake.home, fake.bin.clone().into_os_string());
+        let app = App {
+            rules,
+            platform: platform.unwrap().with_apps(Box::new(Idle)),
+        };
+        let args = Args::parse_from([&["desilt", "clean"], arguments].concat());
+        let mut out = Vec::new();
+        let mut console = Console {
+            out: &mut out,
+            interactive: true,
+            prompt: script,
+        };
+        let result = desilt::run(args, &app, &mut console);
+        Ran {
+            result,
+            printed: String::from_utf8(out).unwrap(),
+        }
+    }
+
+    /// Runs `clean` where nobody is asked anything.
+    fn unasked(fake: &Fake, rules: Vec<Rule>, arguments: &[&str]) -> Ran {
+        clean(fake, rules, arguments, &mut Script::default())
+    }
+
+    /// The real rule of the Cargo registry, as if it had been tested.
+    fn cargo_rule() -> Rule {
+        let mut cargo = rule::find(&rule::embedded(), "cargo-registry")
+            .unwrap()
+            .clone();
+        cargo.evidence.verified = Verified::On("test".to_owned());
+        cargo
+    }
+
+    /// A home with a file in each folder of the Cargo registry.
+    fn with_registry() -> Fake {
+        let fake = Fake::new();
+        fake.file(".cargo/registry/cache/index/a.crate", 2_000_000);
+        fake.file(".cargo/registry/src/index/a/lib.rs", 1_000_000);
+        fake
+    }
+
+    fn is_there(fake: &Fake, below_home: &str) -> bool {
+        fake.home.join(below_home).exists()
+    }
+
+    const CRATE: &str = ".cargo/registry/cache/index/a.crate";
+
+    /// The caches of a safe and of a rebuild rule.
+    fn two_tiers() -> (Fake, Vec<Rule>) {
+        let fake = Fake::new();
+        fake.file("Library/Caches/alpha/data", 1_000_000);
+        fake.file("Library/Caches/beta/data", 1_000_000);
+        let rules = vec![trash_rule("alpha", "safe"), trash_rule("beta", "rebuild")];
+        (fake, rules)
+    }
+
+    /// An `npm` that names its cache in home, and does `cleaning` when told to clean.
+    fn fake_npm(fake: &Fake, cleaning: &str) {
+        fake.file(".npm/_cacache/entry", 1_000_000);
+        let body = format!("case \"$1\" in config) echo \"$HOME/.npm\";; *) {cleaning};; esac");
+        fake.tool("npm", &body);
+    }
+
+    #[test]
+    fn dry_run_changes_nothing_and_writes_no_log() {
+        let fake = with_registry();
+        let (mut before, mut after) = (Vec::new(), Vec::new());
+        snapshot(&fake.home, &mut before);
+
+        let ran = unasked(&fake, vec![cargo_rule()], &["--dry-run"]);
+
+        ran.exits_with(0);
+        ran.says("Looking for caches");
+        ran.says("Would move to the Trash");
+        for folder in ["cache", "src"] {
+            let path = fake.home.join(".cargo/registry").join(folder);
+            ran.says(path.to_str().unwrap());
+        }
+        ran.says("Cargo registry cache: at least 3 MB");
+        assert!(
+            ran.printed.ends_with("\nNothing was changed.\n"),
+            "{}",
+            ran.printed
+        );
+        let permanent = unasked(&fake, vec![cargo_rule()], &["--dry-run", "--permanent"]);
+        permanent.says("Would delete for good");
+        permanent.never_says("Trash");
+        snapshot(&fake.home, &mut after);
+        assert_eq!(before, after);
+        assert!(!is_there(&fake, "Library/Logs"));
+    }
+
+    #[test]
+    fn dry_run_shows_the_full_tool_path_and_that_it_is_permanent() {
+        let fake = Fake::new();
+        fake_npm(&fake, "exit 1");
+
+        let ran = unasked(&fake, vec![npm_rule()], &["--dry-run"]);
+
+        ran.exits_with(0);
+        ran.says("Would clean with its own tool (for good, not through the Trash)");
+        let command = format!("{} cache clean --force", fake.bin.join("npm").display());
+        ran.says(&command);
+        ran.says(fake.home.join(".npm/_cacache").to_str().unwrap());
+    }
+
+    #[test]
+    fn cleans_only_the_named_rule() {
+        let (fake, rules) = two_tiers();
+        fake.file("Library/Caches/gamma/data", 1_000);
+        let rules = [rules, vec![trash_rule("gamma", "safe")]].concat();
+
+        let ran = unasked(&fake, rules, &["--only", "gamma", "--yes", "--permanent"]);
+
+        ran.exits_with(0);
+        assert!(!is_there(&fake, "Library/Caches/gamma/data"));
+        assert!(is_there(&fake, "Library/Caches/alpha/data"));
+        assert!(is_there(&fake, "Library/Caches/beta/data"));
+    }
+
+    #[test]
+    fn yes_does_not_include_rebuild_rules() {
+        let (fake, rules) = two_tiers();
+
+        let ran = unasked(&fake, rules, &["--yes", "--permanent"]);
+
+        ran.exits_with(0);
+        assert!(!is_there(&fake, "Library/Caches/alpha/data"));
+        assert!(is_there(&fake, "Library/Caches/beta/data"));
+        ran.never_says("The beta cache");
+    }
+
+    #[test]
+    fn yes_with_only_includes_a_named_rebuild_rule() {
+        let (fake, rules) = two_tiers();
+
+        let ran = unasked(
+            &fake,
+            rules,
+            &["--only", "alpha,beta", "--yes", "--permanent"],
+        );
+
+        ran.exits_with(0);
+        assert!(!is_there(&fake, "Library/Caches/alpha/data"));
+        assert!(!is_there(&fake, "Library/Caches/beta/data"));
+        ran.says("Cost: Slower the first time");
+    }
+
+    #[test]
+    fn says_what_a_rebuild_rule_costs_before_it_asks() {
+        let (fake, mut rules) = two_tiers();
+        rules[1].text.after = Some("make again".to_owned());
+        let mut script = Script::saying(Some(false));
+
+        let ran = clean(
+            &fake,
+            rules,
+            &["--only", "beta", "--permanent"],
+            &mut script,
+        );
+
+        ran.exits_with(0);
+        ran.says("Cost: Slower the first time");
+        ran.says("Afterwards: run `make again`");
+    }
+
+    #[test]
+    fn an_unknown_id_is_a_usage_error() {
+        let (fake, rules) = two_tiers();
+
+        let ran = unasked(&fake, rules, &["--only", "alpha,nothing", "--permanent"]);
+
+        let Err(AppError::Usage(message)) = &ran.result else {
+            panic!("{:?}", ran.result);
+        };
+        assert!(message.contains("`nothing`"), "{message}");
+        assert!(message.contains("alpha, beta"), "{message}");
+        assert_eq!(ran.printed, "");
+    }
+
+    #[test]
+    fn without_a_terminal_it_refuses_and_says_what_to_pass() {
+        let fake = with_registry();
+        let started = Instant::now();
+
+        let output = fake
+            .binary(&["clean", "--permanent"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
+        assert_eq!(text(&output.stdout), "");
+        for part in ["--yes", "--dry-run"] {
+            assert!(
+                text(&output.stderr).contains(part),
+                "{}",
+                text(&output.stderr)
+            );
+        }
+    }
+
+    #[test]
+    fn reports_predicted_and_measured_space() {
+        let fake = with_registry();
+
+        let ran = unasked(&fake, vec![cargo_rule()], &["--yes", "--permanent"]);
+
+        ran.exits_with(0);
+        ran.says("Expected from the steps that were done: at least 3 MB");
+        ran.says("Free space");
+        ran.says("other programs change it too");
+        ran.never_says("Trash");
+        assert!(!is_there(&fake, CRATE));
+        assert!(is_there(&fake, ".cargo/registry/src"));
+        assert!(is_there(&fake, "Library/Logs/desilt/operations.jsonl"));
+    }
+
+    #[test]
+    fn exit_code_is_3_when_something_was_skipped() {
+        let fake = with_registry();
+        let link = fake.home.join("Documents");
+        // After the yes, the folder of one step becomes protected.
+        let mut script = Script {
+            confirm: Some(Box::new(|| {
+                symlink(fake.home.join(".cargo/registry/src"), &link)?;
+                Ok(Some(true))
+            })),
+            ..Script::default()
+        };
+        let arguments = ["--only", "cargo-registry", "--permanent"];
+
+        let ran = clean(&fake, vec![cargo_rule()], &arguments, &mut script);
+        drop(script);
+
+        ran.exits_with(3);
+        let src = fake.home.join(".cargo/registry/src");
+        ran.says(&format!(
+            "Not done: Cargo registry cache, {}: skipped: this folder is protected",
+            src.display()
+        ));
+        assert!(is_there(&fake, ".cargo/registry/src/index/a/lib.rs"));
+        assert!(!is_there(&fake, CRATE));
+        ran.says("Expected from the steps that were done: at least 2 MB");
+    }
+
+    #[test]
+    fn a_step_that_fails_is_reported_and_the_others_go_on() {
+        let fake = with_registry();
+        fake_npm(&fake, "echo broken >&2; exit 1");
+        let rules = vec![npm_rule(), cargo_rule()];
+
+        let ran = unasked(&fake, rules, &["--yes", "--permanent"]);
+
+        ran.exits_with(3);
+        ran.says("Not done: The npm-cache cache");
+        ran.says("broken");
+        ran.says("part of it may already be removed");
+        assert!(!is_there(&fake, CRATE));
+    }
+
+    #[test]
+    fn a_no_or_a_cancel_leaves_the_files_and_no_log() {
+        for answer in [Some(false), None] {
+            let fake = with_registry();
+            let mut script = Script::saying(answer);
+            let arguments = ["--only", "cargo-registry", "--permanent"];
+
+            let ran = clean(&fake, vec![cargo_rule()], &arguments, &mut script);
+
+            ran.exits_with(0);
+            assert_eq!(script.confirmed, 1, "{answer:?}");
+            ran.says("Will delete for good");
+            ran.says("Nothing was changed.");
+            assert!(is_there(&fake, CRATE), "{answer:?}");
+            assert!(!is_there(&fake, "Library/Logs"), "{answer:?}");
+        }
+    }
+
+    #[test]
+    fn an_answer_that_cannot_be_read_is_not_a_yes() {
+        let fake = with_registry();
+        let mut script = Script {
+            confirm: Some(Box::new(|| Err(io::ErrorKind::UnexpectedEof.into()))),
+            ..Script::default()
+        };
+        let arguments = ["--only", "cargo-registry", "--permanent"];
+
+        let ran = clean(&fake, vec![cargo_rule()], &arguments, &mut script);
+
+        assert!(
+            matches!(ran.result, Err(AppError::Prompt(_))),
+            "{:?}",
+            ran.result
+        );
+        assert!(is_there(&fake, CRATE));
+        assert!(!is_there(&fake, "Library/Logs"));
+    }
+
+    #[test]
+    fn an_empty_or_cancelled_choice_changes_nothing() {
+        for answer in [Some(Vec::new()), None] {
+            let fake = with_registry();
+            let mut script = Script::default().choosing(|_| Ok(answer.clone()));
+
+            let ran = clean(&fake, vec![cargo_rule()], &["--permanent"], &mut script);
+            drop(script);
+
+            ran.exits_with(0);
+            ran.says("Nothing was changed.");
+            ran.never_says("Will delete");
+            assert!(is_there(&fake, CRATE));
+            assert!(!is_there(&fake, "Library/Logs"));
+        }
+    }
+
+    #[test]
+    fn cleans_what_the_person_chose() {
+        let (fake, mut rules) = two_tiers();
+        // Held, and so not in the list.
+        fake.file("Library/Caches/held/data", 1_000);
+        let mut held = trash_rule("held", "safe");
+        held.evidence.verified = Verified::Pending;
+        rules.push(held);
+        let mut offered = Vec::new();
+        let mut script = Script::saying(Some(true)).choosing(|entries| {
+            let of = |entry: &Entry| (entry.label.clone(), entry.checked);
+            offered = entries.iter().map(of).collect();
+            Ok(Some(vec![1]))
+        });
+
+        let ran = clean(&fake, rules, &["--permanent"], &mut script);
+        drop(script);
+
+        ran.exits_with(0);
+        let expected = [
+            ("The alpha cache, at least 1 MB".to_owned(), true),
+            ("The beta cache, at least 1 MB (REBUILD)".to_owned(), false),
+        ];
+        assert_eq!(offered, expected);
+        // Printed as `scan` prints them, before the choice.
+        ran.says("[x] The alpha cache");
+        ran.says("[ ] The held cache");
+        ran.never_says("Looking for caches");
+        assert!(is_there(&fake, "Library/Caches/alpha/data"));
+        assert!(!is_there(&fake, "Library/Caches/beta/data"));
+        assert!(is_there(&fake, "Library/Caches/held/data"));
+    }
+
+    #[test]
+    fn only_without_yes_still_asks() {
+        let (fake, rules) = two_tiers();
+        let mut script = Script::saying(Some(true));
+
+        let ran = clean(
+            &fake,
+            rules,
+            &["--only", "beta", "--permanent"],
+            &mut script,
+        );
+
+        ran.exits_with(0);
+        assert_eq!(script.confirmed, 1);
+        assert!(!is_there(&fake, "Library/Caches/beta/data"));
+        assert!(is_there(&fake, "Library/Caches/alpha/data"));
+    }
+
+    #[test]
+    fn a_named_rule_that_is_held_is_said_and_exits_with_three() {
+        for mode in ["--dry-run", "--yes"] {
+            let (fake, mut rules) = two_tiers();
+            rules[1].evidence.verified = Verified::Pending;
+            let arguments = ["--only", "beta", mode, "--permanent"];
+
+            let ran = unasked(&fake, rules, &arguments);
+
+            ran.exits_with(3);
+            ran.says("Left alone: The beta cache: shown only: removing it has not been tested");
+            ran.says("Nothing to clean.");
+            assert!(is_there(&fake, "Library/Caches/beta/data"));
+            assert!(!is_there(&fake, "Library/Logs"));
+        }
+    }
+
+    #[test]
+    fn a_held_rule_that_was_not_named_does_not_change_the_exit_code() {
+        let (fake, mut rules) = two_tiers();
+        rules[0].evidence.verified = Verified::Pending;
+
+        let ran = unasked(&fake, rules, &["--yes", "--permanent"]);
+
+        ran.exits_with(0);
+        ran.says("Nothing to clean.");
+        ran.never_says("Left alone");
+        assert!(!is_there(&fake, "Library/Logs"));
+    }
+
+    #[test]
+    fn stops_before_anything_is_removed_when_a_tool_is_gone() {
+        let fake = with_registry();
+        fake_npm(&fake, "exit 1");
+        let npm = fake.bin.join("npm");
+        let mut script = Script::default().choosing(|_| {
+            fs::set_permissions(&npm, Permissions::from_mode(0o644))?;
+            Ok(Some(vec![0, 1]))
+        });
+
+        let ran = clean(
+            &fake,
+            vec![npm_rule(), cargo_rule()],
+            &["--permanent"],
+            &mut script,
+        );
+        drop(script);
+
+        assert!(
+            matches!(ran.result, Err(AppError::Tool(_))),
+            "{:?}",
+            ran.result
+        );
+        ran.never_says("Will ");
+        assert!(is_there(&fake, CRATE));
+        assert!(!is_there(&fake, "Library/Logs"));
+    }
+
+    #[test]
+    fn says_that_cleaning_could_not_start_when_the_log_cannot_be_opened() {
+        let fake = with_registry();
+        fake.file("Library/Logs", 1);
+
+        let ran = unasked(&fake, vec![cargo_rule()], &["--yes", "--permanent"]);
+
+        let error = ran.result.expect_err("cleaning cannot start");
+        let mut said = Vec::new();
+        render::error(&mut said, &error).unwrap();
+        let said = String::from_utf8(said).unwrap();
+        assert!(said.contains("cannot start cleaning"), "{said}");
+        assert!(!said.contains("look at this Mac"), "{said}");
+        assert!(is_there(&fake, CRATE));
+    }
+
+    #[test]
+    fn help_says_that_permanent_cannot_be_undone() {
+        let output = Fake::new().output(&["clean", "--help"]);
+
+        assert_eq!(output.status.code(), Some(0));
+        let printed = text(&output.stdout);
+        assert!(printed.contains("cannot be undone"), "{printed}");
+    }
+}

@@ -1,6 +1,6 @@
 //! The command line.
 
-/// Finds caches on this Mac and says what removing them would free.
+/// Finds caches on this Mac and removes the ones you choose.
 #[derive(Debug, clap::Parser)]
 #[command(name = desilt_core::APP_NAME, version)]
 pub struct Args {
@@ -13,6 +13,8 @@ pub struct Args {
 pub enum Command {
     /// Show what can be cleaned. Only reads (the default)
     Scan(ScanArgs),
+    /// Remove caches after showing the plan. What a tool cleans is gone for good
+    Clean(CleanArgs),
     /// Show everything about one rule, with its source
     Explain(ExplainArgs),
 }
@@ -25,6 +27,22 @@ pub struct ScanArgs {
     /// Also show the size of Downloads and Trash, which macOS may ask you to allow
     #[arg(long)]
     pub personal: bool,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct CleanArgs {
+    /// Show what would be done, and change nothing
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Take only these rules, by id, separated by commas
+    #[arg(long, value_name = "ID", value_delimiter = ',')]
+    pub only: Vec<String>,
+    /// Do not ask. Without --only, take what `scan` marks with [x]
+    #[arg(long)]
+    pub yes: bool,
+    /// Delete instead of moving to the Trash. This cannot be undone
+    #[arg(long)]
+    pub permanent: bool,
 }
 
 #[derive(Debug, clap::Args)]

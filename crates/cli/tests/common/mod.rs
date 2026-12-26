@@ -12,6 +12,7 @@ use std::process::{Command, ExitCode, Output};
 
 use clap::Parser;
 use desilt::args::Args;
+use desilt::prompt::Terminal;
 use desilt::{App, Console};
 use desilt_core::ports::{PortError, RunningApps};
 use desilt_core::rule::{self, Rule};
@@ -86,6 +87,7 @@ impl Fake {
         let mut console = Console {
             out: &mut out,
             interactive: false,
+            prompt: &mut Terminal,
         };
         let code = desilt::run(args, &app, &mut console).unwrap();
         assert_eq!(format!("{code:?}"), format!("{:?}", ExitCode::SUCCESS));

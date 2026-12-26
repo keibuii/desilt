@@ -20,6 +20,7 @@ mod macos {
 
     use clap::Parser;
     use desilt::args::Args;
+    use desilt::prompt::Terminal;
     use desilt::{App, AppError, Console, render};
     use desilt_core::ports::PortError;
     use desilt_core::rule;
@@ -45,6 +46,7 @@ mod macos {
         let mut console = Console {
             out: &mut io::stdout().lock(),
             interactive,
+            prompt: &mut Terminal,
         };
         desilt::run(args, &app, &mut console)
     }
@@ -73,7 +75,11 @@ mod macos {
                 return ExitCode::SUCCESS;
             }
             AppError::Usage(_) => 2,
-            AppError::Platform(_) | AppError::Output(_) => 1,
+            AppError::Platform(_)
+            | AppError::Prompt(_)
+            | AppError::Tool(_)
+            | AppError::Writers(_)
+            | AppError::Output(_) => 1,
         };
         // There is nowhere left to say that printing failed.
         let _ = render::error(&mut io::stderr(), error);

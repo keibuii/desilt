@@ -1,0 +1,427 @@
+//! What `clean` prints: the plan before the question, and what became of it.
+
+use std::collections::BTreeMap;
+use std::io::{self, Write};
+use std::path::PathBuf;
+
+use desilt_core::clean::{Outcome, Status};
+use desilt_core::plan::{Operation, Plan, Step};
+use desilt_core::ports::PortError;
+use desilt_core::rule::{OwnerCommand, Tier};
+use desilt_core::survey::{Hold, Item, Survey, Target};
+use desilt_core::usage::{Bytes, Usage};
+
+use super::{Layout, hold_message, printable, size_of};
+
+/// What the lines of a plan are written from.
+pub struct PlanView<'a> {
+    pub plan: &'a Plan,
+    pub survey: &'a Survey,
+    /// The file of each program that the plan runs.
+    pub tools: &'a BTreeMap<String, PathBuf>,
+    pub dry_run: bool,
+}
+
+/// What the report of a cleaning is written from.
+pub struct Report<'a> {
+    pub survey: &'a Survey,
+    pub outcomes: &'a [Outcome],
+    /// Of each step, in the order of the outcomes, whether it moves to the Trash.
+    pub in_trash: Vec<bool>,
+    /// The free space before and after, when both could be read.
+    pub free: Option<(Bytes, Bytes)>,
+}
+
+/// What happens to the folders of a step. The plan is printed in this order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fate {
+    Trashed,
+    Deleted,
+    Cleaned,
+}
+
+impl Fate {
+    fn of(step: &Step) -> Fate {
+        match step.operation {
+            Operation::Trash => Fate::Trashed,
+            Operation::Delete => Fate::Deleted,
+            Operation::Command(_) => Fate::Cleaned,
+        }
+    }
+
+    fn heading(self, dry_run: bool) -> String {
+        let will = if dry_run { "Would" } else { "Will" };
+        let what = match self {
+            Fate::Trashed => "move to the Trash",
+            Fate::Deleted => "delete for good",
+            Fate::Cleaned => "clean with its own tool (for good, not through the Trash)",
+        };
+        format!("{will} {what}")
+    }
+}
+
+pub fn looking(out: &mut dyn Write) -> io::Result<()> {
+    writeln!(out, "Looking for caches, which can take a while...")
+}
+
+pub fn nothing_to_clean(out: &mut dyn Write) -> io::Result<()> {
+    writeln!(out, "Nothing to clean.")
+}
+
+pub fn unchanged(out: &mut dyn Write) -> io::Result<()> {
+    writeln!(out, "Nothing was changed.")
+}
+
+pub fn cancelled(out: &mut dyn Write) -> io::Result<()> {
+    writeln!(out, "Cancelled. Nothing was changed.")
+}
+
+/// Why `clean` cannot run where nobody can answer.
+pub fn needs_a_terminal() -> String {
+    "there is no terminal to ask in; pass --yes to clean without being asked, or --dry-run \
+     to only see what would be done"
+        .to_owned()
+}
+
+/// Says why each held item of `named` is left alone. `true` when there is one.
+pub fn left_alone(
+    out: &mut dyn Write,
+    survey: &Survey,
+    named: &[String],
+    layout: &Layout<'_>,
+) -> io::Result<bool> {
+    let mut any = false;
+    let is_named = |item: &&Item| named.contains(&item.rule.id.0);
+    for item in survey.items.iter().filter(is_named) {
+        if let Some(hold) = &item.hold {
+            let why = hold_message(hold, item, layout.rules);
+            writeln!(
+                out,
+                "Left alone: {}: {why}",
+                printable(&item.rule.text.name)
+            )?;
+            any = true;
+        }
+    }
+    Ok(any)
+}
+
+/// An item as a line of the list to choose from.
+pub fn choice(item: &Item) -> String {
+    let size = match size_of(item) {
+        Some(size) => format!("at least {}", size.at_least),
+        None => "size known only after cleaning".to_owned(),
+    };
+    let tier = match item.rule.tier {
+        Tier::Safe => "",
+        Tier::Rebuild => " (REBUILD)",
+    };
+    printable(&format!("{}, {size}{tier}", item.rule.text.name))
+}
+
+/// What will be done, or would be with `--dry-run`. Paths are written whole.
+pub fn plan(out: &mut dyn Write, view: &PlanView<'_>) -> io::Result<()> {
+    for fate in [Fate::Trashed, Fate::Deleted, Fate::Cleaned] {
+        let steps = view.plan.steps().iter();
+        let steps: Vec<&Step> = steps.filter(|step| Fate::of(step) == fate).collect();
+        if steps.is_empty() {
+            continue;
+        }
+        writeln!(out, "\n{}", fate.heading(view.dry_run))?;
+        for item in &view.survey.items {
+            let own = steps.iter().filter(|step| step.rule.id == item.rule.id);
+            planned(out, item, &own.copied().collect::<Vec<_>>(), view)?;
+        }
+    }
+    let unknown = view.plan.steps().iter().any(|s| s.expected.is_none());
+    let total = view.plan.expected.at_least;
+    writeln!(out, "\nIn all: at least {total}{}", not_counted(unknown))
+}
+
+fn not_counted(unknown: bool) -> &'static str {
+    if unknown {
+        ", not counting what only a tool knows"
+    } else {
+        ""
+    }
+}
+
+/// One item of the plan. Nothing when it has no step here.
+fn planned(
+    out: &mut dyn Write,
+    item: &Item,
+    steps: &[&Step],
+    view: &PlanView<'_>,
+) -> io::Result<()> {
+    let Some(first) = steps.first() else {
+        return Ok(());
+    };
+    let size = match size_of(item) {
+        Some(size) => format!("at least {}", size.at_least),
+        None => "what it frees is known only after cleaning".to_owned(),
+    };
+    writeln!(out, "  {}: {size}", printable(&item.rule.text.name))?;
+    for step in steps {
+        let path = step.target.as_path().display().to_string();
+        writeln!(out, "    {}", printable(&path))?;
+    }
+    if let Operation::Command(command) = &first.operation {
+        runs(out, command, view.tools)?;
+    }
+    consequences(out, item)
+}
+
+fn runs(
+    out: &mut dyn Write,
+    command: &OwnerCommand,
+    tools: &BTreeMap<String, PathBuf>,
+) -> io::Result<()> {
+    let program = tools.get(&command.program);
+    let program = program.map_or_else(
+        || command.program.clone(),
+        |path| path.display().to_string(),
+    );
+    let line = format!("{program} {}", command.args.join(" "));
+    writeln!(out, "    runs: {}", printable(&line))
+}
+
+/// What a REBUILD item costs, and what is left to do, to be read before the question.
+fn consequences(out: &mut dyn Write, item: &Item) -> io::Result<()> {
+    if item.rule.tier == Tier::Rebuild {
+        writeln!(out, "    Cost: {}", printable(&item.rule.text.cost))?;
+    }
+    if let Some(after) = &item.rule.text.after {
+        writeln!(out, "    Afterwards: run `{}`", printable(after))?;
+    }
+    Ok(())
+}
+
+/// The steps that were not done, what the others were expected to free, and how to tell.
+pub fn outcomes(out: &mut dyn Write, report: &Report<'_>, layout: &Layout<'_>) -> io::Result<()> {
+    writeln!(out)?;
+    for outcome in report.outcomes {
+        not_done(out, outcome, report.survey, layout)?;
+    }
+    let done = report.outcomes.iter().filter(|o| o.status == Status::Done);
+    let done = done.count();
+    writeln!(out, "Done: {done} of {} folders.", report.outcomes.len())?;
+    if done > 0 {
+        expected(out, report)?;
+    }
+    space(out, report, layout.snapshots)
+}
+
+fn not_done(
+    out: &mut dyn Write,
+    outcome: &Outcome,
+    survey: &Survey,
+    layout: &Layout<'_>,
+) -> io::Result<()> {
+    let item = survey.items.iter().find(|i| i.rule.id == outcome.rule);
+    let why = match &outcome.status {
+        Status::Done => return Ok(()),
+        // The words of `scan` would give the count of the scan, not of now.
+        Status::Skipped(Hold::Unreadable(_)) => {
+            "skipped: not everything in it could be read".to_owned()
+        }
+        Status::Skipped(hold) => match item {
+            Some(item) => hold_message(hold, item, layout.rules),
+            None => "skipped".to_owned(),
+        },
+        Status::Failed(error) => failure(error),
+    };
+    let name = item.map_or(outcome.rule.0.as_str(), |item| &item.rule.text.name);
+    let path = outcome.target.as_path().display().to_string();
+    let (name, path) = (printable(name), printable(&path));
+    writeln!(out, "Not done: {name}, {path}: {why}")
+}
+
+fn failure(error: &PortError) -> String {
+    let said = printable(&error.to_string());
+    match error {
+        // Nothing was started.
+        PortError::ToolMissing(_) => format!("failed: {said}"),
+        PortError::NotFound | PortError::Denied | PortError::TimedOut(_) | PortError::Other(_) => {
+            format!("failed: {said}; part of it may already be removed")
+        }
+    }
+}
+
+/// Measured at the scan, and merged, as folders can share data that only removing both
+/// frees.
+fn expected(out: &mut dyn Write, report: &Report<'_>) -> io::Result<()> {
+    let mut usage = Usage::default();
+    let mut unknown = false;
+    for (item, target) in done_targets(report) {
+        if item.keeps_a_part() {
+            unknown = true;
+        } else {
+            usage.merge(&target.usage);
+        }
+    }
+    let total = usage.reclaimable().at_least;
+    let rest = not_counted(unknown);
+    writeln!(
+        out,
+        "Expected from the steps that were done: at least {total}{rest}"
+    )
+}
+
+fn done_targets<'a>(report: &'a Report<'_>) -> impl Iterator<Item = (&'a Item, &'a Target)> {
+    let items = report.survey.items.iter();
+    let targets = items.flat_map(|item| item.targets.iter().map(move |target| (item, target)));
+    targets.filter(|(item, target)| {
+        report.outcomes.iter().any(|outcome| {
+            outcome.status == Status::Done
+                && outcome.rule == item.rule.id
+                && outcome.target.as_path() == target.path.as_path()
+        })
+    })
+}
+
+/// What was moved to the Trash still takes its room, so then nothing is measured.
+fn space(out: &mut dyn Write, report: &Report<'_>, snapshots: bool) -> io::Result<()> {
+    let is_touched = |outcome: &Outcome| !matches!(outcome.status, Status::Skipped(_));
+    let steps = report.outcomes.iter().zip(&report.in_trash);
+    if steps.clone().any(|(o, &trash)| trash && is_touched(o)) {
+        return writeln!(out, "Empty the Trash to get this space back.");
+    }
+    if !report.outcomes.iter().any(is_touched) {
+        return Ok(());
+    }
+    let Some((before, after)) = report.free else {
+        return writeln!(out, "Free space could not be read.");
+    };
+    let grew = Bytes(after.0.saturating_sub(before.0));
+    let change = if grew > Bytes(0) {
+        format!("grew by {grew}")
+    } else {
+        "did not grow".to_owned()
+    };
+    writeln!(
+        out,
+        "Free space {change} while cleaning; other programs change it too."
+    )?;
+    if snapshots {
+        writeln!(
+            out,
+            "Local snapshots may hold what was removed, so free space may not grow at once."
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use desilt_core::guard::{self, ApprovedPath, FileIdentity, PathFacts, Policy, Refusal};
+    use desilt_core::rule::{self, RuleId};
+
+    use super::*;
+
+    const EMPTY_THE_TRASH: &str = "Empty the Trash to get this space back.\n";
+
+    fn folder() -> ApprovedPath {
+        let policy = Policy {
+            home: PathBuf::from("/Users/u"),
+            home_device: 1,
+            protected: Vec::new(),
+            cache_roots: vec![PathBuf::from("/Users/u/Library/Caches")],
+            cache_folders: Vec::new(),
+        };
+        let facts = PathFacts {
+            path: PathBuf::from("/Users/u/Library/Caches/a"),
+            identity: FileIdentity {
+                device: 1,
+                inode: 1,
+            },
+            crosses_symlink: false,
+            owned_by_user: true,
+        };
+        guard::approve(facts, &policy).unwrap()
+    }
+
+    /// The report of one step that ended so.
+    fn told(status: Status, in_trash: bool, snapshots: bool) -> String {
+        told_with(status, in_trash, (snapshots, Some((Bytes(10), Bytes(10)))))
+    }
+
+    fn told_with(status: Status, in_trash: bool, space: (bool, Option<(Bytes, Bytes)>)) -> String {
+        let survey = Survey {
+            items: Vec::new(),
+            unrecognized: Vec::new(),
+        };
+        let ended = [Outcome {
+            rule: RuleId("a".to_owned()),
+            target: folder(),
+            status,
+        }];
+        let report = Report {
+            survey: &survey,
+            outcomes: &ended,
+            in_trash: vec![in_trash],
+            free: space.1,
+        };
+        let layout = Layout {
+            home: Path::new("/Users/u"),
+            rules: &[] as &[rule::Rule],
+            snapshots: space.0,
+        };
+        let mut out = Vec::new();
+        outcomes(&mut out, &report, &layout).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn says_to_empty_the_trash_and_measures_nothing() {
+        for status in [Status::Done, Status::Failed(PortError::Denied)] {
+            let told = told(status, true, false);
+
+            assert!(told.ends_with(EMPTY_THE_TRASH), "{told}");
+            assert!(!told.contains("Free space"), "{told}");
+        }
+        let skipped = Status::Skipped(Hold::Refused(Refusal::Protected));
+        let told = told(skipped, true, false);
+        assert!(!told.contains("Trash"), "{told}");
+        assert!(!told.contains("Free space"), "{told}");
+    }
+
+    #[test]
+    fn never_says_that_free_space_shrank() {
+        for (before, after) in [(2_000, 1_000), (1_000, 1_000)] {
+            let free = Some((Bytes(before), Bytes(after)));
+
+            let told = told_with(Status::Done, false, (false, free));
+
+            assert!(told.contains("Free space did not grow"), "{told}");
+            assert!(!told.contains('-'), "{told}");
+            assert!(!told.contains("snapshots"), "{told}");
+        }
+        let free = Some((Bytes(1_000), Bytes(5_001_000)));
+        let told = told_with(Status::Done, false, (true, free));
+        assert!(told.contains("Free space grew by 5 MB"), "{told}");
+        assert!(told.contains("Local snapshots"), "{told}");
+        let unread = told_with(Status::Done, false, (false, None));
+        assert!(unread.contains("Free space could not be read"), "{unread}");
+    }
+
+    #[test]
+    fn says_that_a_failed_removal_may_have_removed_a_part() {
+        let part = "part of it may already be removed";
+        for error in [
+            PortError::TimedOut("uv".to_owned()),
+            PortError::Other("broken \u{1b}[2J".to_owned()),
+        ] {
+            let told = told(Status::Failed(error), false, false);
+
+            assert!(told.contains(part), "{told}");
+            assert!(!told.contains('\u{1b}'), "{told}");
+            assert!(told.contains("Done: 0 of 1 folders."), "{told}");
+            assert!(!told.contains("Expected"), "{told}");
+        }
+        let missing = Status::Failed(PortError::ToolMissing("uv".to_owned()));
+        let told = told(missing, false, false);
+        assert!(!told.contains(part), "{told}");
+    }
+}

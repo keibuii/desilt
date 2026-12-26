@@ -34,7 +34,7 @@ mod tests {
             "[ ] The beta cache",
             "NOT RECOGNIZED: shown only, never deleted",
             "~/Library/Caches/colima 101 MB",
-            "Selected: at least 2 MB\n",
+            "Selected: at least 2 MB        Next: desilt clean\n",
         ];
         let mut rest = printed.as_str();
         for part in in_order {
@@ -43,7 +43,6 @@ mod tests {
             rest = &rest[at + part.len()..];
         }
         assert!(!printed.contains(fake.home.to_str().unwrap()), "{printed}");
-        assert!(!printed.contains("clean\n"), "{printed}");
     }
 
     #[test]
@@ -59,6 +58,17 @@ mod tests {
     }
 
     #[test]
+    fn does_not_point_to_clean_when_nothing_is_preselected() {
+        let fake = Fake::new();
+        fake.file("Library/Caches/beta/data", 1_000);
+
+        let printed = fake.run(vec![trash_rule("beta", "rebuild")], &["scan"]);
+
+        assert!(printed.ends_with("Selected: at least 0 B\n"), "{printed}");
+        assert!(!printed.contains("Next:"), "{printed}");
+    }
+
+    #[test]
     fn shows_an_unknown_size_for_a_partial_command() {
         let fake = Fake::new();
         fake.file("Library/pnpm/store/v10/data", 2_000_000);
@@ -67,7 +77,10 @@ mod tests {
         let printed = fake.run(vec![pnpm_rule(), npm_rule()], &["scan"]);
 
         assert!(printed.contains("unknown   what it frees"), "{printed}");
-        assert!(printed.contains("Selected: at least 0 B\n"), "{printed}");
+        assert!(
+            printed.contains("Selected: at least 0 B        Next: desilt clean\n"),
+            "{printed}"
+        );
         assert!(
             printed.ends_with("Not checked, not installed: npm\n"),
             "{printed}"

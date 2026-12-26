@@ -3,6 +3,7 @@
 //!
 //! This file holds what the lines of a scan, the JSON document and `explain` share.
 
+mod clean;
 mod document;
 mod explain;
 mod lines;
@@ -18,6 +19,10 @@ use desilt_core::usage::Reclaimable;
 
 use crate::AppError;
 
+pub use clean::{
+    PlanView, Report, cancelled, choice, left_alone, looking, needs_a_terminal, nothing_to_clean,
+    outcomes, plan, unchanged,
+};
 pub use document::json;
 pub use explain::rule;
 pub use lines::{item, survey};
@@ -145,6 +150,11 @@ pub fn error(out: &mut dyn Write, error: &AppError) -> io::Result<()> {
         AppError::Usage(text) => text.clone(),
         AppError::Platform(error) => format!("cannot look at this Mac: {error}"),
         AppError::Output(error) => format!("cannot write the result: {error}"),
+        AppError::Prompt(error) => {
+            format!("could not read your answer, nothing was removed: {error}")
+        }
+        AppError::Tool(error) => format!("cannot run the tool, nothing was removed: {error}"),
+        AppError::Writers(error) => format!("cannot start cleaning, nothing was removed: {error}"),
     };
     writeln!(out, "{}: {}", desilt_core::APP_NAME, printable(&text))
 }

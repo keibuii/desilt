@@ -4,6 +4,7 @@
 
 pub mod args;
 pub mod commands;
+pub mod prompt;
 pub mod render;
 
 use std::io::{self, Write};
@@ -14,7 +15,8 @@ use desilt_core::rule::Rule;
 use desilt_platform::MacPlatform;
 
 use crate::args::{Args, Command, ScanArgs};
-use crate::commands::{explain, scan};
+use crate::commands::{clean, explain, scan};
+use crate::prompt::Prompt;
 
 /// What every command works with.
 pub struct App {
@@ -22,10 +24,12 @@ pub struct App {
     pub platform: MacPlatform,
 }
 
-/// Where a command writes, and whether someone can answer it.
+/// Where a command writes, and whether and how someone can answer it.
 pub struct Console<'a> {
     pub out: &'a mut dyn Write,
     pub interactive: bool,
+    /// Asked only when `interactive` is true.
+    pub prompt: &'a mut dyn Prompt,
 }
 
 /// Why a whole command failed.
@@ -34,6 +38,12 @@ pub enum AppError {
     /// The command line asked for something that does not exist.
     Usage(String),
     Platform(PortError),
+    /// No answer could be read, so nothing was removed.
+    Prompt(io::Error),
+    /// The tool that would clean cannot be named, so nothing was removed.
+    Tool(PortError),
+    /// The right to remove was not given, so nothing was removed.
+    Writers(PortError),
     Output(io::Error),
 }
 
@@ -50,6 +60,7 @@ pub fn run(args: Args, app: &App, console: &mut Console<'_>) -> Result<ExitCode,
         .unwrap_or_else(|| Command::Scan(ScanArgs::default()));
     let code = match command {
         Command::Scan(args) => scan::run(&args, app, console)?,
+        Command::Clean(args) => clean::run(&args, app, console)?,
         Command::Explain(args) => explain::run(&args, app, console)?,
     };
     console.out.flush()?;
