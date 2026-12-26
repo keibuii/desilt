@@ -12,7 +12,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::process::Stdio;
 
-    use desilt_core::rule;
+    use desilt_core::rule::{self, Verified};
     use serde_json::Value;
 
     use crate::common::{Fake, npm_rule, pnpm_rule, snapshot, text, trash_rule};
@@ -384,7 +384,8 @@ verified = "pending"
 
         assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
         let printed = text(&output.stdout);
-        assert!(printed.contains("[ ] Microsoft Edge cache"), "{printed}");
+        // Whether it is selected depends on the Mac: this is the real program, and Edge may run.
+        assert!(printed.contains("] Microsoft Edge cache"), "{printed}");
         assert_eq!(printed, text(&fake.output(&["scan"]).stdout));
     }
 
@@ -396,12 +397,16 @@ verified = "pending"
         let printed = text(&output.stdout);
         let edge = rule::embedded();
         let edge = rule::find(&edge, "edge-cache").unwrap();
+        let tested = match &edge.evidence.verified {
+            Verified::Pending => "not tested yet",
+            Verified::On(versions) => versions,
+        };
         for part in [
             edge.evidence.source.as_str(),
             edge.text.cost.as_str(),
             edge.text.recreated_by.as_str(),
             "~/Library/Caches/Microsoft Edge",
-            "not tested yet",
+            tested,
         ] {
             assert!(printed.contains(part), "{part:?}:\n{printed}");
         }

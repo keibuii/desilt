@@ -247,7 +247,7 @@ mod demo {
             Ok(own_files.all(|path| is_kept(&self.home.join(path))))
         }
 
-        /// The real program, with the made-up home and tools and every rule unlocked.
+        /// The real program, with the made-up home and tools and no rule locked.
         fn app(&self) -> Result<App, PortError> {
             let platform = MacPlatform::new(&self.home, self.bin.clone().into_os_string())?;
             Ok(App {
@@ -305,10 +305,14 @@ mod demo {
         format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
     }
 
+    /// Every rule. One that was not tried yet is unlocked, and the others keep what they say.
     fn unlocked() -> Vec<Rule> {
         let mut rules = rule::embedded();
         for rule in &mut rules {
-            rule.evidence.verified = Verified::On("not really, unlocked for the demo".to_owned());
+            if rule.evidence.verified == Verified::Pending {
+                let text = "not really, unlocked for the demo";
+                rule.evidence.verified = Verified::On(text.to_owned());
+            }
         }
         rules
     }
