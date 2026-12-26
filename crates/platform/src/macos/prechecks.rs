@@ -22,14 +22,15 @@ pub struct MacPrechecks {
     pub env_link_mode: Option<String>,
     /// Every file that can set the link mode for more than one project.
     pub config_files: Vec<PathBuf>,
+    /// The Go build cache.
+    pub go_cache: PathBuf,
 }
 
 impl Prechecks for MacPrechecks {
     fn passes(&self, precheck: Precheck) -> Result<bool, PortError> {
         match precheck {
             Precheck::UvLinkModeNotSymlink => self.uv_links_are_safe(),
-            // Nothing looks for them yet, and not knowing counts as failed.
-            Precheck::NoGoFuzzInputs => Ok(false),
+            Precheck::NoGoFuzzInputs => holds_no_fuzz_inputs(&self.go_cache),
         }
     }
 }
@@ -47,6 +48,34 @@ impl MacPrechecks {
             }
         }
         Ok(true)
+    }
+}
+
+/// Whether the Go build cache holds no fuzzing inputs: its `fuzz` folder is missing or empty.
+/// A link or a file of that name counts as holding some, as what it stands for is not known.
+fn holds_no_fuzz_inputs(go_cache: &Path) -> Result<bool, PortError> {
+    let fuzz = go_cache.join("fuzz");
+    let kind = match fs::symlink_metadata(&fuzz) {
+        Ok(metadata) => metadata.file_type(),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(true),
+        Err(error) => return Err(port_error(error)),
+    };
+    if !kind.is_dir() {
+        return Ok(false);
+    }
+    // One entry is enough, so no more is read.
+    let first = fs::read_dir(&fuzz).map_err(port_error)?.next();
+    let first = first.transpose().map_err(port_error)?;
+    Ok(first.is_none())
+}
+
+/// The Go build cache, given `home` and the value of `GOCACHE`. An empty value counts as not
+/// set. A cache named in Go's own settings file is not looked for, because tools are run with
+/// `GOENV=off`.
+pub(crate) fn go_cache(home: &Path, gocache: Option<&OsStr>) -> PathBuf {
+    match non_empty(gocache) {
+        Some(folder) => home.join(folder),
+        None => home.join("Library/Caches/go-build"),
     }
 }
 
@@ -121,7 +150,7 @@ fn non_empty(value: Option<&OsStr>) -> Option<&OsStr> {
 #[cfg(test)]
 mod tests {
     use std::fs::{self, Permissions};
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
     use tempfile::TempDir;
 
@@ -134,6 +163,7 @@ mod tests {
         let checks = MacPrechecks {
             env_link_mode: env.map(str::to_owned),
             config_files: files.to_vec(),
+            go_cache: PathBuf::new(),
         };
         checks.passes(CHECK)
     }
@@ -269,5 +299,74 @@ mod tests {
             relative.iter().all(|file| file.is_absolute()),
             "{relative:?}"
         );
+    }
+
+    /// The answer of the fuzz check for the Go build cache at `folder`.
+    fn fuzz_free(folder: &Path) -> Result<bool, PortError> {
+        let checks = MacPrechecks {
+            env_link_mode: None,
+            config_files: Vec::new(),
+            go_cache: folder.to_path_buf(),
+        };
+        checks.passes(Precheck::NoGoFuzzInputs)
+    }
+
+    #[test]
+    fn a_go_cache_without_fuzzing_inputs_passes() {
+        let temp = TempDir::new().unwrap();
+        let cache = temp.path().join("go-build");
+        assert_eq!(fuzz_free(&cache), Ok(true));
+        write(&cache.join("00/x"), "");
+        assert_eq!(fuzz_free(&cache), Ok(true));
+        fs::create_dir(cache.join("fuzz")).unwrap();
+        assert_eq!(fuzz_free(&cache), Ok(true));
+    }
+
+    #[test]
+    fn anything_in_fuzz_fails_the_precheck() {
+        let temp = TempDir::new().unwrap();
+        let file = temp.path().join("file");
+        write(&file.join("fuzz/x"), "");
+        assert_eq!(fuzz_free(&file), Ok(false));
+        let folder = temp.path().join("folder");
+        fs::create_dir_all(folder.join("fuzz/example.com")).unwrap();
+        assert_eq!(fuzz_free(&folder), Ok(false));
+    }
+
+    #[test]
+    fn a_fuzz_that_is_not_a_folder_fails_the_precheck() {
+        let temp = TempDir::new().unwrap();
+        let file = temp.path().join("file");
+        write(&file.join("fuzz"), "");
+        assert_eq!(fuzz_free(&file), Ok(false));
+        let linked = temp.path().join("linked");
+        fs::create_dir_all(linked.join("empty")).unwrap();
+        symlink(linked.join("empty"), linked.join("fuzz")).unwrap();
+        assert_eq!(fuzz_free(&linked), Ok(false));
+    }
+
+    #[test]
+    fn a_go_cache_that_cannot_be_read_is_an_error() {
+        let temp = TempDir::new().unwrap();
+        let fuzz = temp.path().join("go-build/fuzz");
+        fs::create_dir_all(&fuzz).unwrap();
+        fs::set_permissions(&fuzz, Permissions::from_mode(0o000)).unwrap();
+        assert_eq!(
+            fuzz_free(&temp.path().join("go-build")),
+            Err(PortError::Denied)
+        );
+        fs::set_permissions(&fuzz, Permissions::from_mode(0o700)).unwrap();
+        write(&temp.path().join("plain"), "");
+        assert!(fuzz_free(&temp.path().join("plain")).is_err());
+    }
+
+    #[test]
+    fn looks_for_the_go_cache_where_gocache_says() {
+        let home = Path::new("/h");
+        let found = |value: Option<&str>| go_cache(home, value.map(OsStr::new));
+        assert_eq!(found(None), Path::new("/h/Library/Caches/go-build"));
+        assert_eq!(found(Some("")), Path::new("/h/Library/Caches/go-build"));
+        assert_eq!(found(Some("/x/build")), Path::new("/x/build"));
+        assert_eq!(found(Some("build")), Path::new("/h/build"));
     }
 }

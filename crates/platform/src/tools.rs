@@ -53,7 +53,8 @@ const PROFILE: &str = concat!(
 
 /// Keep a tool that is asked a question from trying to write files or to download anything,
 /// which the sandbox would refuse, and the tool might then fail. A tool that cleans gets them
-/// too, so that both times it speaks of the same cache.
+/// too, so that both times it speaks of the same cache. The Go ones also keep the user's own
+/// flags from widening what a cleaning command removes.
 const QUIET: &[(&str, &str)] = &[
     // `npm` writes a log file on every run, and removes old ones.
     ("npm_config_logs_dir", "/dev/null"),
@@ -62,6 +63,13 @@ const QUIET: &[(&str, &str)] = &[
     // `pnpm` would download the version that a `package.json` asks for.
     ("COREPACK_ENABLE_NETWORK", "0"),
     ("pnpm_config_pm_on_fail", "ignore"),
+    // `go` takes flags such as `-modcache` from `GOFLAGS`, and from its own settings file
+    // while `GOFLAGS` is empty.
+    ("GOENV", "off"),
+    ("GOFLAGS", ""),
+    // `go` would download the version that a `go.mod` or `go.work` asks for.
+    ("GOTOOLCHAIN", "local"),
+    ("GOWORK", "off"),
 ];
 
 const OUTPUT_LIMIT: usize = 64 * 1024;
@@ -661,6 +669,10 @@ mod tests {
             ("PYTHONDONTWRITEBYTECODE", "1"),
             ("COREPACK_ENABLE_NETWORK", "0"),
             ("pnpm_config_pm_on_fail", "ignore"),
+            ("GOENV", "off"),
+            ("GOFLAGS", ""),
+            ("GOTOOLCHAIN", "local"),
+            ("GOWORK", "off"),
         ];
         let body: Vec<String> = names
             .iter()
@@ -1130,7 +1142,8 @@ mod tests {
         let fake = Fakes::new();
         let seen = written(&fake, "seen");
         let names = "npm_config_logs_dir npm_config_update_notifier PYTHONDONTWRITEBYTECODE \
-                     COREPACK_ENABLE_NETWORK pnpm_config_pm_on_fail";
+                     COREPACK_ENABLE_NETWORK pnpm_config_pm_on_fail GOENV GOFLAGS GOTOOLCHAIN \
+                     GOWORK";
         let body = format!(
             "{{ echo \"$HOME\"; echo \"$PATH\"; pwd -P; read line; echo $?\n\
              for name in {names}; do eval echo \\$$name; done; }} > '{seen}'"
@@ -1139,8 +1152,32 @@ mod tests {
         assert_eq!(cleaned(&fake, &body), Ok(()));
 
         let (home, bin) = (fake.home.display(), fake.bin.display());
-        let expected = format!("{home}\n{bin}:/bin\n{home}\n1\n/dev/null\nfalse\n1\n0\nignore\n");
+        let quiet = "/dev/null\nfalse\n1\n0\nignore\noff\n\nlocal\noff\n";
+        let expected = format!("{home}\n{bin}:/bin\n{home}\n1\n{quiet}");
         assert_eq!(read(&fake, "seen"), expected);
+    }
+
+    // The environment of this process must not be changed, so the two tests above are run again
+    // in a process of their own, which has the flags of a user who would widen `go clean`.
+    #[test]
+    #[expect(clippy::disallowed_methods, reason = "runs this test program again")]
+    fn the_go_settings_of_the_user_reach_no_tool() {
+        let tests = [
+            "tools::tests::asks_tools_without_letting_them_write",
+            "tools::tests::a_tool_that_cleans_sees_home_and_the_quiet_variables",
+        ];
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(tests)
+            .arg("--exact")
+            .env("GOENV", "/tmp/nothing")
+            .env("GOFLAGS", "-modcache")
+            .env("GOTOOLCHAIN", "auto")
+            .env("GOWORK", "/tmp/nothing")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{said}");
+        assert!(said.contains("2 passed"), "{said}");
     }
 
     // Ctrl-C in the terminal then stops both.

@@ -43,7 +43,7 @@ use crate::macos::{
     locator::MacLocator,
     meter::MacMeter,
     paths::{MacPaths, effective_user, policy_for},
-    prechecks::{MacPrechecks, uv_config_files},
+    prechecks::{MacPrechecks, go_cache, uv_config_files},
     space::MacSpace,
 };
 #[cfg(target_os = "macos")]
@@ -223,6 +223,7 @@ fn prechecks(home: &Path) -> MacPrechecks {
             config_dirs.as_deref(),
             config_file.as_deref(),
         ),
+        go_cache: go_cache(home, env::var_os("GOCACHE").as_deref()),
     }
 }
 
