@@ -527,7 +527,7 @@ mod tests {
 
             ran.exits_with(3);
             ran.says("Left alone: The beta cache: shown only: removing it has not been tested");
-            ran.says("Nothing to clean.");
+            ran.says(NOTHING_NOW);
             assert!(is_there(&fake, "Library/Caches/beta/data"));
             assert!(!is_there(&fake, "Library/Logs"));
         }
@@ -541,7 +541,7 @@ mod tests {
         let ran = unasked(&fake, rules, &["--yes", "--permanent"]);
 
         ran.exits_with(0);
-        ran.says("Nothing to clean.");
+        ran.says(NOTHING_NOW);
         ran.never_says("Left alone");
         assert!(!is_there(&fake, "Library/Logs"));
     }
@@ -702,6 +702,40 @@ mod tests {
             at_the_question.contains(src.to_str().unwrap()),
             "{at_the_question}"
         );
+    }
+
+    const NOTHING_NOW: &str = "Nothing to clean now. `desilt scan` shows what was found \
+                               and why it is left alone.\n";
+
+    #[test]
+    fn does_not_say_there_is_nothing_when_something_is_held() {
+        let (fake, mut rules) = two_tiers();
+        rules[0].evidence.verified = Verified::Pending;
+
+        let held = unasked(&fake, rules, &["--yes", "--permanent"]);
+        let empty = unasked(&Fake::new(), vec![cargo_rule()], &["--yes", "--permanent"]);
+
+        held.says(NOTHING_NOW);
+        empty.says("Nothing to clean.\n");
+    }
+
+    #[test]
+    fn names_a_named_rule_whose_cache_is_not_there() {
+        let (fake, mut rules) = two_tiers();
+        rules.push(cargo_rule());
+        let arguments = [
+            "--only",
+            "cargo-registry,alpha,cargo-registry",
+            "--yes",
+            "--permanent",
+        ];
+
+        let ran = unasked(&fake, rules, &arguments);
+
+        ran.exits_with(0);
+        let said = "Not found on this Mac: Cargo registry cache.\n";
+        assert_eq!(ran.printed.matches(said).count(), 1, "{}", ran.printed);
+        assert!(!is_there(&fake, "Library/Caches/alpha/data"));
     }
 
     #[test]

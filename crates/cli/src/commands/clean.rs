@@ -68,7 +68,7 @@ fn until_yes(
     layout: &Layout<'_>,
 ) -> Result<Next, AppError> {
     let survey = look(args, app, console, layout)?;
-    let held = render::left_alone(console.out, &survey, &args.only, layout)?;
+    let held = render::about_named(console.out, &survey, &args.only, layout)?;
     let Some(chosen) = choose(args, &survey, console)? else {
         return cancelled(console);
     };
@@ -76,7 +76,7 @@ fn until_yes(
     let settled = Settled { plan, survey, held };
     let is_empty = settled.plan.steps().is_empty();
     if is_empty {
-        render::nothing_to_clean(console.out)?;
+        render::nothing_to_clean(console.out, &settled.survey)?;
     } else {
         show(args, app, console, &settled)?;
     }

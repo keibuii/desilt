@@ -20,7 +20,7 @@ use desilt_core::usage::Reclaimable;
 use crate::AppError;
 
 pub use clean::{
-    Cleaned, PlanView, Report, cancelled, choice, cleaning, left_alone, looking, needs_a_terminal,
+    Cleaned, PlanView, Report, about_named, cancelled, choice, cleaning, looking, needs_a_terminal,
     nothing_to_clean, outcomes, plan, unchanged,
 };
 pub use document::json;

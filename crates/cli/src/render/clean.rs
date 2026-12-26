@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::PathBuf;
 
+use desilt_core::APP_NAME;
 use desilt_core::clean::{Outcome, Status};
 use desilt_core::plan::{Operation, Plan, Step};
 use desilt_core::ports::PortError;
@@ -69,8 +70,15 @@ pub fn looking(out: &mut dyn Write) -> io::Result<()> {
     writeln!(out, "Looking for caches, which can take a while...")
 }
 
-pub fn nothing_to_clean(out: &mut dyn Write) -> io::Result<()> {
-    writeln!(out, "Nothing to clean.")
+/// "Nothing" alone would be untrue when caches were found and are held.
+pub fn nothing_to_clean(out: &mut dyn Write, survey: &Survey) -> io::Result<()> {
+    if survey.items.iter().all(|item| item.hold.is_none()) {
+        return writeln!(out, "Nothing to clean.");
+    }
+    writeln!(
+        out,
+        "Nothing to clean now. `{APP_NAME} scan` shows what was found and why it is left alone."
+    )
 }
 
 pub fn unchanged(out: &mut dyn Write) -> io::Result<()> {
@@ -92,27 +100,30 @@ pub fn needs_a_terminal() -> String {
         .to_owned()
 }
 
-/// Says why each held item of `named` is left alone. `true` when there is one.
-pub fn left_alone(
+/// Says of each rule of `named` that is held why it is left alone, and of each whose cache is
+/// not on this Mac that it was not found. `true` when one is held.
+pub fn about_named(
     out: &mut dyn Write,
     survey: &Survey,
     named: &[String],
     layout: &Layout<'_>,
 ) -> io::Result<bool> {
-    let mut any = false;
-    let is_named = |item: &&Item| named.contains(&item.rule.id.0);
-    for item in survey.items.iter().filter(is_named) {
+    let mut any_held = false;
+    // In the order of the rules, and each once, however often it was named.
+    let rules = layout.rules.iter();
+    for rule in rules.filter(|rule| named.contains(&rule.id.0)) {
+        let name = printable(&rule.text.name);
+        let Some(item) = survey.items.iter().find(|item| item.rule.id == rule.id) else {
+            writeln!(out, "Not found on this Mac: {name}.")?;
+            continue;
+        };
         if let Some(hold) = &item.hold {
             let why = hold_message(hold, item, layout.rules);
-            writeln!(
-                out,
-                "Left alone: {}: {why}",
-                printable(&item.rule.text.name)
-            )?;
-            any = true;
+            writeln!(out, "Left alone: {name}: {why}")?;
+            any_held = true;
         }
     }
-    Ok(any)
+    Ok(any_held)
 }
 
 /// An item as a line of the list to choose from.
