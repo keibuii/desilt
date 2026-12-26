@@ -28,6 +28,8 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "macos")]
+use desilt_core::APP_NAME;
+#[cfg(target_os = "macos")]
 use desilt_core::guard::Policy;
 #[cfg(target_os = "macos")]
 use desilt_core::ports::{PortError, ReadPorts, RunningApps, WritePorts};
@@ -49,9 +51,9 @@ use crate::remover::FsRemover;
 #[cfg(target_os = "macos")]
 use crate::tools::Tools;
 
-/// Where the log of removals is kept, below home.
+/// The folder for logs, below home. The log of removals is in one named after the program.
 #[cfg(target_os = "macos")]
-const LOG_FOLDER: &str = "Library/Logs/desilt";
+const LOGS: &str = "Library/Logs";
 
 /// Every port of one home folder on this Mac, and the policy that goes with them.
 #[cfg(target_os = "macos")]
@@ -123,8 +125,8 @@ impl MacPlatform {
     fn open_writers_as(&self, user: u32) -> Result<Writers, PortError> {
         // Before anything is created: a log that root made could not be opened again.
         if user == 0 {
-            let text = "desilt removes nothing when run as root; run it again without sudo";
-            return Err(PortError::Other(text.to_owned()));
+            let text = format!("{APP_NAME} removes nothing when run as root; run it without sudo");
+            return Err(PortError::Other(text));
         }
         if cfg!(debug_assertions) {
             // Before anything is created.
@@ -132,7 +134,7 @@ impl MacPlatform {
         }
         // Read again: what is protected may have changed since the scan.
         let policy = policy_for(&self.policy.home)?;
-        let journal = FileJournal::open(&policy.home.join(LOG_FOLDER))?;
+        let journal = FileJournal::open(&policy.home.join(LOGS).join(APP_NAME))?;
         Ok(Writers {
             policy,
             remover: FsRemover,
