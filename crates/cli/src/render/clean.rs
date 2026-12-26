@@ -84,14 +84,21 @@ pub fn looking(out: &mut dyn Write) -> io::Result<()> {
     writeln!(out, "Looking for caches, which can take a while...")
 }
 
-/// "Nothing" alone would be untrue when caches were found and are held.
+/// "Nothing" alone would be untrue when caches were found, whether they are held or wait
+/// to be named.
 pub fn nothing_to_clean(out: &mut dyn Write, survey: &Survey) -> io::Result<()> {
-    if survey.items.iter().all(|item| item.hold.is_none()) {
+    if survey.items.is_empty() {
         return writeln!(out, "Nothing to clean.");
     }
+    let is_held = survey.items.iter().any(|item| item.hold.is_some());
+    let why = if is_held {
+        " and why it is left alone"
+    } else {
+        ""
+    };
     writeln!(
         out,
-        "Nothing to clean now. `{APP_NAME} scan` shows what was found and why it is left alone."
+        "Nothing to clean now. `{APP_NAME} scan` shows what was found{why}."
     )
 }
 

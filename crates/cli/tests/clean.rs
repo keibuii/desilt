@@ -707,6 +707,18 @@ mod tests {
     const NOTHING_NOW: &str = "Nothing to clean now. `desilt scan` shows what was found \
                                and why it is left alone.\n";
 
+    // A rebuild cache that nobody named is found and not held, yet it is left.
+    #[test]
+    fn does_not_say_there_is_nothing_when_a_cache_waits_to_be_named() {
+        let (fake, mut rules) = two_tiers();
+        rules.remove(0);
+
+        let ran = unasked(&fake, rules, &["--yes", "--permanent"]);
+
+        ran.says("Nothing to clean now. `desilt scan` shows what was found.\n");
+        assert!(is_there(&fake, "Library/Caches/beta/data"));
+    }
+
     #[test]
     fn does_not_say_there_is_nothing_when_something_is_held() {
         let (fake, mut rules) = two_tiers();
