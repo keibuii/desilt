@@ -43,15 +43,7 @@ printf '%s\n' packages: '  - apps/*' '  - packages/*' > pnpm-workspace.yaml
 pnpm install
 only_the_top_goes "$CODE/monorepo"
 
-# pnpm leaves the mark of npm where it is, so both ways would do. Only its own is unlocked here. When
-# both are, desilt names the one of npm, as it comes first in the rule.
-say "a project that npm installed before, with its lockfile still there"
-make_project "$CODE/switched"
-cd "$CODE/switched"
-npm install
-pnpm install
-shows offered "$PWD/node_modules"
-[ -e package-lock.json ] && [ -e node_modules/.package-lock.json ] || fail "npm left nothing"
+is_held_after_a_switch npm package-lock.json pnpm
 comes_back "$PWD"
 works_in "$PWD"
 

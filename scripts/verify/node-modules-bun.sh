@@ -37,14 +37,19 @@ held_in_while "$COPY" project_in_use bun bun run hold
 
 runs_nothing_of_the_repository
 
-# Bun leaves no mark of its own, and that of npm where it is. So nothing shows who installed it.
-say "a project that npm installed before, without its lockfile"
-make_project "$CODE/switched"
-cd "$CODE/switched"
-npm install
-bun install
-rm package-lock.json
+# Bun has no mark of its own, so that of the tool before it still speaks against it.
+npm install --global pnpm@12
+is_held_after_a_switch pnpm pnpm-lock.yaml bun
 shows record_of_another_tool "$PWD/node_modules"
 removes_nothing "$PWD"
+
+is_held_after_a_switch npm package-lock.json bun
+shows record_of_another_tool "$PWD/node_modules"
+removes_nothing "$PWD"
+echo "installed from scratch:"
+rm -r node_modules
+bun install
+comes_back "$PWD"
+works_in "$PWD"
 
 passed "$RULE bun.lock"

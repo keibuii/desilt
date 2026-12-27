@@ -154,6 +154,21 @@ is_held_without() {
   is_offered_in "$APP"
 }
 
+# is_held_after_a_switch <first tool> <its lockfile> <second tool>: the second one leaves the mark
+# of the first where it is, so nothing shows which of them installed what is there. Ends in that
+# project, with the lockfile of the first put aside.
+is_held_after_a_switch() {
+  say "a project that went from $1 to $3, with $2 still there"
+  make_project "$CODE/from-$1"
+  cd "$CODE/from-$1"
+  "$1" install
+  "$3" install
+  shows records_of_several_tools "$PWD/node_modules"
+  removes_nothing "$PWD"
+  echo "without $2:"
+  mv "$2" "$WORK/$2"
+}
+
 program_waits() {
   WAIT=1 node index.js
 }
