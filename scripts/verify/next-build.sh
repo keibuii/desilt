@@ -117,7 +117,8 @@ in_a_monorepo() {
   shows offered "$root/node_modules"
   start_in "$root" next-server server_waits node_modules/.bin/next dev apps/shop
   shows project_in_use "$root/apps/shop/.next"
-  shows project_in_use "$root/node_modules"
+  # The command itself leads into this one.
+  shows in_use "$root/node_modules"
   removes_nothing "$root" next-build,node-modules
   release
   shows offered "$root/apps/shop/.next"
