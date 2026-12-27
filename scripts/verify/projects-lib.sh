@@ -195,16 +195,16 @@ put_back() {
   done < "$WORK/trash.new"
 }
 
-# for_good [check]: removes the build folders for good, and proves that they gave what was promised
-# and that nothing else is gone or changed. Another check than this one is for a tool that shares
-# its files with other projects, so that desilt promises little on purpose.
+# for_good [little]: removes the build folders for good, and proves that they gave what was promised
+# and that nothing else is gone or changed. `little` is for a tool that shares its files with other
+# projects, so that desilt promises next to nothing on purpose.
 for_good() {
   say "clean --only $RULE --yes --permanent"
   around > "$WORK/around.before"
   names > "$WORK/names.before"
   # As late as can be, as in lib.sh.
   is_offered_in "$APP"
-  "${1:-promises_enough}"
+  "promises_${1:-enough}"
   BEFORE=$(settled_free_space)
   : > "$START"
   cleans delete --permanent
@@ -213,7 +213,7 @@ for_good() {
   only_what_may_go "$WORK/names.before" "$WORK/names.after"
   around > "$WORK/around.after"
   same "$WORK/around.before" "$WORK/around.after" "what lies around it"
-  kept_promise "$RULE"
+  kept_promise "$RULE" "${1:-enough}"
   if (works) > /dev/null 2>&1; then fail "\`works\` does not look at what was built"; fi
 }
 

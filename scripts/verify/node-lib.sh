@@ -93,12 +93,12 @@ packages_work_in() {
 
 # --- The removal ---
 
-# is_removed_and_made_again <check of for_good>: all that a trial proves of a way in APP.
+# is_removed_and_made_again [little]: all that a trial proves of a way in APP.
 is_removed_and_made_again() {
   through_the_trash
   echo "SIZES of ${CACHE[0]#"$CODE/"}: promised $PROMISED, du $(taken)"
   fingerprint "$STORE" > "$WORK/store.before"
-  for_good "$1"
+  for_good "${1:-enough}"
   fingerprint "$STORE" > "$WORK/store.after"
   same "$WORK/store.before" "$WORK/store.after" "what the tool keeps for all projects"
   made_again
@@ -111,13 +111,31 @@ taken() {
   echo $((kilobytes * 1024))
 }
 
-# A check for for_good, where the tool clones each file from its store. Removing the clone gives
-# next to nothing back, however large it looks, and desilt has to say so.
+# For for_good, where the tool clones each file from its store. Removing the clone gives next to
+# nothing back, however large it looks, and desilt has to say so. How much became free is too coarse
+# to show that it was no more, so the file system is asked what each file has for itself.
 promises_little() {
-  local taken
+  local taken private
   taken=$(taken)
+  private=$(private_size "${CACHE[@]}")
+  echo "the files have $private bytes for themselves, of $taken"
+  head -c 1000000 /dev/urandom > "$WORK/own"
+  [ "$(private_size "$WORK/own")" -ge 1000000 ] || fail "what a file has for itself is not read"
+  [ "$private" -lt $((TOLERANCE / 4)) ] || fail "$private bytes would come back"
   [ "$taken" -gt $((5 * TOLERANCE)) ] || fail "$taken bytes are too few to prove anything"
   [ "$PROMISED" -lt $((TOLERANCE / 4)) ] || fail "$PROMISED bytes are promised of a shared folder"
+}
+
+# private_size <path>...: ATTR_CMNEXT_PRIVATESIZE of all files, the bytes that no clone shares.
+private_size() {
+  /usr/bin/perl -MFile::Find -we '
+    my $sum = 0;
+    find({ no_chdir => 1, wanted => sub {
+      my ($asked, $told) = (pack("S2L5", 5, 0, 0, 0, 0, 0, 8), "\0" x 12);
+      syscall(220, $_, $asked, $told, 12, 0x21) == 0 or die "$_: $!\n"; # getattrlist
+      $sum += unpack("x4q", $told);
+    } }, @ARGV);
+    print "$sum\n";' "$@"
 }
 
 # comes_back <project>: removes its build folders for good, proves that nothing else in any project

@@ -25,7 +25,7 @@ works
 keep_in_git node_modules/ .yarn/install-state.gz
 copy_to "$BESIDE"
 
-is_removed_and_made_again promises_enough
+is_removed_and_made_again
 
 is_held_by_git
 is_held_without yarn.lock

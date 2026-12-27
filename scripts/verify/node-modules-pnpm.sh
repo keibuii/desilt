@@ -20,7 +20,7 @@ keep_in_git node_modules/
 copy_to "$BESIDE"
 
 # pnpm clones each file from its store.
-is_removed_and_made_again promises_little
+is_removed_and_made_again little
 
 is_held_by_git
 is_held_without pnpm-lock.yaml
