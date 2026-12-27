@@ -86,6 +86,8 @@ flowchart TD
 | `sbt-target` | `target` | `build.sbt`, hoặc `build.properties` với `project/target` | `streams`, `config-classes`, `scala-*` | không cần thêm | [sbt](https://www.scala-sbt.org/1.x/docs/Running.html): `clean` xoá mọi file được tạo ra trong `target` |
 
 - **Vì sao lockfile phải ở ngay cạnh:** lockfile ở thư mục cha chưa chắc ghi cho thư mục con này. Một `package-lock.json` để quên ở `~/code` sẽ thành "bằng chứng" cho mọi dự án bên dưới. Hệ quả: trong monorepo chỉ `node_modules` ở gốc được dọn. Các `node_modules` con bị giữ lại, và được gom thành một dòng đếm để danh sách không dài.
+- **Lockfile phải của đúng công cụ đã cài.** Trong một dự án có thể còn lockfile cũ của công cụ khác. Vì vậy ngoài lockfile ở cạnh, bên trong `node_modules` phải có dấu của công cụ đó: `.package-lock.json` (npm từ bản 7), `.modules.yaml` (pnpm), `.yarn-integrity` (Yarn 1), `.yarn-state.yml` (Yarn bản mới). Bun không để lại dấu nào mà tài liệu của nó nói tới, nên cách tạo lại bằng Bun không đòi dấu và được xét sau cùng.
+- **Lệnh tạo lại phải tạo ra đúng thư mục đó.** `uv sync` tạo `.venv`, không tạo `venv`, nên `uv.lock` chỉ là bằng chứng cho `.venv`. `requirements.txt` không tự tạo môi trường, nên lệnh có hai bước và ghi rõ tên thư mục. Poetry và Pipenv theo mặc định đặt môi trường ở chỗ khác, đó là một lý do nữa để hai cách này còn khoá.
 - **Vì sao chỉ có `pyproject.toml` là chưa đủ:** file đó có thể chỉ chứa cấu hình của công cụ khác, không ghi gói nào. `requirements.txt` thì được chấp nhận, nhưng nó có thể không ghi phiên bản, nên `cost` nói rõ bản cài lại có thể khác.
 
 Tất cả thuộc nhóm REBUILD.
@@ -95,8 +97,8 @@ Tất cả thuộc nhóm REBUILD.
 **Mỗi luật phải nói trước phần không quay lại:**
 
 - `cargo-target`: chương trình đã build nằm trong đó, ví dụ `target/release/<tên>`. Ai đang chạy nó từ đó thì phải build lại.
-- `node-modules`: sửa đổi làm bằng tay trong gói đã cài.
-- `next-build`: bản build đang dùng để chạy thử. Phải `next build` lại.
+- `node-modules`: sửa đổi làm bằng tay trong gói đã cài, và gói được nối vào (`npm link`) hoặc cài mà không ghi lại.
+- `next-build`: bản build đang dùng để chạy thử. Phải `next build` lại. Trang và dữ liệu mà ứng dụng tự lưu lại trong lúc chạy cũng ở đó ([Next.js](https://nextjs.org/docs/app/guides/self-hosting)), và không quay lại như cũ.
 - `python-venv`: gói cài thêm bằng tay mà không ghi vào file nào.
 - `maven-target`, `sbt-target`: báo cáo test và lịch sử gõ lệnh cũ.
 
@@ -108,6 +110,9 @@ Vì vậy với `cargo-target`, `python-venv`, `maven-target` và `sbt-target`, 
 
 - Mỗi luật có danh sách các tên quen thuộc. Tên thay đổi theo dự án thì nhận bằng dấu: ví dụ thư mục của một profile Cargo tự đặt có `.cargo-lock` bên trong, và thư mục của một nền tảng có `CACHEDIR.TAG` (đã xem với Cargo 1.100).
 - Công cụ bên thứ ba ghi vào `target` (như số đo mốc của `criterion`) được coi là lạ. Thà giữ nhầm còn hơn xoá nhầm. Danh sách sẽ dài thêm khi có bằng chứng.
+- **Maven:** file `.jar`, `.war` và thư mục giải nén của chúng mang tên riêng của từng dự án, và không có cách chắc chắn để biết một file `.jar` là do chính dự án này tạo ra. Chúng không có trong danh sách, nên dự án đã đóng gói bị giữ lại.
+- **sbt:** danh sách theo sbt 1. sbt 2 ghi vào `target/out`, một tên quá chung, nên bị giữ lại.
+- **Môi trường ảo Python:** `src` có thể là bản sao Git mà người dùng đã sửa, còn `share`, `etc` và `man` do gói cài vào nhưng cũng là chỗ người dùng để file riêng. Không tên nào trong số này có trong danh sách.
 - `node_modules` không xét, vì mọi tên gói đều hợp lệ. `.next` không xét, vì chính Next.js nói sẽ tự xoá nội dung ở đó.
 - File lạ nằm sâu hơn tầng đầu thì tool không thấy. Đây là giới hạn đã biết, và là một lý do để đi qua Thùng rác.
 

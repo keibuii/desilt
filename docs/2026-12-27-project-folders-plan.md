@@ -382,17 +382,35 @@ Nội dung lấy từ bảng 4.1 của thiết kế. Danh sách `known` lấy t�
 
 | `file` | `mark` | `command` |
 |---|---|---|
-| `package-lock.json` | | `npm ci` |
-| `npm-shrinkwrap.json` | | `npm ci` |
-| `pnpm-lock.yaml` | | `pnpm install --frozen-lockfile` |
+| `package-lock.json` | `.package-lock.json` | `npm ci` |
+| `npm-shrinkwrap.json` | `.package-lock.json` | `npm ci` |
+| `pnpm-lock.yaml` | `.modules.yaml` | `pnpm install --frozen-lockfile` |
 | `yarn.lock` | `.yarn-integrity` | `yarn install --frozen-lockfile` |
 | `yarn.lock` | `.yarn-state.yml` | `yarn install --immutable` |
 | `bun.lock` | | `bun install --frozen-lockfile` |
 | `bun.lockb` | | `bun install --frozen-lockfile` |
 
-`python-venv`: `uv.lock` → `uv sync`; `requirements.txt` → `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`; `poetry.lock` → `poetry install`; `Pipfile.lock` → `pipenv sync`.
+`Recipe` có thêm `folder` (không bắt buộc): tên thư mục mà lệnh tạo ra. Có `folder` thì cách đó chỉ tính cho thư mục mang đúng tên ấy, nếu không thì coi như không có. `folder` phải là một trong `names` của luật, và hai cách chỉ trùng nhau khi `file`, `mark` và `folder` đều giống.
 
-- [ ] **Bước 1: Test fixture** cho luật dự án, cùng kiểu với cache: `must_go`, `must_stay`, thêm `ignored` (nội dung `.gitignore`). Mỗi fixture có một thư mục **trùng tên nhưng không phải của công cụ**. Test: đúng những gì phải mất nằm trong thư mục chọn được; mọi lockfile của `again` đều có mặt trong một fixture; bỏ dấu hoặc file ở cạnh thì không còn chọn được.
+`again` của `python-venv`:
+
+| `file` | `folder` | `command` |
+|---|---|---|
+| `uv.lock` | `.venv` | `uv sync` |
+| `requirements.txt` | `.venv` | `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt` |
+| `requirements.txt` | `venv` | `python3 -m venv venv && venv/bin/pip install -r requirements.txt` |
+| `poetry.lock` | | `poetry install` |
+| `Pipfile.lock` | | `pipenv sync` |
+
+Danh sách `known`:
+
+| Luật | Tên |
+|---|---|
+| `python-venv` | `bin/`, `lib/`, `include/`, `pyvenv.cfg`, `.gitignore`, `CACHEDIR.TAG`, `.lock`, `.Python`, `.project` |
+| `maven-target` | `classes/`, `test-classes/`, `generated-sources/`, `generated-test-sources/`, `maven-status/`, `maven-archiver/`, `surefire-reports/`, `failsafe-reports/`, `surefire/`. Không có `.jar` và `.war` |
+| `sbt-target` | `scala-*/`, `streams/`, `global-logging/`, `task-temp-directory/`, `config-classes/`, `test-reports/`, `bg-jobs/`, `.history3`, `active.json`. Không có `out/` |
+
+- [ ] **Bước 1: Test fixture** cho luật dự án, cùng kiểu với cache: `must_go`, `must_stay`, thêm `ignored` (nội dung `.gitignore`). Mỗi fixture có một thư mục **trùng tên nhưng không phải của công cụ**. Test: đúng những gì phải mất nằm trong thư mục chọn được; mọi lockfile của `again` đều có mặt trong một fixture; bỏ dấu hoặc file ở cạnh thì không còn chọn được; các luật dùng chung một tên thư mục đều có `known`; `target` của Cargo có thêm một mục lạ (`samples/x`) thì bị giữ.
 - [ ] **Bước 2: Viết năm luật,** mỗi luật một commit `rule(<id>): add ...`, thân commit nói nguồn. `cost` nói phần không quay lại đúng như mục 4.1.
 - [ ] **Bước 3: Bảng trong hai README,** ghi là chưa dọn được vì chưa thử. Bộ kiểm tra.
 
