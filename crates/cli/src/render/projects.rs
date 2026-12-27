@@ -108,7 +108,7 @@ fn unreadable(out: &mut dyn Write, count: u64) -> io::Result<()> {
     }
 }
 
-/// One line for each folder, and one for all that only belong to a project above them.
+/// One line for each folder, and one for all that [`is_part_of_any`] speaks of.
 fn lines(folders: &[BuildFolder], search: &Search<'_>) -> Vec<Line> {
     let projects: HashSet<&Path> = folders
         .iter()
@@ -127,8 +127,9 @@ fn is_node_modules(folder: &BuildFolder) -> bool {
     folder.path.ends_with(NODE_MODULES)
 }
 
-/// Whether the folder is the `node_modules` of a package that is installed with the project of
-/// another one, above it.
+/// Whether the folder is a `node_modules` that nothing beside it says how to install again, with
+/// another one above it. In a workspace each package has one. It is not told that the folder
+/// belongs to the project above: that one can be a leftover.
 fn is_part_of_any(folder: &BuildFolder, projects: &HashSet<&Path>) -> bool {
     // The folder itself and its own project come first.
     let mut above = folder.path.ancestors().skip(2);
@@ -139,10 +140,10 @@ fn is_part_of_any(folder: &BuildFolder, projects: &HashSet<&Path>) -> bool {
 
 /// `None` when there are none.
 fn line_about_parts(parts: &[&BuildFolder]) -> Option<Line> {
-    let reason = match parts.len() {
+    let them = match parts.len() {
         0 => return None,
-        1 => "it belongs to a project above it",
-        _ => "they belong to a project above them",
+        1 => "it",
+        _ => "them",
     };
     // Merged and not added up: they can share data with one another.
     let mut usage = Usage::default();
@@ -151,7 +152,7 @@ fn line_about_parts(parts: &[&BuildFolder]) -> Option<Line> {
     Some(Line {
         name: format!("{} more {NODE_MODULES}", parts.len()),
         size: usage.reclaimable().at_least.to_string(),
-        notes: format!("skipped: {reason}"),
+        notes: format!("skipped: nothing beside {them} says which packages to install again"),
     })
 }
 
@@ -532,7 +533,8 @@ IN YOUR PROJECTS                 at least   last changed
   [ ] shop/node_modules          9 MB       unknown
   [ ] other/node_modules         1 MB       \
 skipped: nothing here says which packages to install again
-  [ ] 2 more node_modules        5 MB       skipped: they belong to a project above them
+  [ ] 2 more node_modules        5 MB       \
+skipped: nothing beside them says which packages to install again
 ";
         assert!(printed.starts_with(expected), "{printed}");
     }
@@ -564,7 +566,7 @@ skipped: nothing here says which packages to install again
         ]);
 
         let expected = "  [ ] 1 more node_modules        1 MB       \
-                        skipped: it belongs to a project above it\n";
+                        skipped: nothing beside it says which packages to install again\n";
         assert!(printed.contains(expected), "{printed}");
     }
 

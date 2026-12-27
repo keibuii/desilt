@@ -337,7 +337,7 @@ Nothing is selected for you.     Next: desilt clean --projects ~/code
         let expected = "
 IN YOUR PROJECTS                 at least   last changed
   [ ] mono/node_modules          1 MB       today; not in Git
-  [ ] 2 more node_modules        2 MB       skipped: they belong to a project above them
+  [ ] 2 more node_modules        2 MB       skipped: nothing beside them says which packages to install again
 
 Nothing is selected";
         assert!(printed.contains(expected), "{printed}");
