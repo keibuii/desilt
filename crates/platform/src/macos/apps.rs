@@ -23,8 +23,10 @@ use super::process::{self, ProcessInfo};
 const ATTEMPTS: u32 = 10;
 const PAUSE: Duration = Duration::from_millis(2);
 /// Programs that run a script, so that their own name tells nothing. So does every name that
-/// begins with `python` or `pypy`. `brew` is a script of `bash` that runs one of `ruby`.
-const INTERPRETERS: [&str; 5] = ["node", "bun", "deno", "ruby", "bash"];
+/// begins with one of [`PYTHONS`]. `brew` is a script of `bash` that runs one of `ruby`, and
+/// `bun.exe` is what npm installs as Bun, also on a Mac.
+const INTERPRETERS: [&str; 6] = ["node", "bun", "bun.exe", "deno", "ruby", "bash"];
+const PYTHONS: [&str; 3] = ["python", "pypy", "graalpy"];
 /// The processes of this Mac.
 ///
 /// A name ending in `.app` matches any part of the path of a running executable, or else the
@@ -198,7 +200,7 @@ impl Program {
 fn is_interpreter_name(name: &[u8]) -> bool {
     let name = name.to_ascii_lowercase();
     let is_one = INTERPRETERS.iter().any(|one| name == one.as_bytes());
-    is_one || name.starts_with(b"python") || name.starts_with(b"pypy")
+    is_one || PYTHONS.iter().any(|one| name.starts_with(one.as_bytes()))
 }
 
 /// `name` without its `.app`, when it ends in that.
@@ -894,8 +896,9 @@ mod tests {
             ..Fake::program("/bin/cat")
         };
         assert_eq!(seen(&[fake], "npm"), Ok(false));
-        let interpreters = ["bun", "deno", "Python", "python3.13", "pypy", "PyPy3.10"];
-        for interpreter in interpreters {
+        let scripts = ["bun", "bun.exe", "deno"];
+        let pythons = ["Python", "python3.13", "pypy", "PyPy3.10", "graalpy"];
+        for interpreter in scripts.into_iter().chain(pythons) {
             let path: &'static str = format!("/x/{interpreter}").leak();
             let fake = Fake {
                 arguments: Ok(vec!["x", "/x/npm"]),
