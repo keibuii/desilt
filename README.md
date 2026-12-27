@@ -103,7 +103,7 @@ With `--projects <FOLDER>`, `desilt` also looks for these build folders in your 
 | Cargo build folder | `cargo-target` | `target` | Not yet | The next build takes much longer. Programs you built are in it too |
 | Maven build folder | `maven-target` | `target` | Not yet | The next build takes longer. The reports of earlier test runs do not come back |
 | Next.js build folder | `next-build` | `.next` | Not yet | The application has to be built again. Pages and data that it stored while it ran do not come back as they were |
-| Installed packages | `node-modules` | `node_modules` | Not yet | Packages have to be installed again. Changes made by hand in a package, and packages that were linked or not saved, are gone |
+| Installed packages | `node-modules` | `node_modules` | Not yet | Packages have to be installed again. Changes made by hand in a package, and packages that were linked or not saved, are gone. Code that a tool generated into a package does not come back by itself |
 | Python environment | `python-venv` | `.venv`, `venv` | Not yet | Packages have to be installed again. Packages added by hand that no file lists are gone |
 | sbt build folder | `sbt-target` | `target` | Not yet | The next build takes longer. The reports of earlier test runs and the history of typed commands do not come back |
 

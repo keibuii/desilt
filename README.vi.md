@@ -103,7 +103,7 @@ Với `--projects <THƯ MỤC>`, `desilt` tìm thêm các thư mục build sau �
 | Thư mục build của Cargo | `cargo-target` | `target` | Chưa | Lần build sau lâu hơn nhiều. Chương trình bạn đã build cũng nằm trong đó |
 | Thư mục build của Maven | `maven-target` | `target` | Chưa | Lần build sau lâu hơn. Báo cáo của các lần chạy test trước không quay lại |
 | Thư mục build của Next.js | `next-build` | `.next` | Chưa | Phải build lại ứng dụng. Trang và dữ liệu mà nó tự lưu trong lúc chạy không quay lại như cũ |
-| Gói đã cài của dự án | `node-modules` | `node_modules` | Chưa | Phải cài lại các gói. Chỗ bạn sửa tay trong gói, và gói được nối vào hoặc cài mà không ghi lại, sẽ mất |
+| Gói đã cài của dự án | `node-modules` | `node_modules` | Chưa | Phải cài lại các gói. Chỗ bạn sửa tay trong gói, và gói được nối vào hoặc cài mà không ghi lại, sẽ mất. Code mà một công cụ sinh thêm vào trong gói không tự quay lại |
 | Môi trường Python | `python-venv` | `.venv`, `venv` | Chưa | Phải cài lại các gói. Gói bạn tự cài thêm mà không file nào ghi lại sẽ mất |
 | Thư mục build của sbt | `sbt-target` | `target` | Chưa | Lần build sau lâu hơn. Báo cáo của các lần chạy test trước và lịch sử gõ lệnh không quay lại |
 
