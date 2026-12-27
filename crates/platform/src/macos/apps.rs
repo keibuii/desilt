@@ -27,6 +27,7 @@ const PAUSE: Duration = Duration::from_millis(2);
 /// `bun.exe` is what npm installs as Bun, also on a Mac.
 const INTERPRETERS: [&str; 6] = ["node", "bun", "bun.exe", "deno", "ruby", "bash"];
 const PYTHONS: [&str; 3] = ["python", "pypy", "graalpy"];
+
 /// The processes of this Mac.
 ///
 /// A name ending in `.app` matches any part of the path of a running executable, or else the
@@ -35,10 +36,9 @@ const PYTHONS: [&str; 3] = ["python", "pypy", "graalpy"];
 /// the arguments are matched in the same way. Names compare without ASCII case.
 ///
 /// A program works in a project when its current folder lies in it, or when one of its arguments
-/// leads into it: `node app/server.js` takes its packages from `app`, wherever it was started. A
-/// relative argument is followed from the current folder, so it is not seen once the program has
-/// changed that, or has written over its arguments. The name of the program is matched in the
-/// same way, and also when a version follows it, as `python3.13` does `python`.
+/// leads into it: `node app/server.js` takes its packages from `app`, wherever it was started.
+/// The name of the program is matched in the same way, and also when a version follows it, as
+/// `python3.13` does `python`.
 ///
 /// The system keeps 31 bytes of a process name. A longer name, and the bundle of a longer one,
 /// is therefore found by the path alone, and not once the file is removed. Nor is it when the
@@ -49,17 +49,18 @@ const PYTHONS: [&str; 3] = ["python", "pypy", "graalpy"];
 /// interpreter.
 ///
 /// A process works from inside a folder when the file it runs is in it. A process of this user
-/// also does when the path it was run from is in it, or one of its arguments holds the path of
-/// the folder. A framework python names the path it was run from in `__PYVENV_LAUNCHER__`; no
-/// other part of the environment is looked at. A relative path it was run from is followed from
-/// its current folder, so it is not seen once it has changed that. Nor is it when it was given a
-/// relative path to the folder, or uses another spelling of the path, as through a link, or only
-/// has a file in the folder open. Nor when it has written over the arguments that named the
-/// folder and was not run from inside. The process that asks is left out.
+/// also does when the path it was run from leads into it, or one of its arguments does. A
+/// framework python names the path it was run from in `__PYVENV_LAUNCHER__`; no other part of the
+/// environment is looked at. The process that asks is left out.
 ///
-/// The current folder is read only of a program with a wanted name, and of one that was run from
-/// a relative path. One that has been removed is still told by its last path, so it is no error.
-/// Test: a_removed_current_folder_keeps_its_last_path.
+/// A relative path is followed from the current folder of the process. So it leads elsewhere once
+/// the process has changed that folder. No argument is seen that a process has written over, and
+/// none that spells the path in another way, as through a link. A process that only has a file in
+/// the folder open is not seen either.
+///
+/// The current folder is read only of a program with a wanted name, and of one that was given
+/// something relative. One that has been removed is still told by its last path, so it is no
+/// error. Test: a_removed_current_folder_keeps_its_last_path.
 pub struct MacApps;
 
 impl RunningApps for MacApps {
@@ -361,19 +362,13 @@ impl Search<'_> {
         let Some(line) = self.command_line(pid, buffer)? else {
             return Ok(false);
         };
-        // A link in the folder that leads out of it shows here, whatever the arguments became.
-        // Test: sees_a_program_by_the_path_it_was_run_from.
-        let mut run_from = std::iter::once(line.path).chain(line.launchers());
-        let mut arguments = line.arguments.iter();
-        let is_shown = run_from
-            .any(|path| folders::lies_in(Path::new(OsStr::from_bytes(path)), folders))
-            || arguments.any(|one| folders::names_one_of(one, folders));
-        if is_shown || line.path.starts_with(b"/") {
-            return Ok(is_shown);
-        }
-        let current = self.settled(pid, || self.table.current_folder(pid))?;
+        let current = if line.has_relative_paths() {
+            self.settled(pid, || self.table.current_folder(pid))?
+        } else {
+            Some(PathBuf::from("/"))
+        };
         Ok(current.is_some_and(|current| {
-            folders::lies_in(&folders::seen_from(&current, line.path), folders)
+            line.was_run_from(folders, &current) || line.leads_into(folders, &current)
         }))
     }
 
@@ -1226,6 +1221,20 @@ mod tests {
     }
 
     #[test]
+    fn sees_a_program_that_reads_a_file_given_by_a_relative_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        fs::create_dir(root.join("target")).unwrap();
+        fs::write(root.join("target/run.log"), "ready\n").unwrap();
+
+        let arguments = ["-f", "target/run.log"];
+        let _tail = Started::new(Path::new("/usr/bin/tail"), &arguments, &root).ready();
+
+        assert!(runs_from(&root.join("target")));
+        assert!(!runs_from(&root.join("other")));
+    }
+
+    #[test]
     fn sees_a_folder_named_in_an_option() {
         let folder = tempfile::tempdir().unwrap();
         let _shell = shell_given(&format!("--dir={}", folder.path().display()));
@@ -1274,9 +1283,11 @@ mod tests {
         any_running_from_in(&Table(vec![fake]), ME, NOBODY, &[folder.into()])
     }
 
+    /// `cat`, given `arguments` in a folder where nothing of the tests is.
     fn given(arguments: &[&'static str]) -> Fake {
         Fake {
             arguments: Ok(arguments.to_vec()),
+            folder: Ok("/nowhere"),
             ..Fake::program("/bin/cat")
         }
     }
@@ -1315,6 +1326,65 @@ mod tests {
         assert_eq!(any_running_from_in(&table, ME, NOBODY, &either), Ok(true));
     }
 
+    /// `python3 -m http.server -d target/doc` and the like: no rule names the program, and the
+    /// folder it uses is given from its current one.
+    #[test]
+    fn follows_a_relative_argument_of_every_program() {
+        let server = |argument, folder| Fake {
+            folder: Ok(folder),
+            ..given(&["python3", "-m", "http.server", argument])
+        };
+        for argument in [
+            "target/doc",
+            "--directory=target/doc",
+            "./target",
+            "../app/target/doc",
+            "lib/a.jar:target/classes",
+            "-Djava.class.path=lib/a.jar:target/classes:x",
+        ] {
+            let found = inside(server(argument, "/u/app"), "/u/app/target");
+            assert_eq!(found, Ok(true), "{argument}");
+            for elsewhere in ["/u/other", "/u", "/u/app/src"] {
+                let found = inside(server(argument, elsewhere), "/u/app/target");
+                let leads_there = argument.starts_with("../app") && elsewhere == "/u/other";
+                assert_eq!(found, Ok(leads_there), "{argument} in {elsewhere}");
+            }
+        }
+        for argument in ["-target/doc", "-dtarget/doc", "target-old", "a:", "", "."] {
+            let found = inside(server(argument, "/u/app"), "/u/app/target");
+            assert_eq!(found, Ok(false), "{argument}");
+        }
+    }
+
+    /// Argument 0 is no more than the name of the program, but follows like any other. So a
+    /// program that works in the folder itself holds it, unless it was called by its whole path
+    /// or by a name that begins with `-`, as the shell of a terminal is.
+    #[test]
+    fn follows_the_name_a_program_was_called_by() {
+        let shell = |name| Fake {
+            folder: Ok("/x/uv/tools"),
+            ..given(&[name])
+        };
+        assert_eq!(inside(shell("bash"), "/x/uv"), Ok(true));
+        for name in ["-zsh", "/bin/zsh"] {
+            assert_eq!(inside(shell(name), "/x/uv"), Ok(false), "{name}");
+        }
+    }
+
+    #[test]
+    fn asks_for_no_current_folder_when_nothing_is_relative() {
+        let unreadable = |arguments: &[&'static str]| Fake {
+            folder: Err(libc::EIO),
+            ..given(arguments)
+        };
+        let absolute = ["/bin/cat", "-n", "", "/y/a:/z", "--dir=/y", "--all"];
+        assert_eq!(inside(unreadable(&absolute), "/x/uv"), Ok(false));
+        for relative in ["a", "/y/a:b", "--dir=y", "x=/y:z"] {
+            let found = inside(unreadable(&["/bin/cat", relative]), "/x/uv");
+            assert!(matches!(found, Err(PortError::Other(_))), "{relative}");
+        }
+    }
+
     #[test]
     fn does_not_match_the_arguments_of_another_user() {
         let other = Fake {
@@ -1339,11 +1409,13 @@ mod tests {
         }
     }
 
-    /// A renamed process that was run from `run_as` and has `folder` as its current folder.
-    fn renamed_in(run_as: &'static str, folder: Result<&'static str, i32>) -> Fake {
+    /// A process that was run from `run_as`, has `folder` as its current folder, and whose
+    /// arguments lead nowhere.
+    fn run_in(run_as: &'static str, folder: Result<&'static str, i32>) -> Fake {
         Fake {
+            run_as,
             folder,
-            ..renamed(run_as)
+            ..given(&["/y/serve"])
         }
     }
 
@@ -1358,7 +1430,7 @@ mod tests {
             ("/x/uv/bin", "python"),
             ("/y", "z/.././../x/uv/python"),
         ] {
-            let found = inside(renamed_in(run_as, Ok(folder)), "/x/uv");
+            let found = inside(run_in(run_as, Ok(folder)), "/x/uv");
             assert_eq!(found, Ok(true), "{run_as} in {folder}");
         }
         for (folder, run_as) in [
@@ -1368,7 +1440,7 @@ mod tests {
             ("/x/uv", "../python"),
             ("/x/uv/bin", "../../uv-old/python"),
         ] {
-            let found = inside(renamed_in(run_as, Ok(folder)), "/x/uv");
+            let found = inside(run_in(run_as, Ok(folder)), "/x/uv");
             assert_eq!(found, Ok(false), "{run_as} in {folder}");
         }
     }
@@ -1376,19 +1448,19 @@ mod tests {
     #[test]
     fn asks_for_the_current_folder_of_a_relative_path_only() {
         for error in [libc::EIO, libc::EPERM] {
-            let relative = inside(renamed_in("uv/bin/python", Err(error)), "/x/uv");
+            let relative = inside(run_in("uv/bin/python", Err(error)), "/x/uv");
             assert!(matches!(relative, Err(PortError::Other(_))), "{relative:?}");
-            let absolute = inside(renamed_in("/y/python", Err(error)), "/x/uv");
+            let absolute = inside(run_in("/y/python", Err(error)), "/x/uv");
             assert_eq!(absolute, Ok(false));
         }
         let ended = Fake {
             info: Err(libc::ESRCH),
-            ..renamed_in("uv/bin/python", Err(libc::ESRCH))
+            ..run_in("uv/bin/python", Err(libc::ESRCH))
         };
         assert_eq!(inside(ended, "/x/uv"), Ok(false));
         let foreign = Fake {
             info: Ok((ME + 1, "")),
-            ..renamed_in("uv/bin/python", Err(libc::EPERM))
+            ..run_in("uv/bin/python", Err(libc::EPERM))
         };
         assert_eq!(inside(foreign, "/x/uv"), Ok(false));
     }
@@ -1606,6 +1678,7 @@ mod tests {
             "--prefix=shop",
             "--prefix=/u/code/other/../shop",
             "ENTRY=shop/server.js",
+            "lib/a.js:shop/server.js",
         ] {
             let found = works(around("/x/node", &["node", argument]), "node");
             assert_eq!(found, Ok(true), "{argument}");

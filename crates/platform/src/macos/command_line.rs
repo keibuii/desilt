@@ -1,5 +1,8 @@
 //! How a process was run, as macOS keeps it: its path, its arguments and its environment.
 
+use std::ffi::OsStr;
+use std::iter;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use super::folders;
@@ -23,9 +26,28 @@ pub(crate) struct CommandLine<'a> {
 impl<'a> CommandLine<'a> {
     /// The values of [`LAUNCHER`]. Looked for among the arguments too, as where they end is not
     /// certain.
-    pub fn launchers(&self) -> impl Iterator<Item = &'a [u8]> {
+    fn launchers(&self) -> impl Iterator<Item = &'a [u8]> {
         let entries = self.after_path.split(|&byte| byte == 0);
         entries.filter_map(|entry| entry.strip_prefix(LAUNCHER))
+    }
+
+    /// Whether where it leads depends on the current folder of the program.
+    pub fn has_relative_paths(&self) -> bool {
+        let given = self.arguments.iter().flat_map(|one| paths_in(one));
+        iter::once(self.path)
+            .chain(given)
+            .any(|path| !path.starts_with(b"/"))
+    }
+
+    /// Whether the path it was run by leads into one of `folders`, from the folder `current`.
+    ///
+    /// A link in the folder that leads out of it shows here, whatever the arguments became.
+    /// Test: sees_a_program_by_the_path_it_was_run_from.
+    pub fn was_run_from(&self, folders: &[PathBuf], current: &Path) -> bool {
+        iter::once(self.path).chain(self.launchers()).any(|path| {
+            folders::lies_in(Path::new(OsStr::from_bytes(path)), folders)
+                || folders::lies_in(&folders::seen_from(current, path), folders)
+        })
     }
 
     /// Whether an argument leads into one of `folders`: it holds the whole path of one, or what
@@ -39,12 +61,14 @@ impl<'a> CommandLine<'a> {
 }
 
 /// What of an argument may be a path: all of it when it is no option, and what follows its first
-/// `=`, as in `--prefix=app`.
+/// `=`, as in `--prefix=app`. Of both also each part between `:`, as in a class path.
 fn paths_in(argument: &[u8]) -> impl Iterator<Item = &[u8]> {
     let whole = (!argument.starts_with(b"-")).then_some(argument);
     let sign = argument.iter().position(|&byte| byte == b'=');
     let value = sign.map(|sign| &argument[sign + 1..]);
-    whole.into_iter().chain(value)
+    let texts = whole.into_iter().chain(value);
+    let paths = texts.flat_map(|text| iter::once(text).chain(text.split(|&byte| byte == b':')));
+    paths.filter(|path| !path.is_empty())
 }
 
 /// Reads what `KERN_PROCARGS2` returns: the count, the path of the executable,
