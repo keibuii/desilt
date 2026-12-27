@@ -8,7 +8,7 @@ This program deletes files, so a careless try costs somebody their data.
 
 - On a developer's machine, run only `scan` and `clean --dry-run` on the real home folder. Never run `desilt clean` there for real. The rules are unlocked, so `desilt clean` on a real home really removes.
 - Never run a tool's own cleaning command there either (`uv cache clean`, `uv cache prune`, `npm cache clean`, `pip3 cache purge`, `pnpm store prune`, `go clean`), not even with a variable that points it at a temporary cache. One wrong variable and the real cache is gone.
-- `--projects` on a developer's real folders is for `scan` and `clean --dry-run` only. The rules about build folders are still `pending`, so nothing there can be removed yet, but do not count on that.
+- `--projects` on a developer's real folders is for `scan` and `clean --dry-run` only. The rules about build folders are unlocked too, so `desilt clean --projects` there really removes them.
 - To try `clean`, use `scripts/demo.sh`. It works on a made-up home in `target/demo`, also with `--projects target/demo/home/code`.
 - Real removal is tried only on a throwaway GitHub Actions machine.
 - Tests never read or write the real home, and remove only what they made themselves.
