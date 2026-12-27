@@ -112,11 +112,12 @@ Cách đếm:
 |---|---|
 | rule | một luật trong `rules/` |
 | target | một đường dẫn cụ thể mà luật tìm ra |
-| item | một luật cùng các target và trạng thái của nó |
+| item | một luật cache cùng các target và trạng thái của nó |
+| build folder | một thư mục build tìm thấy trong dự án, cùng luật và trạng thái của nó |
 | survey | kết quả của một lần quét |
 | plan, step | những việc sẽ làm, một việc |
 | outcome | kết quả của một step |
-| hold | lý do một item chưa được phép xoá |
+| hold | lý do một item hay build folder chưa được phép xoá |
 
 ## Hàm
 
@@ -167,7 +168,7 @@ Chỉ có trong `platform`. Mỗi khối ngắn nhất có thể, nằm trong m�
 - `platform` được thử trong thư mục tạm hoặc ổ APFS ảo. **Không bao giờ dùng home thật.** Test chỉ xoá file do chính nó vừa tạo.
 - Sửa lỗi thì phải có một test thất bại trước khi sửa.
 - Script thử xoá thật nằm trong `scripts/verify/` và chỉ chạy được trên máy dùng một lần của GitHub: `scripts/check-verify.sh` trong CI kiểm tra rằng script nào cũng nạp `lib.sh`, nơi có chốt chặn đó, trước mọi lệnh khác.
-- Mỗi luật có `fixture.toml` với ít nhất một đường dẫn trong `must_go` và một trong `must_stay`:
+- Mỗi luật, kể cả luật trong `rules/projects`, có `fixture.toml` với ít nhất một đường dẫn trong `must_go` và một trong `must_stay`:
 
 ```toml
 must_go = ["Library/Caches/Microsoft Edge/Default/Cache/data_0"]

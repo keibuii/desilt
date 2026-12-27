@@ -63,7 +63,7 @@ sequenceDiagram
     participant G as core::guard
     participant R as ReadPorts
     participant W as WritePorts
-    Note over C: Sai id, hoặc không có terminal mà thiếu --yes và --dry-run: mã 2, chưa quét gì
+    Note over C: Sai id, hoặc không có terminal mà thiếu --yes và --dry-run: mã 2, chưa quét gì.<br/>Với --projects, --yes thiếu --only cũng vậy.
     C->>K: survey::survey, giống hệt scan, luôn đủ mọi luật
     K-->>C: Survey
     C->>U: render::about_named, luật được nêu tên mà bị giữ hoặc không có trên máy
@@ -111,7 +111,7 @@ Ba điểm quan trọng:
 
 - **Dry-run và chạy thật dùng chung một `Plan`** và cùng hàm in. Vì thế thứ được xem trước chính là thứ sẽ được làm.
 - **Kiểm tra lại nằm sát lúc xoá.** Giữa `guard::clear` và `perform` không được chen thêm việc gì.
-- **`clean::execute` là hàm duy nhất dẫn tới việc xoá.** Muốn rà soát an toàn thì bắt đầu đọc từ đây.
+- **`clean::execute` là hàm duy nhất dẫn tới việc xoá,** cả cache lẫn thư mục build. Muốn rà soát an toàn thì bắt đầu đọc từ đây.
 
 Trước mỗi câu hỏi, `terminal::discard_typed_input` bỏ mọi phím đã gõ trong lúc quét. Nếu không, Enter, `y`, Enter gõ sớm sẽ tự trả lời cả hai câu hỏi.
 
@@ -120,13 +120,72 @@ Hai câu hỏi đọc phím theo hai cách:
 - **Chọn mục** đọc từng phím. Trong lúc đó `terminal::InterruptIgnored` bỏ qua `SIGINT`, nên Ctrl-C là huỷ (mã `0`) và con trỏ được hiện lại. Tín hiệu được trả về như cũ ngay sau câu hỏi, trước khi chạy bất kỳ công cụ nào.
 - **Xác nhận** đọc trọn một dòng. Chỉ `y` hoặc `yes` rồi Enter mới là đồng ý, mọi thứ khác là không. Ctrl-C ở đây kết thúc chương trình như bình thường, chưa xoá gì.
 
+## Tìm thư mục build: `scan --projects`
+
+Một lỗi ở thư mục được chỉ định (không có, nằm ngoài home, được bảo vệ, là hoặc nằm trong thư mục build) dừng cả lệnh với mã `2`.
+
+```mermaid
+sequenceDiagram
+    participant C as commands::projects
+    participant S as core::projects
+    participant E as evidence và checks
+    participant G as core::guard
+    participant R as ReadPorts
+    C->>C: platform.policy_with_projects: check_project_root từng thư mục
+    C->>S: survey(rules, policy, read)
+    S->>R: projects.find, đi qua từng thư mục được chỉ định
+    R-->>S: các thư mục mang tên và file ở cạnh của một luật
+    loop từng thư mục: inspect
+        S->>G: approve_build_folder(facts, policy)
+        S->>R: meter.measure
+        S->>E: judge: dấu, mục lạ, cách tạo lại
+        E->>R: projects.entries
+    end
+    S->>E: git_hold, một lần cho mỗi repo
+    E->>R: git.sees_any
+    S->>E: use_hold, project_hold
+    E->>R: apps.any_running_from, any_working_in
+    S-->>C: ProjectSurvey
+    C->>C: render::projects
+```
+
+Thư mục đã có lý do giữ lại thì không bị hỏi thêm, nhưng vẫn được đo để hiện dung lượng. Hỏi Git hay hỏi chương trình đang chạy được gộp nhiều thư mục một lần. Câu trả lời gộp không sạch thì hỏi lại từng thư mục, để chỉ giữ đúng thư mục có lỗi.
+
+## Xoá một thư mục build: `clean --projects`
+
+Phần trước câu hỏi giống `clean` ở trên, khác ba điểm: khảo sát bằng `projects::survey`, không mục nào được chọn sẵn, và kế hoạch lập bằng `plan::build_for_projects` theo từng thư mục. Quyền ghi lấy bằng `platform.open_project_writers`. Trong `clean::execute`, mỗi thư mục đi qua các bước sau.
+
+```mermaid
+sequenceDiagram
+    participant K as core::clean
+    participant E as core::evidence
+    participant G as core::guard
+    participant R as ReadPorts
+    participant W as WritePorts
+    K->>R: meter.measure: repo Git khác, phần không đọc được
+    K->>R: apps: chạy từ trong thư mục, làm việc trong dự án
+    K->>E: prove(rule, folder)
+    E->>R: projects.entries: file ở cạnh, dấu, mục lạ, lockfile
+    E->>R: git.repository_of, git.sees_any
+    E-->>K: Proof
+    K->>R: apps: hỏi lại, vì Git có thể mất vài giây
+    K->>W: journal.started, không ghi được thì không xoá
+    K->>R: paths.facts, đọc lại từ ổ đĩa
+    K->>G: clear_build_folder(approved, fresh, proof, policy)
+    G-->>K: ClearedFolder
+    K->>W: remover.trash_folder hoặc delete_folder
+    K->>W: journal.finished
+```
+
+Sai ở bước nào thì thư mục đó bị bỏ qua hoặc báo lỗi, và các thư mục khác vẫn chạy. Cả thư mục vào Thùng rác thành một mục. Không lệnh nào của công cụ được chạy.
+
 ## `explain`
 
 ```mermaid
 flowchart LR
     main --> run["commands::explain::run"]
-    run --> find["rule::find(rules, id)"]
-    run --> render["render::rule"]
+    run --> find["rule::find hoặc rule::find_project"]
+    run --> render["render::rule hoặc render::project_rule"]
 ```
 
 ## Khi có lỗi
@@ -141,7 +200,7 @@ flowchart LR
 | Một bước xoá lỗi | `Failed`, các bước sau vẫn chạy |
 | Lỗi khiến cả lệnh không chạy được | `Err` đi thẳng lên `main` |
 
-Chỉ `main` đổi lỗi thành mã thoát: `0` là xong, `1` là cả lệnh thất bại, `2` là sai tham số, `3` là có bước bị bỏ qua hoặc lỗi, hoặc một luật được nêu tên bằng `--only` đang bị giữ. Người dùng huỷ là `0`. Với `clean`, đầu ra bị đóng trước khi xoá là `1`, còn sau khi xoá thì giữ nguyên mã của kết quả.
+Chỉ `main` đổi lỗi thành mã thoát: `0` là xong, `1` là cả lệnh thất bại, `2` là sai tham số, `3` là có bước bị bỏ qua hoặc lỗi, hoặc một luật cache được nêu tên bằng `--only` đang bị giữ. Với `--projects`, thư mục bị giữ không làm mã thành `3`. Người dùng huỷ là `0`. Với `clean`, đầu ra bị đóng trước khi xoá là `1`, còn sau khi xoá thì giữ nguyên mã của kết quả.
 
 ## Quy tắc gọi hàm
 

@@ -1,10 +1,10 @@
 # desilt
 
-Tìm cache trên máy Mac, cho biết thật sự lấy lại được bao nhiêu chỗ trống, và chỉ xoá những gì bạn chọn.
+Tìm cache trên máy Mac, và thư mục build trong dự án của bạn, cho biết thật sự lấy lại được bao nhiêu chỗ trống, và chỉ xoá những gì bạn chọn.
 
 [English](README.md)
 
-> **Chưa phát hành.** Chưa có gói cài sẵn, chỉ có mã nguồn. Từng luật đã được thử xoá thật trên máy Mac dùng một lần của GitHub (macOS 26.7.3, chip Apple), và `desilt explain <id>` cho biết phiên bản đã thử. Hiện chỉ có bản cho macOS, Windows sẽ làm sau.
+> **Chưa phát hành.** Chưa có gói cài sẵn, chỉ có mã nguồn. Từng luật cho cache đã được thử xoá thật trên máy Mac dùng một lần của GitHub (macOS 26.7.3, chip Apple), và `desilt explain <id>` cho biết phiên bản đã thử. Các luật cho [thư mục build trong dự án](#thư-mục-build-trong-dự-án) thì chưa. Hiện chỉ có bản cho macOS, Windows sẽ làm sau.
 
 ```
 $ desilt scan
@@ -65,12 +65,17 @@ cargo install --locked --path crates/cli
 | `desilt clean --only <id>,<id>` | Chỉ làm với các luật này. |
 | `desilt clean --yes` | Không hỏi. Không kèm `--only` thì dọn những mục `scan` đánh dấu `[x]`. |
 | `desilt clean --permanent` | Xoá thẳng thay vì đưa vào Thùng rác. Không hoàn tác được. |
+| `desilt scan --projects <thư mục>` | Xem [thư mục build](#thư-mục-build-trong-dự-án) bên dưới một thư mục, không xem cache. Chỉ đọc. Viết nhiều lần để tìm ở nhiều thư mục. Dùng được với `--json`. |
+| `desilt clean --projects <thư mục>` | Cho chọn trong số đó, không chọn sẵn mục nào, hiện kế hoạch, hỏi lại, rồi mới dọn. |
+| `desilt clean --projects <thư mục> --dry-run` | Hiện kế hoạch cho mọi thư mục chọn được, không thay đổi gì. |
+| `desilt clean --projects <thư mục> --only <id>,<id>` | Chỉ đưa ra thư mục của các luật này. Bạn vẫn phải chọn. |
+| `desilt clean --projects <thư mục> --only <id> --yes` | Lấy mọi thư mục chọn được của các luật này mà không hỏi. `--yes` mà không có `--only` thì không xoá gì. |
 
 Trong danh sách: phím mũi tên để di chuyển, Space để chọn hoặc bỏ chọn, `a` để chọn hoặc bỏ chọn tất cả, Enter để xem kế hoạch, Esc để huỷ. Chưa có gì bị xoá trước khi bạn trả lời `y`.
 
 **Thùng rác:** file được đưa vào Thùng rác, nên dọn Thùng rác xong mới có thêm chỗ trống. Những gì uv, npm, pip, pnpm và Go dọn bằng lệnh của chính chúng thì mất hẳn. Kế hoạch liệt kê riêng hai loại này.
 
-**Mã thoát:** `0` là xong hoặc đã huỷ, `1` là thất bại, `2` là gõ sai lệnh, `3` là có mục bị bỏ qua hoặc không dọn được.
+**Mã thoát:** `0` là xong hoặc đã huỷ, `1` là thất bại, `2` là gõ sai lệnh, `3` là có mục bị bỏ qua hoặc không dọn được. Với `--projects`, thư mục chỉ được liệt kê là đang bị giữ thì không tính.
 
 ## Dọn được những gì
 
@@ -96,20 +101,68 @@ Nhóm **SAFE** tự quay lại và được chọn sẵn. Nhóm **REBUILD** có 
 | Phần uv không còn dùng | `uv-cache-unused` | REBUILD | `uv cache prune` | Lần chạy sau của tool `uvx` hay script lâu hơn. Gói bạn tự cài thêm vào môi trường nằm trong cache sẽ mất |
 | Dữ liệu build của Xcode | `xcode-derived-data` | REBUILD | Thùng rác | Lần build sau lâu hơn nhiều. Log và kết quả test cũ không quay lại |
 
-Với `--projects <THƯ MỤC>`, `desilt` không quét cache mà tìm các thư mục build sau đây trong dự án của bạn, nhưng chưa dọn được mục nào, vì việc xoá chúng chưa được thử.
+## Thư mục build trong dự án
 
-| Mục | Id | Thư mục | Dọn được chưa | Bạn mất gì |
-|---|---|---|---|---|
-| Thư mục build của Cargo | `cargo-target` | `target` | Chưa | Lần build sau lâu hơn nhiều. Chương trình bạn đã build cũng nằm trong đó |
-| Thư mục build của Maven | `maven-target` | `target` | Chưa | Lần build sau lâu hơn. Báo cáo của các lần chạy test trước không quay lại |
-| Thư mục build của Next.js | `next-build` | `.next` | Chưa | Phải build lại ứng dụng. Trang và dữ liệu mà nó tự lưu trong lúc chạy không quay lại như cũ |
-| Gói đã cài của dự án | `node-modules` | `node_modules` | Chưa | Phải cài lại các gói. Chỗ bạn sửa tay trong gói, và gói được nối vào hoặc cài mà không ghi lại, sẽ mất. Code mà một công cụ sinh thêm vào trong gói không tự quay lại |
-| Môi trường Python | `python-venv` | `.venv`, `venv` | Chưa | Phải cài lại các gói. Gói bạn tự cài thêm mà không file nào ghi lại sẽ mất |
-| Thư mục build của sbt | `sbt-target` | `target` | Chưa | Lần build sau lâu hơn. Báo cáo của các lần chạy test trước và lịch sử gõ lệnh không quay lại |
+Với lập trình viên, thư mục build trong các dự án thường chiếm nhiều chỗ hơn cache: `target`, `node_modules`, `.venv` và `.next`. `desilt` chỉ tìm chúng bên dưới thư mục mà bạn chỉ định bằng `--projects`, và khi đó không xem cache nào.
+
+> **Còn đang khoá.** Việc xoá thư mục build chưa được thử thật, nên chưa luật nào cho thư mục build được mở khoá. `scan --projects` liệt kê những gì đang có, và thư mục qua được hai bước kiểm tra đầu bên dưới thì ghi `shown only: removing it has not been tested yet`. Chưa xoá được gì trong dự án của bạn.
+
+Đây là kết quả cho các dự án giả của [bản dùng thử](#thử-mà-không-sợ-mất-gì), nơi các luật được coi như đã mở khoá:
+
+```
+$ desilt scan --projects ~/code
+
+Looking for build folders, which can take a while...
+
+IN YOUR PROJECTS                 at least   last changed
+  [ ] engine/target              6 MB       3 days ago
+  [ ] parser/target              5 MB       skipped: it also holds `samples`, which desilt does not know as something Cargo makes
+  [ ] shop/node_modules          4 MB       8 months ago
+  [ ] old-tool/node_modules      3 MB       skipped: Git does not ignore everything in it
+  [ ] shop/.next                 2 MB       8 months ago
+  [ ] api/.venv                  1 MB       skipped: nothing here says which packages to install again
+
+Nothing is selected for you.     Next: desilt clean --projects ~/code
+```
+
+`last changed` là lần gần nhất có gì đó được ghi vào thư mục, tức lần build hoặc cài gần nhất. Đó không phải lần gần nhất bạn dùng nó.
+
+**Không bao giờ có mục nào được chọn sẵn.** `clean --projects` hiện danh sách với mọi dòng đều chưa chọn.
+
+Một thư mục được liệt kê khi nó mang tên mà công cụ dùng, và có file của công cụ đó ở cạnh (`Cargo.toml`, `package.json`, `pom.xml`, v.v.). Môi trường Python không cần file nào ở cạnh, nhưng bên trong phải có `pyvenv.cfg`. Nó chỉ chọn được khi đúng cả bốn điều sau:
+
+1. **Do công cụ tạo ra, và không có gì lạ bên trong.** Trong thư mục có dấu của công cụ (`node_modules` không cần, vì tên này do Node đặt ra). Với `target` và môi trường Python, mọi thứ ở tầng đầu phải là thứ mà công cụ được biết là tạo ra. `node_modules` và `.next` không bị xét từng mục.
+2. **Tạo lại được.** Gói đã cài cần có danh sách ở ngay cạnh thư mục: một lockfile, hoặc `requirements.txt` với Python. Với `node_modules`, bên trong còn phải cho thấy chính công cụ của lockfile đó đã cài, trừ Bun vì nó không để lại dấu như vậy. Thứ do build tạo ra thì chỉ cần file của dự án.
+3. **Git không thấy gì trong đó.** Không có gì trong đó đã commit hay đã stage, và không có gì mới mà lại không bị bỏ qua. Git không trả lời được thì thư mục bị giữ lại. Dự án không dùng Git thì qua, và dòng của nó ghi `not in Git`.
+4. **Không đang được dùng.** Không chương trình nào chạy từ trong thư mục hay được gọi kèm đường dẫn của nó, và không công cụ cùng loại, như `cargo` hay `node`, đang làm việc trong dự án. Terminal đang mở ở đó thì không tính.
+
+Thư mục cũng bị giữ lại khi nó chứa một repo Git, không đọc được hết hoặc thuộc về người dùng khác. Thư mục bị giữ vẫn được liệt kê, kèm lý do. Liên kết không được đi theo và ổ đĩa khác được để yên, nên không thứ gì ở sau chúng được liệt kê.
+
+Không có code nào trong dự án của bạn được chạy. Chương trình duy nhất được hỏi về chúng là Git, và nó không được ghi hay dùng mạng.
+
+**Ngay trước khi xoá một thư mục, mọi điều được hỏi lại** cho riêng thư mục đó. Có gì đã đổi thì nó bị bỏ qua. Cả thư mục vào Thùng rác thành một mục, để bạn kéo ngược ra được. Với `--permanent` thì xoá thẳng.
+
+| Mục | Id | Thư mục | Bạn mất gì |
+|---|---|---|---|
+| Thư mục build của Cargo | `cargo-target` | `target` | Lần build sau lâu hơn nhiều. Chương trình bạn đã build cũng nằm trong đó |
+| Thư mục build của Maven | `maven-target` | `target` | Lần build sau lâu hơn. Báo cáo của các lần chạy test trước không quay lại |
+| Thư mục build của Next.js | `next-build` | `.next` | Phải build lại ứng dụng. Trang và dữ liệu mà nó tự lưu trong lúc chạy không quay lại như cũ |
+| Gói đã cài của dự án | `node-modules` | `node_modules` | Phải cài lại các gói. Chỗ bạn sửa tay trong gói, và gói được nối vào hoặc cài mà không ghi lại, sẽ mất. Code mà một công cụ sinh thêm vào trong gói không tự quay lại |
+| Môi trường Python | `python-venv` | `.venv`, `venv` | Phải cài lại các gói. Gói bạn tự cài thêm mà không file nào ghi lại sẽ mất |
+| Thư mục build của sbt | `sbt-target` | `target` | Lần build sau lâu hơn. Báo cáo của các lần chạy test trước và lịch sử gõ lệnh không quay lại |
+
+Với thư mục build, những điều chưa làm được:
+
+- Documents, Desktop, Downloads và các thư mục được bảo vệ khác bị từ chối, nên dự án để trong đó chưa dọn được. Thư mục bạn chỉ định phải nằm trong home, và không được là chính home.
+- Trong monorepo chỉ `node_modules` có lockfile ở cạnh mới chọn được, thường là cái ở gốc. Cái của các gói con bị giữ lại, và được đếm chung trong một dòng.
+- File lạ nằm sâu hơn tầng đầu thì không thấy, và thứ bạn tự thêm vào trong `node_modules` hay `.next` cũng vậy. Đây là một lý do để giữ cách đưa vào Thùng rác.
+- Thư mục build bạn đặt chỗ khác hoặc đặt tên khác (`CARGO_TARGET_DIR`, `distDir`) thì không tìm thấy.
+- Dự án Maven đã đóng gói bị giữ lại, vì `desilt` không phân biệt được file `.jar` của nó với file bạn để vào. Thứ sbt 2 build ra cũng vậy.
+- Không biết được mã nguồn của bạn còn build được hay không.
 
 ## Dữ liệu của bạn được bảo vệ thế nào
 
-- Chỉ dọn trong các thư mục cache đã biết. Documents, Desktop, Downloads, Pictures, iCloud Drive, Mail, Messages, keychain, `.ssh` và `Library/Application Support` (nơi trình duyệt lưu bookmark và mật khẩu) luôn bị từ chối, dù luật có ghi gì.
+- Chỉ dọn trong các thư mục cache đã biết, và với `--projects` thì chỉ dọn thư mục build bên dưới thư mục bạn chỉ định. Documents, Desktop, Downloads, Pictures, iCloud Drive, Mail, Messages, keychain, `.ssh` và `Library/Application Support` (nơi trình duyệt lưu bookmark và mật khẩu) luôn bị từ chối, dù luật có ghi gì.
 - Để yên một thư mục nếu nó được trỏ tới qua liên kết, nằm ở ổ đĩa khác, hoặc thuộc về người dùng khác. Thư mục sắp đưa vào Thùng rác mà chứa một repo Git ngoài dự tính của luật cũng được để yên.
 - Bỏ qua cache của ứng dụng đang chạy. Microsoft Edge có thể còn chạy ngầm khoảng một phút sau khi bạn thoát, và trong lúc đó cache của nó vẫn bị bỏ qua.
 - Ngay trước khi xoá, mọi thứ được kiểm tra lại. Thư mục đã bị thay bằng thư mục khác kể từ lúc quét thì bị bỏ qua.
@@ -121,11 +174,11 @@ Với `--projects <THƯ MỤC>`, `desilt` không quét cache mà tìm các thư 
 
 ## Giới hạn
 
-- Việc xoá mới chỉ được thử trên macOS 26.7.3, máy dùng chip Apple, và phần lớn chỉ với một phiên bản của mỗi chương trình. Việc đọc thì đã thử cả trên macOS 27.3.
+- Việc xoá cache mới chỉ được thử trên macOS 26.7.3, máy dùng chip Apple, và phần lớn chỉ với một phiên bản của mỗi chương trình. Việc đọc thì đã thử cả trên macOS 27.3.
 - Việc chuyển vào Thùng rác mới chỉ được thử với mục Gói Cargo đã tải. Các luật khác dùng Thùng rác thì được thử với `--permanent`; tất cả dùng chung một đoạn code để chuyển file.
 - Các trình duyệt được thử khi chưa có tài khoản nào đăng nhập vào chính trình duyệt, và không có extension do người dùng cài. Điều đã kiểm tra là việc dọn không làm đổi file nào trong hồ sơ trình duyệt, và sau đó cookie đăng nhập của một trang web thử, dữ liệu mà trang đó đã lưu và một bookmark vẫn còn.
 - Cache mà bạn đã chuyển sang chỗ khác thì chỉ hiện lên, không dọn.
-- Không tìm `node_modules`, thư mục build trong dự án, Docker image hay file trùng, và không gỡ ứng dụng.
+- Không tìm Docker image hay file trùng, và không gỡ ứng dụng.
 
 ## Thử mà không sợ mất gì
 
@@ -136,9 +189,12 @@ scripts/demo.sh          # xem có gì để dọn
 scripts/demo.sh clean    # chọn, xem kế hoạch, dọn
 scripts/demo.sh check    # cái gì đã mất, file riêng còn đủ không
 scripts/demo.sh reset    # đặt lại các file giả
+
+scripts/demo.sh scan --projects target/demo/home/code     # thư mục build của các dự án giả
+scripts/demo.sh clean --projects target/demo/home/code    # chọn trong số đó, dọn
 ```
 
-Bản thử chiếm khoảng 180 MB trong `target/demo`. Đừng đặt file thật vào đó. [Xem thêm về bản dùng thử](docs/demo.md).
+Bản thử chiếm khoảng 210 MB trong `target/demo`. Đừng đặt file thật vào đó. [Xem thêm về bản dùng thử](docs/demo.md).
 
 ## Phát triển
 
@@ -149,7 +205,7 @@ cargo test --workspace
 cargo deny check licenses sources advisories
 ```
 
-Mỗi luật là một thư mục trong `rules/macos`: `rule.toml` ghi luật dọn gì kèm nguồn chính thức, `fixture.toml` liệt kê thứ phải mất và thứ phải còn.
+Mỗi luật là một thư mục trong `rules/macos`, hoặc trong `rules/projects` với thư mục build: `rule.toml` ghi luật dọn gì kèm nguồn chính thức, `fixture.toml` liệt kê thứ phải mất và thứ phải còn.
 
 Tài liệu: [thiết kế](docs/2026-12-26-desilt-design.md), [kiến trúc](docs/architecture.md), [luồng gọi hàm](docs/call-flow.md), [quy ước code](docs/code-conventions.md), [quy trình Git](docs/git-workflow.md).
 

@@ -1,6 +1,6 @@
 # desilt
 
-A command line program for macOS that finds caches, says how much space would really come back, and removes only what the user chooses. Written in Rust. What it does: [README.md](README.md).
+A command line program for macOS that finds caches and, with `--projects`, build folders in projects, says how much space would really come back, and removes only what the user chooses. Written in Rust. What it does: [README.md](README.md).
 
 ## Never remove anything real
 
@@ -8,7 +8,8 @@ This program deletes files, so a careless try costs somebody their data.
 
 - On a developer's machine, run only `scan` and `clean --dry-run` on the real home folder. Never run `desilt clean` there for real. The rules are unlocked, so `desilt clean` on a real home really removes.
 - Never run a tool's own cleaning command there either (`uv cache clean`, `uv cache prune`, `npm cache clean`, `pip3 cache purge`, `pnpm store prune`, `go clean`), not even with a variable that points it at a temporary cache. One wrong variable and the real cache is gone.
-- To try `clean`, use `scripts/demo.sh`. It works on a made-up home in `target/demo`.
+- `--projects` on a developer's real folders is for `scan` and `clean --dry-run` only. The rules about build folders are still `pending`, so nothing there can be removed yet, but do not count on that.
+- To try `clean`, use `scripts/demo.sh`. It works on a made-up home in `target/demo`, also with `--projects target/demo/home/code`.
 - Real removal is tried only on a throwaway GitHub Actions machine.
 - Tests never read or write the real home, and remove only what they made themselves.
 - Cargo itself removes old downloads from `~/.cargo`. Set `CARGO_CACHE_AUTO_CLEAN_FREQUENCY=never` to prevent that.
@@ -30,13 +31,15 @@ cargo deny check licenses sources advisories
 
 | Part | Does | Must not |
 |---|---|---|
-| `crates/core` | Rules, safety checks, sizes, the plan | Touch the disk, print |
-| `crates/platform` | Reads the disk, removes files, runs tools, writes the log | Decide what is removed, print |
+| `crates/core` | Rules, safety checks, evidence about build folders, sizes, the plan | Touch the disk, print |
+| `crates/platform` | Reads the disk, finds build folders, asks Git, removes files, runs tools, writes the log | Decide what is removed, print |
 | `crates/cli` | Arguments, questions, output | Hold rules of its own about what is safe, remove files |
-| `rules/macos/<id>` | One folder per rule: `rule.toml` and `fixture.toml` | |
+| `rules/macos/<id>` | One folder per rule about a cache: `rule.toml` and `fixture.toml` | |
+| `rules/projects/<id>` | The same per rule about a build folder. It says what shows that a tool made a folder and can make it again, never where to look | |
 
 - Files are removed only in `crates/platform/src/remover.rs`, and programs are started only in `crates/platform/src/tools.rs`. `unsafe` is allowed only in `crates/platform/src/macos/`.
 - `scan` and `--dry-run` get only `ReadPorts`, which hold nothing that can change the disk. Keep it so.
+- A build folder is removed only with a `Proof`: all evidence asked again right before. The only program run about a project is Git, in the sandbox.
 - **When in doubt, do not remove.** Whatever cannot be read, does not match or looks odd leads to a `Hold`.
 
 Read before you change the structure: [architecture](docs/architecture.md), [call flow](docs/call-flow.md), [code conventions](docs/code-conventions.md) with the limits for functions and files.
@@ -44,7 +47,7 @@ Read before you change the structure: [architecture](docs/architecture.md), [cal
 ## Rules
 
 - Every rule needs an official source, and a fixture with what must go and what must stay.
-- A new rule has `verified = "pending"`, so it is shown but cannot be cleaned. Only a real trial on a throwaway machine changes that.
+- A new rule has `verified = "pending"`, so it is shown but cannot be cleaned. Only a real trial on a throwaway machine changes that. A rule about build folders says it for each way to make the folder again.
 - Update the table in both `README.md` and `README.vi.md`.
 - Do not copy code from Mole (GPL-3.0) or rules from winapp2 (CC-BY-SA-4.0).
 

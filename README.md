@@ -1,10 +1,10 @@
 # desilt
 
-Finds caches on your Mac, tells you how much space you would really get back, and removes only what you choose.
+Finds caches on your Mac, and build folders in your projects, tells you how much space you would really get back, and removes only what you choose.
 
 [Tiếng Việt](README.vi.md)
 
-> **Not released yet.** There is no package to install, only the source code. Each rule was tried for real on a throwaway Mac of GitHub (macOS 26.7.3, Apple silicon), and `desilt explain <id>` shows the version that was tried. Works on macOS only; Windows is planned.
+> **Not released yet.** There is no package to install, only the source code. Each rule about caches was tried for real on a throwaway Mac of GitHub (macOS 26.7.3, Apple silicon), and `desilt explain <id>` shows the version that was tried. The rules for [build folders in projects](#build-folders-in-your-projects) are not there yet. Works on macOS only; Windows is planned.
 
 ```
 $ desilt scan
@@ -65,12 +65,17 @@ cargo install --locked --path crates/cli
 | `desilt clean --only <id>,<id>` | Takes only these rules. |
 | `desilt clean --yes` | Does not ask. Without `--only`, takes what `scan` marks with `[x]`. |
 | `desilt clean --permanent` | Deletes instead of moving to the Trash. This cannot be undone. |
+| `desilt scan --projects <folder>` | Shows the [build folders](#build-folders-in-your-projects) below a folder, and no caches. Only reads. Give it more than once to search more folders. `--json` works here too. |
+| `desilt clean --projects <folder>` | Lets you choose among them, with nothing selected, shows the plan, asks, then cleans. |
+| `desilt clean --projects <folder> --dry-run` | Shows the plan for every folder that can be selected, and changes nothing. |
+| `desilt clean --projects <folder> --only <id>,<id>` | Offers only folders of these rules. You still choose. |
+| `desilt clean --projects <folder> --only <id> --yes` | Takes every folder of these rules that can be selected, without asking. `--yes` without `--only` removes nothing. |
 
 In the list, the arrow keys move, Space turns a line on or off, `a` turns all on or off, Enter shows the plan, and Esc cancels. Nothing is removed before you answer `y`.
 
 **The Trash:** files go to the Trash, so the space comes back only when you empty it. What uv, npm, pip, pnpm and Go clean with their own command is gone for good. The plan lists the two apart.
 
-**Exit codes:** `0` done or cancelled, `1` failed, `2` wrong usage, `3` something was skipped or could not be cleaned.
+**Exit codes:** `0` done or cancelled, `1` failed, `2` wrong usage, `3` something was skipped or could not be cleaned. With `--projects`, a folder that is only listed as held does not count.
 
 ## What it can clean
 
@@ -96,20 +101,68 @@ In the list, the arrow keys move, Space turns a line on or off, `a` turns all on
 | uv unused cache entries | `uv-cache-unused` | REBUILD | `uv cache prune` | The next run of a `uvx` tool or script takes longer. Packages added by hand to an environment in the cache are gone |
 | Xcode derived data | `xcode-derived-data` | REBUILD | Trash | The next build takes much longer. Logs and test results of past runs do not come back |
 
-With `--projects <FOLDER>`, `desilt` looks for these build folders in your projects instead of caches, but none of them can be cleaned yet, because removing them has not been tried.
+## Build folders in your projects
 
-| Item | Id | Folder | Can be cleaned | What it costs you |
-|---|---|---|---|---|
-| Cargo build folder | `cargo-target` | `target` | Not yet | The next build takes much longer. Programs you built are in it too |
-| Maven build folder | `maven-target` | `target` | Not yet | The next build takes longer. The reports of earlier test runs do not come back |
-| Next.js build folder | `next-build` | `.next` | Not yet | The application has to be built again. Pages and data that it stored while it ran do not come back as they were |
-| Installed packages | `node-modules` | `node_modules` | Not yet | Packages have to be installed again. Changes made by hand in a package, and packages that were linked or not saved, are gone. Code that a tool generated into a package does not come back by itself |
-| Python environment | `python-venv` | `.venv`, `venv` | Not yet | Packages have to be installed again. Packages added by hand that no file lists are gone |
-| sbt build folder | `sbt-target` | `target` | Not yet | The next build takes longer. The reports of earlier test runs and the history of typed commands do not come back |
+A developer often has more in the build folders of the projects than in caches: `target`, `node_modules`, `.venv` and `.next`. `desilt` looks for them only below a folder that you name with `--projects`, and then it looks at no cache.
+
+> **Still locked.** Removing a build folder has not been tried for real, so no rule for build folders is unlocked. `scan --projects` lists what is there, and a folder that passes the first two checks below says `shown only: removing it has not been tested yet`. Nothing in your projects can be removed.
+
+This is what it prints for the made-up projects of the [demo](#try-it-without-risk), which treats the rules as unlocked:
+
+```
+$ desilt scan --projects ~/code
+
+Looking for build folders, which can take a while...
+
+IN YOUR PROJECTS                 at least   last changed
+  [ ] engine/target              6 MB       3 days ago
+  [ ] parser/target              5 MB       skipped: it also holds `samples`, which desilt does not know as something Cargo makes
+  [ ] shop/node_modules          4 MB       8 months ago
+  [ ] old-tool/node_modules      3 MB       skipped: Git does not ignore everything in it
+  [ ] shop/.next                 2 MB       8 months ago
+  [ ] api/.venv                  1 MB       skipped: nothing here says which packages to install again
+
+Nothing is selected for you.     Next: desilt clean --projects ~/code
+```
+
+`last changed` is when something in the folder was last written, which is the last build or install. It is not the last time you used it.
+
+**Nothing is ever selected for you.** `clean --projects` shows the list with every line off.
+
+A folder is listed when it has the name that a tool uses, with that tool's file beside it (`Cargo.toml`, `package.json`, `pom.xml` and so on). A Python environment needs no file beside it, but has to have `pyvenv.cfg` in it. It can be selected only when all four of these are true:
+
+1. **The tool made it, and nothing foreign is in it.** The folder has a sign of the tool inside (`node_modules` needs none, as the name is Node's own). In a `target` or a Python environment, everything at the first level has to be something that the tool is known to make. `node_modules` and `.next` are not checked entry by entry.
+2. **It can be made again.** Installed packages need a list right beside the folder: a lockfile, or `requirements.txt` for Python. For `node_modules`, what is inside also has to show that the tool of that lockfile installed it, except with Bun, which leaves no such sign. What a build made needs only the project's own file.
+3. **Git sees nothing in it.** Nothing in it is committed or staged, and nothing in it is new without being ignored. When Git cannot answer, the folder is held. A project that does not use Git passes, and its line says `not in Git`.
+4. **It is not in use.** No program runs from the folder or was started with its path, and no tool of its kind, such as `cargo` or `node`, is working in the project. A terminal that is open there does not count.
+
+A folder is also held when it holds a Git repository, cannot be read completely or belongs to another user. A held folder is still listed, with the reason. Links are not followed and other disks are left alone, so nothing behind either is listed.
+
+No code of your projects is run. The only program that is asked about them is Git, which may not write or use the network.
+
+**Right before a folder is removed, everything is asked again** about that one folder. When something changed, it is skipped. The whole folder goes to the Trash as one item, so that you can put it back. With `--permanent` it is deleted.
+
+| Item | Id | Folder | What it costs you |
+|---|---|---|---|
+| Cargo build folder | `cargo-target` | `target` | The next build takes much longer. Programs you built are in it too |
+| Maven build folder | `maven-target` | `target` | The next build takes longer. The reports of earlier test runs do not come back |
+| Next.js build folder | `next-build` | `.next` | The application has to be built again. Pages and data that it stored while it ran do not come back as they were |
+| Installed packages | `node-modules` | `node_modules` | Packages have to be installed again. Changes made by hand in a package, and packages that were linked or not saved, are gone. Code that a tool generated into a package does not come back by itself |
+| Python environment | `python-venv` | `.venv`, `venv` | Packages have to be installed again. Packages added by hand that no file lists are gone |
+| sbt build folder | `sbt-target` | `target` | The next build takes longer. The reports of earlier test runs and the history of typed commands do not come back |
+
+What it cannot do with build folders:
+
+- Documents, Desktop, Downloads and the other protected folders are refused, so a project in one of them cannot be cleaned. The folder you name has to be inside your home folder, and cannot be your home folder itself.
+- In a monorepo only a `node_modules` with a lockfile beside it can be selected, usually the one at the top. Those of the packages inside are held, and counted in one line.
+- A foreign file deeper than the first level is not seen, and neither is anything that you added inside `node_modules` or `.next`. This is a reason to leave the Trash on.
+- A build folder that you put somewhere else, or named otherwise (`CARGO_TARGET_DIR`, `distDir`), is not found.
+- A packaged Maven project is held, as `desilt` cannot tell its `.jar` from one that you put there. So is what sbt 2 builds.
+- It cannot tell whether your source still builds.
 
 ## What protects your files
 
-- Only known cache folders can be cleaned. Documents, Desktop, Downloads, Pictures, iCloud Drive, Mail, Messages, keychains, `.ssh` and `Library/Application Support`, where browsers keep bookmarks and passwords, are refused whatever a rule says.
+- Only known cache folders can be cleaned, and with `--projects` only build folders below the folders you name. Documents, Desktop, Downloads, Pictures, iCloud Drive, Mail, Messages, keychains, `.ssh` and `Library/Application Support`, where browsers keep bookmarks and passwords, are refused whatever a rule says.
 - A folder is left alone when it is reached through a link, is on another disk, or belongs to another user. So is one that would go to the Trash but holds a Git repository that the rule does not expect.
 - A cache is skipped while its application runs. Microsoft Edge can go on running in the background for about a minute after it was quit, and its cache is skipped for that long.
 - Right before removal everything is checked again. A folder that was replaced since the scan is skipped.
@@ -121,11 +174,11 @@ With `--projects <FOLDER>`, `desilt` looks for these build folders in your proje
 
 ## Limits
 
-- Removal was tried only on macOS 26.7.3 with Apple silicon, and mostly with one version of each program. Reading was tried on macOS 27.3 too.
+- Removal of caches was tried only on macOS 26.7.3 with Apple silicon, and mostly with one version of each program. Reading was tried on macOS 27.3 too.
 - Moving to the Trash was tried only with the Cargo registry cache. The other rules that use the Trash were tried with `--permanent`; they all move files with the same code.
 - The browsers were tried without an account signed in to the browser itself, and without extensions that a user installed. What was checked is that the cleaning changed no file of the profile, and that the login cookie of a test website, the data it had stored and a bookmark were still there afterwards.
 - A cache that you moved to another place is shown, not cleaned.
-- It does not look for `node_modules`, build folders in your projects, Docker images or duplicate files, and does not uninstall applications.
+- It does not look for Docker images or duplicate files, and does not uninstall applications.
 
 ## Try it without risk
 
@@ -136,9 +189,12 @@ scripts/demo.sh          # what can be cleaned
 scripts/demo.sh clean    # choose, see the plan, clean
 scripts/demo.sh check    # what is gone, and whether your files were kept
 scripts/demo.sh reset    # put the made-up files back
+
+scripts/demo.sh scan --projects target/demo/home/code     # build folders of made-up projects
+scripts/demo.sh clean --projects target/demo/home/code    # choose among them, clean
 ```
 
-It takes about 180 MB in `target/demo`. Do not put real files there. [More about the demo](docs/demo.md) (in Vietnamese).
+It takes about 210 MB in `target/demo`. Do not put real files there. [More about the demo](docs/demo.md) (in Vietnamese).
 
 ## Develop
 
@@ -149,7 +205,7 @@ cargo test --workspace
 cargo deny check licenses sources advisories
 ```
 
-A rule is a folder in `rules/macos`: `rule.toml` says what it cleans and gives the official source, and `fixture.toml` lists what must go and what must stay.
+A rule is a folder in `rules/macos`, or in `rules/projects` for build folders: `rule.toml` says what it cleans and gives the official source, and `fixture.toml` lists what must go and what must stay.
 
 The documents are in Vietnamese: [design](docs/2026-12-26-desilt-design.md), [architecture](docs/architecture.md), [call flow](docs/call-flow.md), [code conventions](docs/code-conventions.md), [Git workflow](docs/git-workflow.md).
 

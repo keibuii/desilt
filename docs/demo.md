@@ -12,7 +12,7 @@ scripts/demo.sh check           # cache nào đã xoá, file riêng còn nguyên
 scripts/demo.sh reset           # đặt lại mọi file giả
 ```
 
-Chương trình nhắc tới lệnh `desilt` ở đâu thì ở đây gõ `scripts/demo.sh`. `explain` mô tả bản chính thức, nên nó nói tới Thùng rác.
+Chương trình nhắc tới lệnh `desilt` ở đâu thì ở đây gõ `scripts/demo.sh`. `explain` mô tả bản chính thức, nên nó nói tới Thùng rác. Riêng `explain` của luật thư mục build ghi `not really, unlocked for the demo` ở dòng `Tested`.
 
 Trong danh sách của `clean`: phím mũi tên để di chuyển, Space để chọn hoặc bỏ chọn, `a` để chọn hoặc bỏ chọn tất cả, Enter để xem kế hoạch, Esc để huỷ. Chưa có gì bị xoá trước khi trả lời `y`.
 
@@ -28,10 +28,36 @@ Vài thứ đáng thử:
 | Chọn cả hai mục uv | Chỉ một lệnh chạy, có dòng `Covers: uv unused cache entries` |
 | `scripts/demo.sh scan --json` | Dữ liệu JSON |
 
+## Thư mục build trong dự án
+
+Home giả có `~/code` với năm dự án, mỗi dự án là một repo Git, và sáu thư mục build đủ sáu trạng thái. Gõ từ thư mục gốc của mã nguồn:
+
+```bash
+scripts/demo.sh scan --projects target/demo/home/code
+scripts/demo.sh clean --projects target/demo/home/code    # chọn, xem kế hoạch, xác nhận, dọn
+scripts/demo.sh check
+scripts/demo.sh reset
+```
+
+Chương trình in `~/code` ở đâu thì ở đây gõ `target/demo/home/code`. Gõ `~/code` thì shell đổi nó thành thư mục trong home thật của bạn, và bản dùng thử từ chối vì nó nằm ngoài home giả.
+
+| Thư mục | Phải thấy |
+|---|---|
+| `engine/target` | Chọn được |
+| `shop/node_modules`, `shop/.next` | Chọn được |
+| `api/.venv` | Bị giữ: không có danh sách gói để cài lại |
+| `old-tool/node_modules` | Bị giữ: Git không bỏ qua mọi thứ trong đó |
+| `parser/target` | Bị giữ: có `samples`, thứ mà Cargo không được biết là tạo ra |
+
+`check` cho biết thư mục build nào đã mất, và mọi file khác của các dự án còn y nguyên không. Nó báo `LOST` và trả mã khác `0` khi một thư mục đáng lẽ bị giữ mà mất, hoặc một file đổi.
+
+Luật cho thư mục build được đóng gói còn là `pending`. Bản dùng thử coi chúng như đã thử, chỉ trong bản sao trong bộ nhớ, và in một dòng nói điều đó. Khi các luật mà nó dùng đã được mở khoá thì dòng đó tự hết. Ở đây cũng không chương trình nào được coi là đang làm việc trong các dự án giả.
+
 ## Vì sao không đụng tới dữ liệu thật
 
 - Home giả là một thư mục cố định trong dự án. Bản dùng thử không lấy home từ biến `HOME`, và dừng lại khi gặp một liên kết trong đó thay vì ghi qua nó.
 - `uv`, `npm`, `pip3`, `pnpm` và `go` ở đây là script giả. Mỗi script chỉ xoá đúng vài file giả, ghi bằng đường dẫn đầy đủ.
+- `git` là Git thật của máy, chỉ dùng cho các repo trong home giả, với `HOME` là home giả.
 - `clean` luôn xoá thẳng, vì macOS sẽ đưa file vào Thùng rác **thật** của tài khoản, dù home là giả.
 - Đây là bản debug, và bản debug từ chối dọn trong home thật của tài khoản, kể cả khi `HOME` trỏ vào một thư mục bên trong. Chỗ duy nhất ở đó được dọn là bên dưới thư mục `target` chứa chính bản debug này.
 
@@ -39,8 +65,8 @@ Vài thứ đáng thử:
 
 ## Bản dùng thử không cho biết
 
-- **Từng luật có an toàn với ứng dụng thật không.** Cache và công cụ ở đây đều là giả. Điều đó được thử riêng trên máy dùng một lần của GitHub, và `explain` cho biết phiên bản đã thử. Luật nào chưa thử thì bản chính thức khoá lại, còn ở đây được mở khoá chỉ để dùng thử.
+- **Từng luật có an toàn với ứng dụng thật không.** Cache, dự án và công cụ dọn ở đây đều là giả. Điều đó được thử riêng trên máy dùng một lần của GitHub, và `explain` cho biết phiên bản đã thử. Luật nào chưa thử thì bản chính thức khoá lại, còn ở đây được mở khoá chỉ để dùng thử.
 - **Thùng rác.** Bản chính thức mặc định đưa file vào Thùng rác, trừ các mục do lệnh của công cụ tự dọn.
 - **Tốc độ.** Home giả chỉ có vài chục file.
 
-Bộ dữ liệu giả chiếm khoảng 180 MB. Xoá thư mục `target/demo` là gỡ hết.
+Bộ dữ liệu giả chiếm khoảng 210 MB. Xoá thư mục `target/demo` là gỡ hết.
