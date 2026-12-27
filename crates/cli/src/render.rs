@@ -14,6 +14,7 @@ mod samples;
 use std::io::{self, Write};
 use std::path::Path;
 
+use desilt_core::APP_NAME;
 use desilt_core::guard::{ApprovedPath, Refusal};
 use desilt_core::ports::PortError;
 use desilt_core::projects::BuildFolder;
@@ -213,7 +214,9 @@ fn hold_message(hold: &Hold, found: &Found<'_>) -> String {
 
 fn foreign_message(name: &str, maker: &str) -> String {
     let name = printable(name);
-    format!("skipped: it also holds `{name}`, which {maker} did not make")
+    format!(
+        "skipped: it also holds `{name}`, which {APP_NAME} does not know as something {maker} makes"
+    )
 }
 
 fn git_message(error: &PortError) -> String {

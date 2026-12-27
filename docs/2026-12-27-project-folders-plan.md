@@ -338,7 +338,7 @@ pub projects: Vec<PathBuf>,
 | `Hold` | Câu |
 |---|---|
 | `NoMark` | `skipped: nothing in it shows that Cargo made it` |
-| `Foreign` | ``skipped: it also holds `samples`, which Cargo did not make`` |
+| `Foreign` | ``skipped: it also holds `samples`, which desilt does not know as something Cargo makes`` |
 | `NoRecord` | `skipped: nothing here says which packages to install again` |
 | `OtherRecord` | `skipped: nothing in it shows that the tool of the lockfile beside it installed it` |
 | `SeenByGit` | `skipped: Git does not ignore everything in it` |

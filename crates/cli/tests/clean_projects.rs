@@ -525,7 +525,7 @@ Nothing was changed.
             ),
             (
                 |fake| fake.file("code/one/target/samples", 1),
-                "it also holds `samples`, which Cargo did not make",
+                "it also holds `samples`, which desilt does not know as something Cargo makes",
             ),
             (
                 |fake| lose(fake, "code/one/.gitignore"),

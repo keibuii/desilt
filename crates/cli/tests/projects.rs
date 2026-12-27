@@ -47,7 +47,7 @@ Looking for build folders, which can take a while...
 
 IN YOUR PROJECTS                 at least   last changed
   [ ] engine/target              6 MB       3 days ago
-  [ ] parser/target              5 MB       skipped: it also holds `samples`, which Cargo did not make
+  [ ] parser/target              5 MB       skipped: it also holds `samples`, which desilt does not know as something Cargo makes
   [ ] shop/node_modules          4 MB       8 months ago
   [ ] old-tool/node_modules      3 MB       skipped: Git does not ignore everything in it
   [ ] shop/.next                 2 MB       8 months ago

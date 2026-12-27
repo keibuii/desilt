@@ -372,7 +372,7 @@ verified = "pending"
             ),
             (
                 Hold::Foreign("a\u{1b}[2J".to_owned()),
-                "skipped: it also holds `a\\u{1b}[2J`, which Cargo did not make",
+                "skipped: it also holds `a\\u{1b}[2J`, which desilt does not know as something Cargo makes",
                 "foreign_entry",
             ),
             (

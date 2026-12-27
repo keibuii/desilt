@@ -35,7 +35,7 @@ IN YOUR PROJECTS                 at least   last changed
   [ ] shop/.next                 240 MB     8 months ago
   [ ] api/.venv                  95 MB      skipped: nothing here says which packages to install again
   [ ] old-tool/node_modules      310 MB     skipped: Git does not ignore everything in it
-  [ ] parser/target              1.2 GB     skipped: it also holds `samples`, which Cargo did not make
+  [ ] parser/target              1.2 GB     skipped: it also holds `samples`, which desilt does not know as something Cargo makes
 
 Nothing is selected for you.     Next: desilt clean --projects ~/code
 ```
