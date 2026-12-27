@@ -332,7 +332,7 @@ pub projects: Vec<PathBuf>,
 - Tiêu đề `IN YOUR PROJECTS`, `at least`, `last changed`. Dấu luôn là `[ ]`. Một `--projects` thì đường dẫn viết từ thư mục đó, nhiều thì viết từ `~`.
 - `last changed`: dưới 24 giờ hoặc ở tương lai `today`; dưới 48 giờ `yesterday`; dưới 60 ngày `N days ago`; dưới 730 ngày `N months ago` (30 ngày); còn lại `N years ago`. Hàm nhận `now` làm tham số.
 - Ghi chú: lý do bị giữ thay cho `last changed`; `du says ...` và `likely ...` như hiện nay; `not in Git` khi không có repo.
-- `node_modules` bị giữ vì `NoRecord` và nằm dưới dự án của một `node_modules` khác được gom thành một dòng cuối: `  [ ] 12 more node_modules   340 MB   skipped: they belong to a project above them`.
+- `node_modules` bị giữ vì `NoRecord` và nằm dưới dự án của một `node_modules` khác được gom thành một dòng cuối: `  [ ] 12 more node_modules   340 MB   skipped: nothing beside them says which packages to install again`. Câu này không nói chúng thuộc về dự án ở trên, vì một `node_modules` để quên ở thư mục cha không chứng tỏ điều đó.
 - Dòng cuối: `Nothing is selected for you.     Next: desilt clean --projects ~/code`. Không có mục nào chọn được thì bỏ phần `Next`. Không thấy gì: `No build folders that desilt knows were found there.` `unreadable` lớn hơn 0: `N folders could not be looked into.`
 
 | `Hold` | Câu |
