@@ -689,6 +689,29 @@ Nothing was changed.
     }
 
     #[expect(clippy::disallowed_methods, reason = "moves the test's own folder")]
+    fn spell_code_otherwise(fake: &Fake) {
+        fs::rename(fake.home.join("code"), fake.home.join("Code")).unwrap();
+    }
+
+    // Both policies hold the folder, so it is the reason that tells which one was asked. By the
+    // one of the search, `Code` is outside of the `code` that the user named.
+    #[test]
+    fn a_folder_is_held_against_the_policy_from_after_the_question() {
+        let fake = Fake::new();
+        for file in ["Cargo.toml", "target/CACHEDIR.TAG", "target/debug/app"] {
+            fake.file(&format!("code/{file}"), 1);
+        }
+        let mut script = choosing(&[0], || spell_code_otherwise(&fake));
+
+        let ran = clean(&fake, &["--permanent"], &mut script);
+        drop(script);
+
+        ran.exits_with(3);
+        ran.says(": skipped: it changed since the scan\n");
+        assert!(fake.home.join("Code/target/debug/app").exists());
+    }
+
+    #[expect(clippy::disallowed_methods, reason = "moves the test's own folder")]
     fn move_code_behind_a_link(fake: &Fake) {
         let (code, moved) = (fake.home.join("code"), fake.home.join("moved"));
         fs::rename(&code, &moved).unwrap();
