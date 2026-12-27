@@ -83,11 +83,11 @@ flowchart TD
 | `python-venv` | `.venv`, `venv` | không cần | `pyvenv.cfg` | lockfile (`uv.lock`, `poetry.lock`, `Pipfile.lock`) hoặc `requirements.txt` ở ngay cạnh | [Python](https://docs.python.org/3/library/venv.html): môi trường ảo là thứ bỏ đi được, miễn là có cách tạo lại |
 | `next-build` | `.next` | `package.json`, và `app`, `pages` hoặc `src` | `BUILD_ID`, `cache`, `dev` | không cần thêm | [Next.js](https://nextjs.org/docs/app/api-reference/config/next-config-js/distDir): Next.js giữ quyền với thư mục này và có lúc tự xoá nội dung |
 | `maven-target` | `target` | `pom.xml` | `classes`, `test-classes`, `maven-status`, `maven-archiver` | không cần thêm | [Maven](https://maven.apache.org/plugins/maven-clean-plugin/): `mvn clean` xoá thư mục này |
-| `sbt-target` | `target` | `build.sbt`, hoặc `build.properties` với `project/target` | `streams`, `config-classes`, `scala-*` | không cần thêm | [sbt](https://www.scala-sbt.org/1.x/docs/Running.html): `clean` xoá mọi file được tạo ra trong `target` |
+| `sbt-target` | `target` | `build.sbt`, hoặc `build.properties` với `project/target` | `streams`, `config-classes` | không cần thêm | [sbt](https://www.scala-sbt.org/1.x/docs/Running.html): `clean` xoá mọi file được tạo ra trong `target` |
 
 - **Vì sao lockfile phải ở ngay cạnh:** lockfile ở thư mục cha chưa chắc ghi cho thư mục con này. Một `package-lock.json` để quên ở `~/code` sẽ thành "bằng chứng" cho mọi dự án bên dưới. Hệ quả: trong monorepo chỉ `node_modules` ở gốc được dọn. Các `node_modules` con bị giữ lại, và được gom thành một dòng đếm để danh sách không dài.
-- **Lockfile phải của đúng công cụ đã cài.** Trong một dự án có thể còn lockfile cũ của công cụ khác. Vì vậy ngoài lockfile ở cạnh, bên trong `node_modules` phải có dấu của công cụ đó: `.package-lock.json` (npm từ bản 7), `.modules.yaml` (pnpm), `.yarn-integrity` (Yarn 1), `.yarn-state.yml` (Yarn bản mới). Bun không để lại dấu nào mà tài liệu của nó nói tới, nên cách tạo lại bằng Bun không đòi dấu và được xét sau cùng.
-- **Lệnh tạo lại phải tạo ra đúng thư mục đó.** `uv sync` tạo `.venv`, không tạo `venv`, nên `uv.lock` chỉ là bằng chứng cho `.venv`. `requirements.txt` không tự tạo môi trường, nên lệnh có hai bước và ghi rõ tên thư mục. Poetry và Pipenv theo mặc định đặt môi trường ở chỗ khác, đó là một lý do nữa để hai cách này còn khoá.
+- **Lockfile phải của đúng công cụ đã cài.** Trong một dự án có thể còn lockfile cũ của công cụ khác. Vì vậy ngoài lockfile ở cạnh, bên trong `node_modules` phải có dấu của công cụ đó: `.package-lock.json` (npm từ bản 7), `.modules.yaml` (pnpm), `.yarn-integrity` (Yarn 1), `.yarn-state.yml` (Yarn bản mới). Bun không để lại dấu nào mà tài liệu của nó nói tới, nên cách tạo lại bằng Bun không đòi dấu, nhưng chỉ tính khi bên trong **không có dấu của công cụ nào khác**. Có lockfile mà không có dấu hợp với nó thì thư mục bị giữ, với câu nói rõ điều đó.
+- **Lệnh tạo lại phải tạo ra đúng thư mục đó.** `uv sync` tạo `.venv`, không tạo `venv`, nên `uv.lock` chỉ là bằng chứng cho `.venv`. `requirements.txt` không tự tạo môi trường, nên lệnh có hai bước và ghi rõ tên thư mục. Poetry và Pipenv theo mặc định đặt môi trường ở chỗ khác, nên lệnh của hai cách này phải kèm thiết lập đặt nó vào `.venv`, chỉ tính cho `.venv`, và còn khoá cho tới khi thử riêng.
 - **Vì sao chỉ có `pyproject.toml` là chưa đủ:** file đó có thể chỉ chứa cấu hình của công cụ khác, không ghi gói nào. `requirements.txt` thì được chấp nhận, nhưng nó có thể không ghi phiên bản, nên `cost` nói rõ bản cài lại có thể khác.
 
 Tất cả thuộc nhóm REBUILD.
@@ -111,7 +111,7 @@ Vì vậy với `cargo-target`, `python-venv`, `maven-target` và `sbt-target`, 
 - Mỗi luật có danh sách các tên quen thuộc. Tên thay đổi theo dự án thì nhận bằng dấu: ví dụ thư mục của một profile Cargo tự đặt có `.cargo-lock` bên trong, và thư mục của một nền tảng có `CACHEDIR.TAG` (đã xem với Cargo 1.100).
 - Công cụ bên thứ ba ghi vào `target` (như số đo mốc của `criterion`) được coi là lạ. Thà giữ nhầm còn hơn xoá nhầm. Danh sách sẽ dài thêm khi có bằng chứng.
 - **Maven:** file `.jar`, `.war` và thư mục giải nén của chúng mang tên riêng của từng dự án, và không có cách chắc chắn để biết một file `.jar` là do chính dự án này tạo ra. Chúng không có trong danh sách, nên dự án đã đóng gói bị giữ lại.
-- **sbt:** danh sách theo sbt 1. sbt 2 ghi vào `target/out`, một tên quá chung, nên bị giữ lại.
+- **sbt:** thư mục `scala-2.13` mang tên theo phiên bản, nên được nhận ra bằng thứ sbt đặt ở trong nó (`zinc`, hoặc `sbt-1.0` với `project/target`), không phải bằng tên. Ai cũng có thể tự đặt một thư mục `scala-notes`. Danh sách theo sbt 1. sbt 2 ghi vào `target/out`, một tên quá chung, nên bị giữ lại.
 - **Môi trường ảo Python:** `src` có thể là bản sao Git mà người dùng đã sửa, còn `share`, `etc` và `man` do gói cài vào nhưng cũng là chỗ người dùng để file riêng. Không tên nào trong số này có trong danh sách.
 - `node_modules` không xét, vì mọi tên gói đều hợp lệ. `.next` không xét, vì chính Next.js nói sẽ tự xoá nội dung ở đó.
 - File lạ nằm sâu hơn tầng đầu thì tool không thấy. Đây là giới hạn đã biết, và là một lý do để đi qua Thùng rác.
@@ -152,7 +152,7 @@ Giữ lại nếu có một trong hai điều:
 - Một chương trình chạy từ trong thư mục đó, hoặc có tham số trỏ vào đó. Đây là phép kiểm tra đang có.
 - Một chương trình mà luật nêu tên (`cargo`, `rustc`, `rust-analyzer`, `node`, `java`, `python3`...) đang làm việc trong dự án đó, tức là thư mục hiện hành của nó nằm trong dự án. Terminal đang mở ở đó thì không tính. Đây là phép kiểm tra mới.
 
-**"Dự án" ở đây** là gốc của repo Git chứa thư mục đó. Không dùng Git thì là thư mục cha trực tiếp. Nhờ vậy, dev server chạy từ gốc monorepo vẫn giữ được `apps/shop/.next`.
+**"Dự án" ở đây** là gốc của repo Git chứa thư mục đó. Không dùng Git thì là thư mục cha trực tiếp, riêng `project/target` của sbt thì là thư mục chứa `project`, vì sbt chạy ở đó. Nhờ vậy, dev server chạy từ gốc monorepo vẫn giữ được `apps/shop/.next`.
 
 Khác với luật cache, chương trình đang chạy ở dự án **khác** không giữ mục này lại. Nếu không, chỉ cần mở trình soạn thảo là không dọn được gì.
 

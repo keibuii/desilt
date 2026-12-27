@@ -257,7 +257,7 @@ pub fn survey(rules: &[ProjectRule], policy: &Policy, read: &ReadPorts<'_>) -> R
 
 - **Nhiều luật cùng khớp** (`Cargo.toml` và `pom.xml` cạnh cùng một `target`): lấy luật đầu tiên có dấu ở trong, không có thì luật đầu tiên. Mục lạ của công cụ kia sẽ giữ nó lại.
 - **Mục lạ:** `.DS_Store` luôn được bỏ qua. Có nhiều thì nói tên đứng đầu theo thứ tự chữ cái. `known_folders_with` chỉ liệt kê những thư mục chưa nhận ra tên.
-- **Cách tạo lại:** `Recipe` hợp khi có `file` ở cạnh (là file thường) và `mark` ở trong. Trong các cách hợp, lấy cách đã thử trước; không có thì `NotVerified`. Có `file` mà thiếu `mark` ở mọi cách cũng là `NotVerified`. Không có `file` nào: `NoRecord`.
+- **Cách tạo lại:** `Recipe` hợp khi có `file` ở cạnh (là file thường) và `mark` ở trong. Trong các cách hợp, lấy cách đã thử trước; không có thì `NotVerified`. Có `file` mà thiếu `mark` ở mọi cách: `OtherRecord`. Cách không có `mark` thì không hợp khi bên trong có `mark` của một cách khác trong cùng luật. Không có `file` nào: `NoRecord`.
 - **Git:** mỗi repo hỏi một lần cho mọi thư mục còn lại. Trả lời `false` thì tất cả qua. Trả lời `true` hoặc lỗi thì hỏi lại từng thư mục, để chỉ giữ đúng cái có vấn đề.
 - **Dự án** để hỏi `any_working_in` là `repository`, không có thì là thư mục cha.
 - **Thư mục gốc:** bỏ cái trùng và cái nằm trong cái khác. Nếu chính nó, hoặc một thư mục quanh nó bên dưới home, là thư mục build theo `is_candidate` thì là `InBuildFolder`.
@@ -340,6 +340,7 @@ pub projects: Vec<PathBuf>,
 | `NoMark` | `skipped: nothing in it shows that Cargo made it` |
 | `Foreign` | ``skipped: it also holds `samples`, which Cargo did not make`` |
 | `NoRecord` | `skipped: nothing here says which packages to install again` |
+| `OtherRecord` | `skipped: nothing in it shows that the tool of the lockfile beside it installed it` |
 | `SeenByGit` | `skipped: Git does not ignore everything in it` |
 | `GitUnknown` | `skipped: Git could not say whether it ignores this: <lý do>` |
 | `ProjectInUse` | `skipped while cargo or rustc is working in this project` |
@@ -399,16 +400,16 @@ Nội dung lấy từ bảng 4.1 của thiết kế. Danh sách `known` lấy t�
 | `uv.lock` | `.venv` | `uv sync` |
 | `requirements.txt` | `.venv` | `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt` |
 | `requirements.txt` | `venv` | `python3 -m venv venv && venv/bin/pip install -r requirements.txt` |
-| `poetry.lock` | | `poetry install` |
-| `Pipfile.lock` | | `pipenv sync` |
+| `poetry.lock` | `.venv` | `POETRY_VIRTUALENVS_IN_PROJECT=true poetry install` |
+| `Pipfile.lock` | `.venv` | `PIPENV_VENV_IN_PROJECT=1 pipenv sync` |
 
 Danh sách `known`:
 
 | Luật | Tên |
 |---|---|
-| `python-venv` | `bin/`, `lib/`, `include/`, `pyvenv.cfg`, `.gitignore`, `CACHEDIR.TAG`, `.lock`, `.Python`, `.project` |
+| `python-venv` | `bin/`, `lib/`, `include/`, `pyvenv.cfg`, `.gitignore`, `CACHEDIR.TAG`, `.lock`, `.project`. Không có `.Python`: virtualenv tạo nó dưới dạng liên kết, mà liên kết thì không bao giờ được coi là quen |
 | `maven-target` | `classes/`, `test-classes/`, `generated-sources/`, `generated-test-sources/`, `maven-status/`, `maven-archiver/`, `surefire-reports/`, `failsafe-reports/`, `surefire/`. Không có `.jar` và `.war` |
-| `sbt-target` | `scala-*/`, `streams/`, `global-logging/`, `task-temp-directory/`, `config-classes/`, `test-reports/`, `bg-jobs/`, `.history3`, `active.json`. Không có `out/` |
+| `sbt-target` | thư mục có `zinc/` hoặc `sbt-*/` ở trong, `streams/`, `global-logging/`, `task-temp-directory/`, `config-classes/`, `test-reports/`, `bg-jobs/`, `.history3`, `active.json`. Không có `out/` |
 
 - [ ] **Bước 1: Test fixture** cho luật dự án, cùng kiểu với cache: `must_go`, `must_stay`, thêm `ignored` (nội dung `.gitignore`). Mỗi fixture có một thư mục **trùng tên nhưng không phải của công cụ**. Test: đúng những gì phải mất nằm trong thư mục chọn được; mọi lockfile của `again` đều có mặt trong một fixture; bỏ dấu hoặc file ở cạnh thì không còn chọn được; các luật dùng chung một tên thư mục đều có `known`; `target` của Cargo có thêm một mục lạ (`samples/x`) thì bị giữ.
 - [ ] **Bước 2: Viết năm luật,** mỗi luật một commit `rule(<id>): add ...`, thân commit nói nguồn. `cost` nói phần không quay lại đúng như mục 4.1.
