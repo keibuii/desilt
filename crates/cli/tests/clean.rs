@@ -653,6 +653,23 @@ mod tests {
         empty.says("Nothing to clean.\n");
     }
 
+    // `scan` says why of the other one only, about which nobody asked.
+    #[test]
+    fn does_not_speak_of_a_held_cache_that_was_not_named() {
+        let (fake, mut rules) = two_tiers();
+        rules[0].evidence.verified = Verified::Pending;
+        rules.push(cargo_rule());
+        let arguments = ["--only", "cargo-registry", "--yes", "--permanent"];
+
+        let ran = unasked(&fake, rules, &arguments);
+
+        ran.exits_with(0);
+        ran.says(
+            "Not found on this Mac: Cargo registry cache.\n\
+             Nothing to clean now. `desilt scan` shows what was found.\n",
+        );
+    }
+
     #[test]
     fn names_a_named_rule_whose_cache_is_not_there() {
         let (fake, mut rules) = two_tiers();

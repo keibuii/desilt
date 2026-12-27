@@ -155,16 +155,18 @@ pub fn build_folder_choice(folder: &BuildFolder, search: &Search<'_>) -> String 
     format!("{name}, at least {size}, {when}")
 }
 
-/// Why there is nothing to clean, and what shows more about it.
+/// Why there is nothing to clean, and what shows more about it. `named` are the folders of the
+/// kinds that were asked for.
 pub fn no_build_folder_to_clean(
     out: &mut dyn Write,
     found: &ProjectSurvey,
+    named: &[&BuildFolder],
     search: &Search<'_>,
 ) -> io::Result<()> {
     if found.folders.is_empty() {
         return nothing_found(out, found);
     }
-    let hold = found.folders.iter().find_map(|folder| folder.hold.as_ref());
+    let hold = named.iter().find_map(|folder| folder.hold.as_ref());
     nothing_now(out, &command("scan", search), hold)
 }
 

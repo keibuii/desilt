@@ -955,12 +955,13 @@ Nothing was changed.
         let fake = like_the_design();
         fake.folder("more");
         let before = contents(&fake);
-        let [code, engine, more] = ["code", "code/engine", "more"].map(|path| below(&fake, path));
+        // Something of another kind is held in this one.
+        let [code, parser, more] = ["code", "code/parser", "more"].map(|path| below(&fake, path));
         let held = "Left alone: Python folder: none that was found can be chosen.\n\
                     Nothing to clean now. `desilt scan --projects ~/code` shows what was found \
                     and why it is left alone.\n";
         let absent = "Not found there: Python folder.\n\
-                      Nothing to clean now. `desilt scan --projects ~/code/engine --projects \
+                      Nothing to clean now. `desilt scan --projects ~/code/parser --projects \
                       ~/more` shows what was found.\n";
         for (mode, last) in [
             (&["--dry-run"][..], "Nothing was changed.\n"),
@@ -969,7 +970,7 @@ Nothing was changed.
         ] {
             let only = [&["--only", "python-venv"], mode].concat();
             let kept = run(&app(&fake), &[&["--projects", &code], &only[..]].concat());
-            let roots = ["--projects", &engine, "--projects", &more];
+            let roots = ["--projects", &parser, "--projects", &more];
             let nothing = run(&app(&fake), &[&roots, &only[..]].concat());
 
             kept.exits_with(0);

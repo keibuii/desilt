@@ -137,7 +137,7 @@ fn settle(
     };
     let plan = plan::build(&survey, &chosen, removal(args));
     if plan.steps().is_empty() {
-        render::nothing_to_clean(console.out, &survey)?;
+        render::nothing_to_clean(console.out, &survey, &args.only)?;
     }
     Ok(Some(Settled {
         plan,

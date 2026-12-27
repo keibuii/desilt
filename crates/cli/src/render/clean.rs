@@ -88,17 +88,19 @@ pub fn looking(out: &mut dyn Write) -> io::Result<()> {
 }
 
 /// "Nothing" alone would be untrue when caches were found, whether they are held or wait
-/// to be named.
-pub fn nothing_to_clean(out: &mut dyn Write, survey: &Survey) -> io::Result<()> {
+/// to be named. `named` are the ids that were asked for, or none for all.
+pub fn nothing_to_clean(out: &mut dyn Write, survey: &Survey, named: &[String]) -> io::Result<()> {
     if survey.items.is_empty() {
         return writeln!(out, "Nothing to clean.");
     }
-    let hold = survey.items.iter().find_map(|item| item.hold.as_ref());
+    let is_named = |item: &&Item| named.is_empty() || named.contains(&item.rule.id.0);
+    let mut items = survey.items.iter().filter(is_named);
+    let hold = items.find_map(|item| item.hold.as_ref());
     nothing_now(out, &format!("{APP_NAME} scan"), hold)
 }
 
 /// The same for both kinds of finds. `scan` is the command that shows them, and `hold` what
-/// holds one of them, when anything does.
+/// holds one of those that were asked for, when anything does.
 pub(super) fn nothing_now(out: &mut dyn Write, scan: &str, hold: Option<&Hold>) -> io::Result<()> {
     let why = hold.map_or("", |_| " and why it is left alone");
     writeln!(

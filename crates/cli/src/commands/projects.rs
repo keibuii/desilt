@@ -57,7 +57,7 @@ pub(super) fn settle(
     };
     let plan = plan::build_for_projects(&chosen, removal(args));
     if plan.steps().is_empty() {
-        render::no_build_folder_to_clean(console.out, &found, &search)?;
+        render::no_build_folder_to_clean(console.out, &found, &named, &search)?;
     }
     let snapshots = search.snapshots;
     Ok(Some(Settled {
