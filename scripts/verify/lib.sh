@@ -59,9 +59,7 @@ version_in() {
 # begin <tool and version> <rule>...: unlocks the rules in this copy, and builds the program.
 # A pending rule cannot be cleaned. One that has a trial already is tried as it is.
 begin() {
-  # One that could not be read would leave only the name of the tool.
-  [[ $1 == *[0-9]* ]] || fail "no version of the tool: $1"
-  TRIAL="$1, macOS $(sw_vers -productVersion), $(date +%F)"
+  note_trial "$1"
   shift
   local id file
   for id in "$@"; do
@@ -70,6 +68,18 @@ begin() {
     sed -i '' "s/^verified = \"pending\"\$/verified = \"$TRIAL\"/" "$file"
     grep '^verified = ' "$file"
   done
+  prepare
+}
+
+# note_trial <tool and version>: what the rule gets as `verified`.
+note_trial() {
+  # One that could not be read would leave only the name of the tool.
+  [[ $1 == *[0-9]* ]] || fail "no version of the tool: $1"
+  TRIAL="$1, macOS $(sw_vers -productVersion), $(date +%F)"
+}
+
+# Builds the program with the rules as they are now, and gets the machine ready to measure.
+prepare() {
   cargo build --release --quiet --manifest-path "$ROOT/Cargo.toml"
   # It writes tens of megabytes about the files of a trial, just while the free space is measured.
   sudo mdutil -a -i off > /dev/null
@@ -241,7 +251,10 @@ told_by_desilt() {
 kept_promise() {
   local needed=$((PROMISED - TOLERANCE))
   echo "SPACE $1: free before $BEFORE, highest after $AFTER, freed $((AFTER - BEFORE)), promised $PROMISED"
-  [ $((AFTER - BEFORE)) -ge "$needed" ] && told_by_desilt "$needed" && return
+  if [ $((AFTER - BEFORE)) -ge "$needed" ]; then
+    # Of a promise within the tolerance nothing has to be seen, so desilt may tell no growth.
+    [ "$needed" -le 0 ] || told_by_desilt "$needed" && return
+  fi
   made_by_macos
   fail "less was freed than promised"
 }

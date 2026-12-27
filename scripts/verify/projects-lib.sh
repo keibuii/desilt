@@ -90,9 +90,15 @@ is_held_in() {
     [ "$(jq -r '"\(.id) \(.hold.reason)"' <<< "$found")" = "$RULE $2" ] ||
       fail "$folder is not held as $2"
   done
+  removes_nothing "$1"
+}
+
+# removes_nothing <project> [rule,...]: proves that a cleaning of all that RULE, or these rules, find
+# in the project changes nothing in all of it, nor in the Trash.
+removes_nothing() {
   fingerprint "$1" > "$WORK/held.before"
   in_trash > "$WORK/trash.before"
-  "$DESILT" clean --projects "$1" --only "$RULE" --yes ||
+  "$DESILT" clean --projects "$1" --only "${2:-$RULE}" --yes ||
     fail "a cleaning with nothing to remove ended with $?"
   fingerprint "$1" > "$WORK/held.after"
   in_trash > "$WORK/trash.after"
@@ -189,15 +195,16 @@ put_back() {
   done < "$WORK/trash.new"
 }
 
-# Removes the build folders for good, and proves that they gave what was promised and that nothing
-# else is gone or changed.
+# for_good [check]: removes the build folders for good, and proves that they gave what was promised
+# and that nothing else is gone or changed. Another check than this one is for a tool that shares
+# its files with other projects, so that desilt promises little on purpose.
 for_good() {
   say "clean --only $RULE --yes --permanent"
   around > "$WORK/around.before"
   names > "$WORK/names.before"
   # As late as can be, as in lib.sh.
   is_offered_in "$APP"
-  [ "$PROMISED" -gt $((5 * TOLERANCE)) ] || fail "$PROMISED bytes are too few to prove anything"
+  "${1:-promises_enough}"
   BEFORE=$(settled_free_space)
   : > "$START"
   cleans delete --permanent
@@ -208,6 +215,10 @@ for_good() {
   same "$WORK/around.before" "$WORK/around.after" "what lies around it"
   kept_promise "$RULE"
   if (works) > /dev/null 2>&1; then fail "\`works\` does not look at what was built"; fi
+}
+
+promises_enough() {
+  [ "$PROMISED" -gt $((5 * TOLERANCE)) ] || fail "$PROMISED bytes are too few to prove anything"
 }
 
 # Runs what the rule says, as it says it.
@@ -224,6 +235,11 @@ made_again() {
 
 # Each of three things in the build folders of APP is enough.
 is_held_for_its_content() {
+  is_held_by_git
+  is_held_for_a_foreign_folder
+}
+
+is_held_by_git() {
   local folder
   cd "$APP"
   say "a file in it is committed"
@@ -240,7 +256,10 @@ is_held_for_its_content() {
   is_held_in "$APP" seen_by_git
   mv "$WORK/gitignore" .gitignore
   is_offered_in "$APP"
+}
 
+is_held_for_a_foreign_folder() {
+  local folder
   say "a folder in it is somebody's own"
   for folder in "${CACHE[@]}"; do
     mkdir "$folder/samples"
