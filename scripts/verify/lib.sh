@@ -61,10 +61,12 @@ version_in() {
 begin() {
   TRIAL="$1, macOS $(sw_vers -productVersion), $(date +%F)"
   shift
-  local id
+  local id file
   for id in "$@"; do
-    sed -i '' "s/^verified = \"pending\"\$/verified = \"$TRIAL\"/" "$ROOT/rules/macos/$id/rule.toml"
-    grep '^verified = ' "$ROOT/rules/macos/$id/rule.toml"
+    # No two rules share an id, whichever folder they are in.
+    file=$(compgen -G "$ROOT/rules/*/$id/rule.toml")
+    sed -i '' "s/^verified = \"pending\"\$/verified = \"$TRIAL\"/" "$file"
+    grep '^verified = ' "$file"
   done
   cargo build --release --quiet --manifest-path "$ROOT/Cargo.toml"
   # It writes tens of megabytes about the files of a trial, just while the free space is measured.
@@ -277,23 +279,33 @@ is_held() {
 # held_while <rule> <name> <command>...: proves that the rule is held while the command runs,
 # and is offered again once it has ended. The command has to start HOLD.
 held_while() {
-  local id=$1 name=$2 job
+  local id=$1 name=$2
   shift 2
   say "$id while $name runs"
-  rm -f "$WORK/ready" "$WORK/release"
-  "$@" > "$WORK/running.log" 2>&1 &
-  job=$!
-  wait_until_ready "$job"
+  start_waiting "$@"
   ps -axww -o pid=,ucomm=,args= > "$WORK/processes"
   grep -iF -- "$name" "$WORK/processes" | cut -c 1-300 || true
   is_held "$id" app_running
+  release
+  is_offered "$id"
+}
+
+# Starts a command that starts HOLD, and comes back when it has got that far.
+start_waiting() {
+  rm -f "$WORK/ready" "$WORK/release"
+  "$@" > "$WORK/running.log" 2>&1 &
+  JOB=$!
+  wait_until_ready "$JOB"
+}
+
+# Lets the command of start_waiting go on, and waits until it has ended.
+release() {
   : > "$WORK/release"
   # How it ends says nothing: some are stopped.
-  wait "$job" || true
+  wait "$JOB" || true
   grep "did not end" "$WORK/running.log" || true
   # What it has started may end a moment later.
   sleep 2
-  is_offered "$id"
 }
 
 wait_until_ready() {

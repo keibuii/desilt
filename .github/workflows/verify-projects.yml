@@ -1,0 +1,34 @@
+name: Verify project rules
+
+# Removes real build folders, on machines that are destroyed afterwards. See scripts/verify/lib.sh.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["verify-projects/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-projects-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  trial:
+    name: ${{ matrix.rule }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        rule:
+          - cargo-target
+          - maven-target
+          - sbt-target
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal
+      # Sourced, because desilt takes a `bash` that runs `sbt-target.sh` for a running `sbt`.
+      - run: source "scripts/verify/$RULE.sh"
+        env:
+          RULE: ${{ matrix.rule }}
