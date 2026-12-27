@@ -171,6 +171,8 @@ held_in_while "$APP" project_in_use cargo cargo_waits
 held_in_while "$APP" project_in_use rustc until_released rustc -
 held_in_while "$APP" project_in_use rust-analyzer until_released rust-analyzer
 held_in_while "$APP" in_use trial program_waits
+# No rule names `tail`. What it was given leads into the folder from where it works.
+held_in_while "$APP" in_use tail until_released tail -f target/debug/trial.d
 offered_while_beside cargo cargo_waits
 
 say "outside of Git"
