@@ -220,8 +220,8 @@ fn is_named(found: &[u8], name: &str) -> bool {
     same(start, name) && (rest.is_empty() || goes_on)
 }
 
-/// Whether `found` is `name`, or goes on after it with a version of digits and dots, as
-/// `python3.13` does after `python`. Or whether [`is_named`] says so.
+/// Whether `found` is `name`, or goes on after it with a version, as `python3.13` does after
+/// `python`. Or whether [`is_named`] says so.
 fn is_named_or_versioned(found: &[u8], name: &str) -> bool {
     if is_named(found, name) {
         return true;
@@ -229,10 +229,19 @@ fn is_named_or_versioned(found: &[u8], name: &str) -> bool {
     let Some((start, rest)) = found.split_at_checked(name.len()) else {
         return false;
     };
-    let is_version = rest
-        .iter()
-        .all(|&byte| byte.is_ascii_digit() || byte == b'.');
-    same(start, name) && is_version && app_stem(name).is_none()
+    same(start, name) && is_version(rest) && app_stem(name).is_none()
+}
+
+/// Whether `text` is of digits and dots, which one or two letters may follow: CPython puts `t`
+/// behind the version of a build without its global lock, and `d` behind that of one for debugging.
+fn is_version(text: &[u8]) -> bool {
+    let is_number = |text: &[u8]| {
+        let mut bytes = text.iter();
+        !text.is_empty() && bytes.all(|&byte| byte.is_ascii_digit() || byte == b'.')
+    };
+    let builds = [&b""[..], b"t", b"d", b"td"];
+    let mut numbers = builds.iter().filter_map(|build| text.strip_suffix(*build));
+    numbers.any(is_number)
 }
 
 /// How the name of something found is held against a wanted one.
@@ -1536,6 +1545,12 @@ mod tests {
     fn matches_a_name_that_a_version_follows() {
         for path in ["/x/python", "/x/python3", "/x/python3.13", "/x/Python"] {
             assert_eq!(works(working(path, PROJECT), "python"), Ok(true), "{path}");
+        }
+        for path in ["/x/python3.15t", "/x/python3.15d", "/x/python3.15td"] {
+            assert_eq!(works(working(path, PROJECT), "python"), Ok(true), "{path}");
+        }
+        for path in ["/x/pythont", "/x/pythond", "/x/python3.15dt"] {
+            assert_eq!(works(working(path, PROJECT), "python"), Ok(false), "{path}");
         }
         for path in ["/x/pythonista", "/x/python3x", "/x/ipython3"] {
             assert_eq!(works(working(path, PROJECT), "python"), Ok(false), "{path}");
