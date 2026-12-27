@@ -1,4 +1,5 @@
-//! `clean`: scans, lets the person choose, shows the plan, asks once, removes and reports.
+//! `clean`: scans, lets the person choose, shows the plan, asks once, removes and reports. What
+//! is looked for and chosen with `--projects` is left to [`projects`].
 //!
 //! Nothing that can change the disk is made before the answer to that question is yes, or
 //! `--yes` was given.
@@ -10,12 +11,14 @@ use std::process::ExitCode;
 
 use desilt_core::clean::{self, Outcome, Status};
 use desilt_core::plan::{self, Operation, Plan, Removal};
-use desilt_core::ports::DiskSpace;
+use desilt_core::ports::{DiskSpace, PortError};
+use desilt_core::projects::ProjectSurvey;
 use desilt_core::rule::{self, Rule, RuleId};
 use desilt_core::survey::{Item, Survey};
+use desilt_platform::{MacPlatform, Writers};
 
 use crate::args::CleanArgs;
-use crate::commands::scan;
+use crate::commands::{projects, scan};
 use crate::prompt::Entry;
 use crate::render::{self, Cleaned, Found, Layout, PlanView, Report};
 use crate::{App, AppError, Console};
@@ -24,20 +27,22 @@ use crate::{App, AppError, Console};
 const SOMETHING_LEFT: u8 = 3;
 
 /// Everything that was settled before the question.
-struct Settled {
-    plan: Plan,
+pub(super) struct Settled {
+    pub plan: Plan,
     /// Everything that was found, planned or not.
-    findings: Findings,
+    pub findings: Findings,
     /// Snapshots may hold what is removed.
-    snapshots: bool,
-    /// A rule that was named is held.
-    held: bool,
+    pub snapshots: bool,
+    /// A cache that was named is held.
+    pub held: bool,
 }
 
 /// What was found, of the kind that was asked for.
-enum Findings {
+pub(super) enum Findings {
     /// With every rule of the scan.
     Caches(Survey, Vec<Rule>),
+    /// With the folders that were searched, as the disk spells them.
+    Projects(ProjectSurvey, Vec<PathBuf>),
 }
 
 impl Findings {
@@ -48,6 +53,15 @@ impl Findings {
                 let items = survey.items.iter();
                 items.map(|item| Found::Cache(item, rules)).collect()
             }
+            Findings::Projects(survey, _) => survey.folders.iter().map(Found::Build).collect(),
+        }
+    }
+
+    /// What removes them. Fails when a searched folder may not be searched any more.
+    fn open_writers(&self, platform: &MacPlatform) -> Result<Writers, PortError> {
+        match self {
+            Findings::Caches(..) => platform.open_writers(),
+            Findings::Projects(_, roots) => platform.open_project_writers(roots),
         }
     }
 }
@@ -80,7 +94,12 @@ fn unshown(args: &CleanArgs, error: AppError) -> AppError {
 
 /// Everything before the removal: nothing here can change the disk.
 fn until_yes(args: &CleanArgs, app: &App, console: &mut Console<'_>) -> Result<Next, AppError> {
-    let Some(settled) = settle(args, app, console)? else {
+    let settled = if args.projects.is_empty() {
+        settle(args, app, console)?
+    } else {
+        projects::settle(args, app, console)?
+    };
+    let Some(settled) = settled else {
         return cancelled(console);
     };
     let is_empty = settled.plan.steps().is_empty();
@@ -130,19 +149,40 @@ fn settle(
 
 /// Refuses, before the scan, arguments that cannot work.
 fn check(args: &CleanArgs, app: &App, interactive: bool) -> Result<(), AppError> {
-    // Going on would clean caches, which is not what was asked for.
-    if !args.projects.is_empty() {
-        return Err(AppError::Usage(render::cannot_clean_projects()));
-    }
+    let for_projects = !args.projects.is_empty();
     let mut named = args.only.iter();
-    if let Some(unknown) = named.find(|id| rule::find(&app.rules, id).is_none()) {
-        let known = app.rules.iter().map(|rule| &rule.id);
-        return Err(AppError::Usage(render::unknown_rule(unknown, known)));
+    if let Some(mistake) = named.find_map(|id| wrong_id(id, args, app)) {
+        return Err(AppError::Usage(mistake));
+    }
+    // Nothing is marked there, so this would take everything that was found.
+    if for_projects && args.yes && args.only.is_empty() {
+        return Err(AppError::Usage(render::needs_only()));
     }
     if !interactive && !args.yes && !args.dry_run {
-        return Err(AppError::Usage(render::needs_a_terminal()));
+        let yes = if for_projects {
+            "--only <ID> --yes"
+        } else {
+            "--yes"
+        };
+        return Err(AppError::Usage(render::needs_a_terminal(yes)));
     }
     Ok(())
+}
+
+/// What is wrong with a named id, unless it is one of the kind that was asked for.
+fn wrong_id(id: &str, args: &CleanArgs, app: &App) -> Option<String> {
+    let for_projects = !args.projects.is_empty();
+    let caches = app.rules.iter().map(|rule| &rule.id);
+    let projects = app.project_rules.iter().map(|rule| &rule.id);
+    let is_cache = rule::find(&app.rules, id).is_some();
+    let is_project = rule::find_project(&app.project_rules, id).is_some();
+    match (for_projects, is_cache, is_project) {
+        (false, true, _) | (true, _, true) => None,
+        (false, false, true) => Some(render::needs_projects(id)),
+        (false, false, false) => Some(render::unknown_rule(id, caches)),
+        (true, true, false) => Some(render::not_about_projects(id, projects)),
+        (true, false, false) => Some(render::unknown_rule(id, projects)),
+    }
 }
 
 fn lets_the_person_choose(args: &CleanArgs) -> bool {
@@ -182,20 +222,32 @@ fn choose(
     if offered.is_empty() {
         return Ok(Some(Vec::new()));
     }
-    let entry = |item: &&Item| Entry {
+    let entry = |item: &Item| Entry {
         label: render::choice(item),
         checked: item.is_preselected(),
     };
-    let entries: Vec<_> = offered.iter().map(entry).collect();
+    let chosen = pick(&offered, entry, console)?;
+    let ids = |items: Vec<&Item>| items.iter().map(|item| item.rule.id.clone()).collect();
+    Ok(chosen.map(ids))
+}
+
+/// Asks which of `offered` to take, by their positions in the list. `None` when the person
+/// cancelled, or chose nothing.
+pub(super) fn pick<'a, T>(
+    offered: &[&'a T],
+    entry: impl Fn(&T) -> Entry,
+    console: &mut Console<'_>,
+) -> Result<Option<Vec<&'a T>>, AppError> {
+    let entries: Vec<Entry> = offered.iter().map(|&one| entry(one)).collect();
     console.out.flush()?;
     let answer = console.prompt.choose(&entries);
     let picked = answer.map_err(AppError::Prompt)?.unwrap_or_default();
-    let id = |&at: &usize| offered.get(at).map(|item| item.rule.id.clone());
-    let chosen: Vec<_> = picked.iter().filter_map(id).collect();
+    let chosen = picked.iter().filter_map(|&at| offered.get(at).copied());
+    let chosen: Vec<&T> = chosen.collect();
     Ok((!chosen.is_empty()).then_some(chosen))
 }
 
-fn removal(args: &CleanArgs) -> Removal {
+pub(super) fn removal(args: &CleanArgs) -> Removal {
     if args.permanent {
         Removal::Permanent
     } else {
@@ -250,7 +302,8 @@ fn cancelled(console: &mut Console<'_>) -> Result<Next, AppError> {
 /// Removes what the plan names and reports it.
 fn remove(settled: Settled, app: &App, console: &mut Console<'_>) -> Result<ExitCode, AppError> {
     // Only now, after the yes: this opens the log and reads what is protected.
-    let writers = app.platform.open_writers().map_err(AppError::Writers)?;
+    let writers = settled.findings.open_writers(&app.platform);
+    let writers = writers.map_err(AppError::Writers)?;
     let read = app.platform.read_ports();
     let cleaned = carry_out(settled.plan, read.space, |plan| {
         clean::execute(plan, writers.policy(), &read, &writers.ports())

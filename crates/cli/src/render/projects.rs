@@ -10,10 +10,12 @@ use desilt_core::APP_NAME;
 use desilt_core::guard::Refusal;
 use desilt_core::ports::PortError;
 use desilt_core::projects::{BuildFolder, ProjectSurvey, Repository, RootProblem};
+use desilt_core::rule::ProjectRule;
 use desilt_core::survey::Hold;
 use desilt_core::usage::Usage;
 use desilt_platform::RootError;
 
+use super::clean::nothing_now;
 use super::lines::size_notes;
 use super::{Found, hold_message, printable, refusal_reason, shown, steers, unread_count};
 
@@ -63,16 +65,41 @@ pub fn searching(out: &mut dyn Write) -> io::Result<()> {
     writeln!(out, "Looking for build folders, which can take a while...")
 }
 
-/// Everything that a search has found.
+/// Everything that a search has found, and what to do next.
 pub fn projects(out: &mut dyn Write, found: &ProjectSurvey, search: &Search<'_>) -> io::Result<()> {
     if found.folders.is_empty() {
-        writeln!(
-            out,
-            "No build folders that {APP_NAME} knows were found there."
-        )?;
-        return unreadable(out, found.unreadable);
+        return nothing_found(out, found);
     }
-    let lines = lines(&found.folders, search);
+    let folders: Vec<&BuildFolder> = found.folders.iter().collect();
+    build_folders(out, &folders, found.unreadable, search)?;
+    let next = if folders.iter().any(|folder| folder.hold.is_none()) {
+        format!("     Next: {}", command("clean", search))
+    } else {
+        String::new()
+    };
+    writeln!(out, "Nothing is selected for you.{next}")
+}
+
+fn nothing_found(out: &mut dyn Write, found: &ProjectSurvey) -> io::Result<()> {
+    writeln!(
+        out,
+        "No build folders that {APP_NAME} knows were found there."
+    )?;
+    unreadable(out, found.unreadable)
+}
+
+/// The list of `folders`, held or not, and how many others could not be looked into. Without
+/// any folder it is only that number.
+pub fn build_folders(
+    out: &mut dyn Write,
+    folders: &[&BuildFolder],
+    not_searched: u64,
+    search: &Search<'_>,
+) -> io::Result<()> {
+    if folders.is_empty() {
+        return unreadable(out, not_searched);
+    }
+    let lines = lines(folders, search);
     let longest = lines.iter().map(|line| line.name.chars().count()).max();
     let width = longest.map_or(PATH_WIDTH, |longest| PATH_WIDTH.max(longest + 2));
     // The sizes start after the mark, which takes six columns.
@@ -82,21 +109,63 @@ pub fn projects(out: &mut dyn Write, found: &ProjectSurvey, search: &Search<'_>)
         writeln!(out, "  [ ] {name:<width$}{size:<8}   {notes}")?;
     }
     writeln!(out)?;
-    unreadable(out, found.unreadable)?;
-    let is_any_free = found.folders.iter().any(|folder| folder.hold.is_none());
-    let next = if is_any_free {
-        next(search)
-    } else {
-        String::new()
-    };
-    writeln!(out, "Nothing is selected for you.{next}")
+    unreadable(out, not_searched)
 }
 
-/// What to type to clean in the same folders.
-fn next(search: &Search<'_>) -> String {
+/// What to type to `scan` or `clean` the same folders.
+fn command(name: &str, search: &Search<'_>) -> String {
     let roots = search.distinct_roots().into_iter();
     let named = roots.map(|root| format!(" --projects {}", for_the_shell(root, search.home)));
-    format!("     Next: {APP_NAME} clean{}", named.collect::<String>())
+    format!("{APP_NAME} {name}{}", named.collect::<String>())
+}
+
+/// Says of each of the `named` rules that it has nothing to choose, when that is so.
+pub fn about_named_kinds(
+    out: &mut dyn Write,
+    found: &ProjectSurvey,
+    rules: &[ProjectRule],
+    named: &[String],
+) -> io::Result<()> {
+    // In the order of the rules, and each once, however often it was named.
+    for rule in rules.iter().filter(|rule| named.contains(&rule.id.0)) {
+        let folders = found.folders.iter();
+        let mut own = folders
+            .filter(|folder| folder.rule.id == rule.id)
+            .peekable();
+        let name = printable(&rule.text.name);
+        if own.peek().is_none() {
+            writeln!(out, "Not found there: {name}.")?;
+        } else if own.all(|folder| folder.hold.is_some()) {
+            writeln!(
+                out,
+                "Left alone: {name}: none that was found can be chosen."
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// A build folder as a line of the list to choose from.
+pub fn build_folder_choice(folder: &BuildFolder, search: &Search<'_>) -> String {
+    let Line { name, size, .. } = line(folder, search);
+    let when = match folder.last_changed {
+        Some(changed) => format!("last changed {}", ago(changed, search.now)),
+        None => "last change unknown".to_owned(),
+    };
+    format!("{name}, at least {size}, {when}")
+}
+
+/// Why there is nothing to clean, and what shows more about it.
+pub fn no_build_folder_to_clean(
+    out: &mut dyn Write,
+    found: &ProjectSurvey,
+    search: &Search<'_>,
+) -> io::Result<()> {
+    if found.folders.is_empty() {
+        return nothing_found(out, found);
+    }
+    let hold = found.folders.iter().find_map(|folder| folder.hold.as_ref());
+    nothing_now(out, &command("scan", search), hold)
 }
 
 /// How many folders could not be looked into, when there are any.
@@ -109,7 +178,7 @@ fn unreadable(out: &mut dyn Write, count: u64) -> io::Result<()> {
 }
 
 /// One line for each folder, and one for all that [`is_part_of_any`] speaks of.
-fn lines(folders: &[BuildFolder], search: &Search<'_>) -> Vec<Line> {
+fn lines(folders: &[&BuildFolder], search: &Search<'_>) -> Vec<Line> {
     let projects: HashSet<&Path> = folders
         .iter()
         .filter(|folder| is_node_modules(folder))
@@ -117,6 +186,7 @@ fn lines(folders: &[BuildFolder], search: &Search<'_>) -> Vec<Line> {
         .collect();
     let (parts, alone): (Vec<_>, Vec<_>) = folders
         .iter()
+        .copied()
         .partition(|folder| is_part_of_any(folder, &projects));
     let mut lines: Vec<Line> = alone.iter().map(|folder| line(folder, search)).collect();
     lines.extend(line_about_parts(&parts));
@@ -299,14 +369,6 @@ fn root_refusal(refusal: Refusal) -> &'static str {
         | Refusal::NotPlainPath
         | Refusal::ChangedSinceScan => refusal_reason(refusal),
     }
-}
-
-/// Why `clean` does nothing yet when it is given a folder with projects.
-pub fn cannot_clean_projects() -> String {
-    format!(
-        "cleaning build folders is not available yet, so nothing was done. \
-         `{APP_NAME} scan --projects` shows them"
-    )
 }
 
 #[cfg(test)]

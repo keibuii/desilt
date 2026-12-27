@@ -25,12 +25,16 @@ use crate::AppError;
 
 pub use clean::{
     CHOOSE, Cleaned, PlanView, Report, about_named, cancelled, choice, cleaning, looking,
-    needs_a_terminal, nothing_to_clean, outcomes, plan, question, unchanged,
+    needs_a_terminal, needs_only, needs_projects, not_about_projects, nothing_to_clean, outcomes,
+    plan, question, unchanged,
 };
 pub use document::{json, json_projects};
 pub use explain::{project_rule, rule};
 pub use lines::{item, survey};
-pub use projects::{Search, cannot_clean_projects, projects, root_error, root_problem, searching};
+pub use projects::{
+    Search, about_named_kinds, build_folder_choice, build_folders, no_build_folder_to_clean,
+    projects, root_error, root_problem, searching,
+};
 
 /// The most programs that the sentence about running ones names.
 const NAMED_AT_MOST: usize = 3;
@@ -330,11 +334,12 @@ pub fn unusable_home(home: &Path, error: &PortError) -> String {
 
 /// The message for an id that none of the `known` ones is.
 pub fn unknown_rule<'a>(id: &str, known: impl Iterator<Item = &'a RuleId>) -> String {
-    let known: Vec<_> = known.map(|id| id.0.as_str()).collect();
-    format!(
-        "no rule is called `{id}`. Known rules: {}",
-        known.join(", ")
-    )
+    format!("no rule is called `{id}`. Known rules: {}", listed(known))
+}
+
+fn listed<'a>(ids: impl Iterator<Item = &'a RuleId>) -> String {
+    let ids: Vec<_> = ids.map(|id| id.0.as_str()).collect();
+    ids.join(", ")
 }
 
 /// A path as it is shown to a person.

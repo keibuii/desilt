@@ -30,6 +30,7 @@ mod tests {
 
     /// Set only for the helper: the temporary folder that holds the made-up home.
     const ROOT: &str = "DC_TERMINAL_TEST";
+    /// Made by a test of this file. Holds the arguments of the run, a line for each.
     const MARK: &str = "made-by-a-terminal-test";
     const CRATE: &str = ".cargo/registry/cache/index/a.crate";
     const LIST: &str = "What to clean";
@@ -55,15 +56,21 @@ mod tests {
             return;
         };
         // Only a folder that a test of this file made.
-        assert!(root.join(MARK).is_file());
+        let arguments = fs::read_to_string(root.join(MARK)).unwrap();
         let mut cargo = rule::find(&rule::embedded(), "cargo-registry")
             .unwrap()
             .clone();
         cargo.evidence.verified = Verified::On("test".to_owned());
+        let mut target = rule::find_project(&rule::embedded_projects(), "cargo-target")
+            .unwrap()
+            .clone();
+        for recipe in &mut target.again {
+            recipe.evidence.verified = Verified::On("test".to_owned());
+        }
         let platform = MacPlatform::new(&root.join("home"), root.join("bin").into_os_string());
         let app = App {
             rules: vec![cargo, npm_rule()],
-            project_rules: Vec::new(),
+            project_rules: vec![target],
             platform: platform.unwrap().with_apps(Box::new(Idle)),
         };
         // Waits, so that a test can type before anything is asked.
@@ -74,7 +81,8 @@ mod tests {
             interactive: true,
             prompt: &mut Terminal,
         };
-        let args = Args::parse_from(["desilt", "clean", "--permanent"]);
+        let args = ["desilt", "clean", "--permanent"].into_iter();
+        let args = Args::parse_from(args.chain(arguments.lines()));
         let result = desilt::run(args, &app, &mut console);
         fs::write(root.join("result"), format!("{result:?}")).unwrap();
     }
@@ -130,9 +138,13 @@ mod tests {
 
     impl Session {
         fn start(fake: Fake) -> Session {
+            Session::start_with(fake, &[])
+        }
+
+        fn start_with(fake: Fake, arguments: &[&str]) -> Session {
             fake.file(CRATE, 100_000);
             let root = fake.home.parent().unwrap().to_owned();
-            fs::write(root.join(MARK), "").unwrap();
+            fs::write(root.join(MARK), arguments.join("\n")).unwrap();
             let mut child = on_a_terminal(&root);
             let keys = child.stdin.take().unwrap();
             let screen = follow(child.stdout.take().unwrap());
@@ -416,5 +428,74 @@ mod tests {
         session.types("\r");
 
         session.was_cancelled();
+    }
+
+    /// A session that has reached the list of the build folders in `~/code`, first `one`.
+    fn at_the_build_folders() -> Session {
+        let fake = Fake::new();
+        for (project, size) in [("one", 2_000_000), ("two", 1_000_000)] {
+            fake.file(&format!("code/{project}/Cargo.toml"), 1);
+            fake.file(&format!("code/{project}/target/CACHEDIR.TAG"), 1);
+            fake.file(&format!("code/{project}/target/debug/app"), size);
+        }
+        let code = fake.home.join("code");
+        let arguments = ["--projects", code.to_str().unwrap()];
+        let session = Session::start_with(fake, &arguments);
+        session.go();
+        session.shows(LIST);
+        session.shows("Space turns a line on or off, Enter shows the plan, Esc cancels");
+        session
+    }
+
+    fn are_there(session: &Session) -> [bool; 2] {
+        ["one", "two"].map(|project| {
+            let built = format!("code/{project}/target/debug/app");
+            session.fake.home.join(built).exists()
+        })
+    }
+
+    #[test]
+    fn enter_at_the_build_folders_chooses_none_of_them() {
+        for keys in ["\r", "\x1b", "\x03", " \x1b"] {
+            let mut session = at_the_build_folders();
+
+            session.types(keys);
+
+            session.was_cancelled();
+            assert!(!session.screen().contains(QUESTION), "{}", session.screen());
+            assert_eq!(are_there(&session), [true, true]);
+        }
+    }
+
+    #[test]
+    fn space_chooses_one_build_folder_and_only_that_one_is_removed() {
+        for (keys, left) in [(" \r", [false, true]), ("\x1b[B \r", [true, false])] {
+            let mut session = at_the_build_folders();
+            session.types(keys);
+            session.shows(QUESTION);
+            assert_eq!(are_there(&session), [true, true]);
+
+            session.types("y\r");
+
+            let result = session.ends();
+            assert_eq!(result, "Ok(ExitCode(unix_exit_status(0)))");
+            assert_eq!(are_there(&session), left, "{}", session.screen());
+            assert!(session.kept_the_files());
+        }
+    }
+
+    #[test]
+    fn a_no_or_an_end_of_input_keeps_the_chosen_build_folder() {
+        for keys in ["n\r", "\r", "\x04", "y\x04"] {
+            let mut session = at_the_build_folders();
+            session.types(" \r");
+            session.shows(QUESTION);
+
+            session.types(keys);
+
+            session.was_cancelled();
+            assert_eq!(are_there(&session), [true, true]);
+            assert!(!session.fake.home.join("Library/Logs").exists());
+        }
     }
 }

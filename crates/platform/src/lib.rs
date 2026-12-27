@@ -219,10 +219,7 @@ impl MacPlatform {
         policy: &Policy,
     ) -> Result<Vec<PathBuf>, PortError> {
         let check = |root: &PathBuf| {
-            let refused = |reason: &str| {
-                let text = format!("nothing was removed, as `{}` {reason}", root.display());
-                PortError::Other(text)
-            };
+            let refused = |reason: &str| PortError::Other(format!("`{}` {reason}", root.display()));
             let facts = self.readers.paths.facts(root);
             let facts = facts.map_err(|error| refused(&format!("cannot be checked: {error}")))?;
             check_project_root(&facts, policy)

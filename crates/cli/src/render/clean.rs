@@ -8,11 +8,11 @@ use desilt_core::APP_NAME;
 use desilt_core::clean::{Outcome, Status};
 use desilt_core::plan::{Operation, Plan, Step};
 use desilt_core::ports::PortError;
-use desilt_core::rule::{OwnerCommand, Tier};
+use desilt_core::rule::{OwnerCommand, RuleId, Tier};
 use desilt_core::survey::{Hold, Item, Survey, Target};
 use desilt_core::usage::{Bytes, Usage};
 
-use super::{Found, Layout, hold_message, printable, size_of};
+use super::{Found, Layout, hold_message, listed, printable, size_of};
 
 /// What the lines of a plan are written from.
 pub struct PlanView<'a> {
@@ -93,15 +93,17 @@ pub fn nothing_to_clean(out: &mut dyn Write, survey: &Survey) -> io::Result<()> 
     if survey.items.is_empty() {
         return writeln!(out, "Nothing to clean.");
     }
-    let is_held = survey.items.iter().any(|item| item.hold.is_some());
-    let why = if is_held {
-        " and why it is left alone"
-    } else {
-        ""
-    };
+    let hold = survey.items.iter().find_map(|item| item.hold.as_ref());
+    nothing_now(out, &format!("{APP_NAME} scan"), hold)
+}
+
+/// The same for both kinds of finds. `scan` is the command that shows them, and `hold` what
+/// holds one of them, when anything does.
+pub(super) fn nothing_now(out: &mut dyn Write, scan: &str, hold: Option<&Hold>) -> io::Result<()> {
+    let why = hold.map_or("", |_| " and why it is left alone");
     writeln!(
         out,
-        "Nothing to clean now. `{APP_NAME} scan` shows what was found{why}."
+        "Nothing to clean now. `{scan}` shows what was found{why}."
     )
 }
 
@@ -117,11 +119,30 @@ pub fn cancelled(out: &mut dyn Write) -> io::Result<()> {
     writeln!(out, "Cancelled. Nothing was changed.")
 }
 
-/// Why `clean` cannot run where nobody can answer.
-pub fn needs_a_terminal() -> String {
-    "there is no terminal to ask in; pass --yes to clean without being asked, or --dry-run \
-     to only see what would be done"
-        .to_owned()
+/// Why `clean` cannot run where nobody can answer. `yes` is what to pass instead of answers.
+pub fn needs_a_terminal(yes: &str) -> String {
+    format!(
+        "there is no terminal to ask in; pass {yes} to clean without being asked, or --dry-run \
+         to only see what would be done"
+    )
+}
+
+/// Why `--yes` alone takes no build folder.
+pub fn needs_only() -> String {
+    "with --projects, --yes needs --only: name what to remove".to_owned()
+}
+
+/// Why the id of a rule for build folders cannot be cleaned by itself.
+pub fn needs_projects(id: &str) -> String {
+    format!("`{id}` needs --projects <FOLDER>")
+}
+
+/// Why the id of a rule for caches does not go with `--projects`, and which ones do.
+pub fn not_about_projects<'a>(id: &str, known: impl Iterator<Item = &'a RuleId>) -> String {
+    format!(
+        "`{id}` is not about projects. For projects: {}",
+        listed(known)
+    )
 }
 
 /// Says of each rule of `named` that is held why it is left alone, and of each whose cache is
@@ -420,7 +441,6 @@ mod tests {
     use std::path::PathBuf;
 
     use desilt_core::guard::{self, ApprovedPath, FileIdentity, PathFacts, Policy, Refusal};
-    use desilt_core::rule::RuleId;
 
     use super::*;
 
