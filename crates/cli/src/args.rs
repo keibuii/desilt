@@ -15,10 +15,11 @@ pub struct Args {
 pub enum Command {
     /// Show what can be cleaned. Only reads (the default)
     Scan(ScanArgs),
-    /// Remove caches, or build folders in your projects, after showing the plan
+    /// Remove caches, or build folders in your projects, after showing the plan. What a tool
+    /// cleans is gone for good
     ///
-    /// What is removed goes to the Trash, and takes up space until you empty it. It is gone for
-    /// good with --permanent, and when a tool cleans its own cache, as the plan then says.
+    /// Everything else goes to the Trash, and takes up space until you empty it. With
+    /// --permanent it is gone for good too. The plan says what will happen to each folder.
     Clean(CleanArgs),
     /// Show everything about one rule, with its source
     Explain(ExplainArgs),

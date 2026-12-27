@@ -1425,6 +1425,17 @@ Nothing was changed.
     }
 
     #[test]
+    fn the_short_help_says_what_does_not_go_to_the_trash() {
+        for arguments in [&["-h"][..], &["clean", "-h"], &["clean", "--help"]] {
+            let output = Fake::new().output(arguments);
+
+            let help = text(&output.stdout);
+            let said = "after showing the plan. What a tool cleans is gone for good\n";
+            assert!(help.contains(said), "{arguments:?}:\n{help}");
+        }
+    }
+
+    #[test]
     fn a_rule_that_was_never_tried_is_only_shown() {
         let fake = Fake::new();
         fake.real_git();
