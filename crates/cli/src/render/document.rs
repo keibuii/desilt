@@ -237,7 +237,7 @@ verified = "pending"
             (Refusal::Symlink, "skipped: it is a link to another place"),
             (
                 Refusal::ContainsRepository,
-                "skipped: it holds a Git repository",
+                "skipped: it holds a repository or a checkout",
             ),
             (Refusal::OtherVolume, "skipped: it is on another volume"),
             (Refusal::NotOwned, "skipped: it belongs to another user"),

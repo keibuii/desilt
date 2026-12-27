@@ -307,7 +307,7 @@ fn offers_a_rule_whose_precheck_passes() {
 
 fn with_repository(fakes: &mut Fakes) {
     let mut found = measurement(1_000_000);
-    found.contains_git = true;
+    found.contains_repository = true;
     fakes.disk.measurements.insert(cache("x"), Ok(found));
 }
 
@@ -365,7 +365,7 @@ fn reports_a_seen_repository_before_unread_entries() {
     let (item, _) = one(trash_rule("a"), |fakes| {
         let mut found = measurement(1_000_000);
         found.unreadable = 2;
-        found.contains_git = true;
+        found.contains_repository = true;
         fakes.disk.measurements.insert(cache("x"), Ok(found));
     });
 

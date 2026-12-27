@@ -136,7 +136,7 @@ Một thư mục được liệt kê khi nó mang tên mà công cụ dùng, và
 3. **Git không thấy gì trong đó.** Không có gì trong đó đã commit hay đã stage, và không có gì mới mà lại không bị bỏ qua. Git không trả lời được thì thư mục bị giữ lại. Dự án không dùng Git thì qua, và dòng của nó ghi `not in Git`.
 4. **Không đang được dùng.** Không chương trình nào chạy từ trong thư mục hay được gọi kèm đường dẫn của nó, và không công cụ cùng loại, như `cargo` hay `node`, đang làm việc trong dự án hay được gọi kèm một đường dẫn trong đó. Terminal đang mở ở đó thì không tính.
 
-Thư mục cũng bị giữ lại khi nó chứa một repo Git, không đọc được hết hoặc thuộc về người dùng khác. Thư mục bị giữ vẫn được liệt kê, kèm lý do. Liên kết không được đi theo và ổ đĩa khác được để yên, nên không thứ gì ở sau chúng được liệt kê.
+Thư mục cũng bị giữ lại khi nó chứa một repo hay một bản checkout (của Git, Subversion, Mercurial hoặc Jujutsu), không đọc được hết hoặc thuộc về người dùng khác. Thư mục bị giữ vẫn được liệt kê, kèm lý do. Liên kết không được đi theo và ổ đĩa khác được để yên, nên không thứ gì ở sau chúng được liệt kê.
 
 Không có code nào trong dự án của bạn được chạy. Chương trình duy nhất được hỏi về chúng là Git, và nó không được ghi hay dùng mạng.
 
@@ -162,6 +162,7 @@ Với thư mục build, những điều chưa làm được:
 - File lạ nằm sâu hơn tầng đầu thì không thấy, và thứ bạn tự thêm vào trong `node_modules` hay `.next` cũng vậy. Đây là một lý do để giữ cách đưa vào Thùng rác.
 - Thư mục build bạn đặt chỗ khác hoặc đặt tên khác (`CARGO_TARGET_DIR`, `distDir`) thì không tìm thấy.
 - Dự án Maven đã đóng gói bị giữ lại, vì `desilt` không phân biệt được file `.jar` của nó với file bạn để vào. `target` của dự án dùng sbt 2 cũng bị giữ lại, còn `target` trong thư mục `project` của nó thì chọn được.
+- Git là hệ quản lý phiên bản duy nhất được hỏi. Dự án dùng Subversion, Mercurial hay Jujutsu không kèm `.git`, hoặc cây làm việc để tách khỏi repo của nó như một số người làm với dotfiles, được coi là `not in Git`, nên thứ đã commit trong thư mục thì không thấy.
 - Ngoài Git, `desilt` không thấy Maven đang chạy ở thư mục bao quanh một module.
 - Một chương trình đang dùng thư mục có thể không được nhìn thấy khi nó được gọi với đường dẫn tương đối rồi sau đó đã đổi thư mục hiện hành, khi nó đã ghi đè lên các tham số của mình, hoặc khi nó chỉ mở một file trong thư mục đó.
 - Không biết được mã nguồn của bạn còn build được hay không.
@@ -169,7 +170,7 @@ Với thư mục build, những điều chưa làm được:
 ## Dữ liệu của bạn được bảo vệ thế nào
 
 - Chỉ dọn trong các thư mục cache đã biết, và với `--projects` thì chỉ dọn thư mục build bên dưới thư mục bạn chỉ định. Documents, Desktop, Downloads, Pictures, iCloud Drive, Mail, Messages, keychain, `.ssh` và `Library/Application Support` (nơi trình duyệt lưu bookmark và mật khẩu) luôn bị từ chối, dù luật có ghi gì.
-- Để yên một thư mục nếu nó được trỏ tới qua liên kết, nằm ở ổ đĩa khác, hoặc thuộc về người dùng khác. Thư mục sắp đưa vào Thùng rác mà chứa một repo Git ngoài dự tính của luật cũng được để yên.
+- Để yên một thư mục nếu nó được trỏ tới qua liên kết, nằm ở ổ đĩa khác, hoặc thuộc về người dùng khác. Thư mục sắp đưa vào Thùng rác mà chứa một repo hay một bản checkout ngoài dự tính của luật cũng được để yên.
 - Bỏ qua cache của ứng dụng đang chạy. Microsoft Edge có thể còn chạy ngầm khoảng một phút sau khi bạn thoát, và trong lúc đó cache của nó vẫn bị bỏ qua.
 - Ngay trước khi xoá, mọi thứ được kiểm tra lại. Thư mục đã bị thay bằng thư mục khác kể từ lúc quét thì bị bỏ qua.
 - `scan` và `--dry-run` không hề nhận được phần code xoá file. Trình biên dịch kiểm tra điều này.

@@ -208,7 +208,7 @@ fn a_held_item_never_enters_a_plan() {
     let rules = [trash_rule("a"), trash_rule("b")];
     let mut fakes = found(&rules);
     let repository = Measurement {
-        contains_git: true,
+        contains_repository: true,
         ..measurement(5)
     };
     fakes.disk.measurements.insert(cache("a"), Ok(repository));
@@ -508,7 +508,7 @@ fn skips_a_step_of_a_rule_that_is_not_verified() {
 #[test]
 fn skips_a_repository_made_after_the_scan() {
     let cloned = Measurement {
-        contains_git: true,
+        contains_repository: true,
         ..measurement(5)
     };
     let partly_read = Measurement {

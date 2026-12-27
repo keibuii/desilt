@@ -513,7 +513,7 @@ Nothing was changed.
     type Change = fn(&Fake);
 
     /// What can happen to `code/one` while the question is open, and what is then said about it.
-    fn lost_evidence() -> [(Change, &'static str); 6] {
+    fn lost_evidence() -> [(Change, &'static str); 7] {
         [
             (
                 |fake| lose(fake, "code/one/target/CACHEDIR.TAG"),
@@ -533,7 +533,11 @@ Nothing was changed.
             ),
             (
                 |fake| repository(fake, "code/one/target/debug/deep", ""),
-                "it holds a Git repository",
+                "it holds a repository or a checkout",
+            ),
+            (
+                |fake| drop(fake.folder("code/one/target/debug/deep/.svn")),
+                "it holds a repository or a checkout",
             ),
             (put_a_copy_in_its_place, "it changed since the scan"),
         ]

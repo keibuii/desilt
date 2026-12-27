@@ -153,7 +153,7 @@ Nằm trong code, chạy sau khi luật đã khớp. Luật không thể vượt
 - Nó là thư mục home, hoặc nằm ngoài home.
 - Nó hoặc một thư mục cha bên dưới home là symlink.
 - Nó nằm ở ổ đĩa khác hoặc thuộc về người dùng khác.
-- Bên trong có một repo Git (`.git` là thư mục hoặc file, hoặc bare repo), hoặc có phần không đọc được nên không loại trừ được điều đó, trừ khi luật khai báo rõ kèm lý do. Trường hợp này chỉ áp dụng cho `action = "trash"`.
+- Bên trong có một repo Git (`.git` là thư mục hoặc file, hoặc bare repo) hay một thư mục `.svn`, `.hg`, `.jj`, hoặc có phần không đọc được nên không loại trừ được điều đó, trừ khi luật khai báo rõ kèm lý do. Trường hợp này chỉ áp dụng cho `action = "trash"`.
 
 ### 5.3 Quét
 

@@ -164,7 +164,7 @@ Khác với luật cache, chương trình đang chạy ở dự án **khác** kh
 
 - **Tìm.** Đi từ thư mục được chỉ định, song song như phần quét hiện nay. Không đi theo liên kết, không sang ổ đĩa khác, không vào `.git`, và không đi sâu vào một thư mục đã nhận ra (`node_modules` nằm trong `node_modules` thuộc về cái ngoài cùng).
 - **Luật vẫn là dữ liệu.** File luật có thêm một dạng vị trí: tên thư mục, file ở cạnh, dấu ở trong, các tên quen thuộc ở tầng đầu, và các cách tạo lại. Build thất bại nếu thiếu trường. Luật không tự mở rộng được nơi tìm: nơi tìm chỉ đến từ dòng lệnh.
-- **Chốt chặn.** Thêm một loại nơi được dọn: thư mục nằm dưới nơi người dùng chỉ định **và** có đủ bằng chứng. Các điều kiện cũ giữ nguyên: trong home, không thuộc danh sách bảo vệ, không qua liên kết, cùng ổ đĩa, đúng chủ sở hữu, không chứa repo Git khác.
+- **Chốt chặn.** Thêm một loại nơi được dọn: thư mục nằm dưới nơi người dùng chỉ định **và** có đủ bằng chứng. Các điều kiện cũ giữ nguyên: trong home, không thuộc danh sách bảo vệ, không qua liên kết, cùng ổ đĩa, đúng chủ sở hữu, không chứa repo hay bản checkout nào khác (Git, Subversion, Mercurial, Jujutsu).
 - **Chọn theo thư mục, không theo luật.** Kế hoạch hiện nay nhận danh sách id của luật. Ở đây một luật có nhiều thư mục, nên lựa chọn phải là từng thư mục.
 - **Quyết định vẫn nằm trong `core`.** `platform` chỉ đọc bằng chứng và trả về, `core` xét. `scan` và `--dry-run` vẫn không có đường tới phần xoá.
 - **Đo.** Dùng đúng cách tính "at least" hiện nay. `node_modules` của pnpm có thể chỉ lấy lại được rất ít dù trông rất lớn, và con số phải nói đúng điều đó.

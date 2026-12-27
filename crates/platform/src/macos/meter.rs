@@ -63,15 +63,15 @@ fn walk(target: &Path, threads: usize) -> Result<Measurement, PortError> {
     };
     let scanners = crawl(target.to_path_buf(), threads, visit)?;
     let mut total = Measurement {
-        contains_git: target
+        contains_repository: target
             .file_name()
-            .is_some_and(|name| is_named(name, ".git")),
+            .is_some_and(|name| is_named(name, ".git") || is_of_other_version_control(name)),
         ..Measurement::default()
     };
     for Scanner { found, .. } in scanners {
         total.usage.merge(&found.usage);
         total.unreadable += found.unreadable;
-        total.contains_git |= found.contains_git;
+        total.contains_repository |= found.contains_repository;
         // `None` is below every time, so what says nothing adds nothing.
         total.last_changed = total.last_changed.max(found.last_changed);
     }
@@ -118,7 +118,7 @@ fn list(path: &Path, device: u64, scanner: &mut Scanner) -> Result<(), PortError
 
 fn take_in(folder: &Path, scanner: &mut Scanner, subfolders: &mut Vec<PathBuf>) {
     let Scanner { entries, found, .. } = scanner;
-    found.contains_git |= is_repository(entries);
+    found.contains_repository |= is_repository(entries);
     for entry in entries.drain(..) {
         // A folder says its own time once it is opened.
         if entry.kind != EntryKind::Folder {
@@ -137,12 +137,25 @@ fn take_in(folder: &Path, scanner: &mut Scanner, subfolders: &mut Vec<PathBuf>) 
     }
 }
 
-/// Whether a folder with these entries is, or holds, a Git repository. The names are compared
-/// without case, as the usual volume of a Mac does.
+/// The folders in which Subversion, Mercurial and Jujutsu keep what they know of the files around.
+const OF_OTHER_VERSION_CONTROL: [&str; 3] = [".svn", ".hg", ".jj"];
+
+/// Whether a folder with these entries is, or holds, a repository or a checkout. The names are
+/// compared without case, as the usual volume of a Mac does.
 fn is_repository(entries: &[Entry]) -> bool {
     let holds = |wanted: &str| entries.iter().any(|entry| is_named(&entry.name, wanted));
+    let mut folders = entries
+        .iter()
+        .filter(|entry| entry.kind == EntryKind::Folder);
     // `.git` is a folder, or a file in a worktree or submodule. A bare repository has none.
-    holds(".git") || ["HEAD", "objects", "refs"].into_iter().all(holds)
+    holds(".git")
+        || ["HEAD", "objects", "refs"].into_iter().all(holds)
+        || folders.any(|folder| is_of_other_version_control(&folder.name))
+}
+
+fn is_of_other_version_control(name: &std::ffi::OsStr) -> bool {
+    let mut names = OF_OTHER_VERSION_CONTROL.into_iter();
+    names.any(|known| is_named(name, known))
 }
 
 fn is_named(name: &std::ffi::OsStr, wanted: &str) -> bool {
@@ -270,7 +283,7 @@ mod tests {
 
         assert_eq!(found.usage.reclaimable(), all(3 * MIB));
         assert_eq!(found.unreadable, 0);
-        assert!(!found.contains_git);
+        assert!(!found.contains_repository);
         assert_eq!(fixture.display_size(&fixture.cache), Ok(whole(3 * MIB)));
     }
 
@@ -295,7 +308,7 @@ mod tests {
 
         assert_eq!(found.usage.reclaimable(), all(0));
         assert_eq!(found.unreadable, 0);
-        assert!(!found.contains_git);
+        assert!(!found.contains_repository);
     }
 
     #[test]
@@ -311,7 +324,7 @@ mod tests {
 
         assert_eq!(found.usage.allocated(), Bytes(0));
         assert_eq!(found.unreadable, 0);
-        assert!(!found.contains_git);
+        assert!(!found.contains_repository);
     }
 
     #[expect(clippy::disallowed_methods, reason = "moves what the test made")]
@@ -332,7 +345,7 @@ mod tests {
         let found = fixture.measure();
 
         assert_eq!(found.unreadable, 1);
-        assert!(!found.contains_git);
+        assert!(!found.contains_repository);
     }
 
     #[test]
@@ -432,21 +445,21 @@ mod tests {
 
         // The repository at the bottom was not seen, which `unreadable` tells.
         assert_eq!(found.unreadable, 1);
-        assert!(!found.contains_git);
+        assert!(!found.contains_repository);
     }
 
-    fn contains_git(make: impl FnOnce(&Fixture)) -> bool {
+    fn contains_repository(make: impl FnOnce(&Fixture)) -> bool {
         let fixture = Fixture::new();
         make(&fixture);
-        fixture.measure().contains_git
+        fixture.measure().contains_repository
     }
 
     #[test]
     fn finds_a_git_folder() {
-        assert!(contains_git(|f| {
+        assert!(contains_repository(|f| {
             f.folder("checkout/deep/.git");
         }));
-        assert!(!contains_git(|f| {
+        assert!(!contains_repository(|f| {
             f.file("checkout/.gitignore");
             f.file("checkout/git");
         }));
@@ -454,35 +467,54 @@ mod tests {
 
     #[test]
     fn finds_a_worktree_and_a_bare_repository() {
-        assert!(contains_git(|f| {
+        assert!(contains_repository(|f| {
             f.file("worktree/.git");
         }));
-        assert!(contains_git(|f| {
+        assert!(contains_repository(|f| {
             f.folder("copy/.GIT");
         }));
-        assert!(contains_git(|f| {
+        assert!(contains_repository(|f| {
             f.file("bare.git/HEAD");
             f.folder("bare.git/objects");
             f.folder("bare.git/refs");
         }));
         // The target itself.
-        assert!(contains_git(|f| {
+        assert!(contains_repository(|f| {
             f.file("HEAD");
             f.folder("objects");
             f.folder("refs");
         }));
-        assert!(!contains_git(|f| {
+        assert!(!contains_repository(|f| {
             f.file("HEAD");
             f.folder("objects");
         }));
     }
 
     #[test]
-    fn finds_a_target_that_is_itself_a_git_folder() {
-        let fixture = Fixture::new();
-        let git = fixture.folder(".git");
+    fn finds_the_folders_of_other_version_control() {
+        for name in [".svn", ".hg", ".jj", ".Svn"] {
+            assert!(contains_repository(|f| {
+                f.folder(&format!("checkout/deep/{name}"));
+            }));
+            assert!(!contains_repository(|f| {
+                f.file(&format!("checkout/{name}"));
+                symlink("/nowhere", f.folder("other").join(name)).unwrap();
+            }));
+        }
+        assert!(!contains_repository(|f| {
+            f.folder("checkout/svn");
+            f.file("checkout/.hgignore");
+        }));
+    }
 
-        assert!(walk(&git, 1).unwrap().contains_git);
+    #[test]
+    fn finds_a_target_that_is_itself_a_folder_of_version_control() {
+        let fixture = Fixture::new();
+        for name in [".git", ".svn", ".hg", ".jj"] {
+            let folder = fixture.folder(name);
+
+            assert!(walk(&folder, 1).unwrap().contains_repository, "{name}");
+        }
     }
 
     #[test]
@@ -504,7 +536,7 @@ mod tests {
         assert_eq!(one.usage.reclaimable(), six.usage.reclaimable());
         assert_eq!(one.usage.allocated(), six.usage.allocated());
         assert_eq!(one.unreadable, six.unreadable);
-        assert_eq!(one.contains_git, six.contains_git);
+        assert_eq!(one.contains_repository, six.contains_repository);
         assert_eq!(one.usage.allocated(), Bytes(234 * MIB));
     }
 

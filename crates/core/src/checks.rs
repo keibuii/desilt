@@ -41,7 +41,7 @@ pub(crate) fn content_hold(rule: &Rule, found: &Measurement) -> Option<Hold> {
 
 /// Why what is inside forbids removing a folder that should hold no repository.
 pub(crate) fn inside_hold(found: &Measurement) -> Option<Hold> {
-    if found.contains_git {
+    if found.contains_repository {
         return Some(Hold::Refused(Refusal::ContainsRepository));
     }
     // A repository could be in the part nobody saw.

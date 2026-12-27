@@ -136,7 +136,7 @@ A folder is listed when it has the name that a tool uses, with that tool's file 
 3. **Git sees nothing in it.** Nothing in it is committed or staged, and nothing in it is new without being ignored. When Git cannot answer, the folder is held. A project that does not use Git passes, and its line says `not in Git`.
 4. **It is not in use.** No program runs from the folder or was started with its path, and no tool of its kind, such as `cargo` or `node`, is working in the project or was given a path in it. A terminal that is open there does not count.
 
-A folder is also held when it holds a Git repository, cannot be read completely or belongs to another user. A held folder is still listed, with the reason. Links are not followed and other disks are left alone, so nothing behind either is listed.
+A folder is also held when it holds a repository or a checkout (of Git, Subversion, Mercurial or Jujutsu), cannot be read completely or belongs to another user. A held folder is still listed, with the reason. Links are not followed and other disks are left alone, so nothing behind either is listed.
 
 No code of your projects is run. The only program that is asked about them is Git, which may not write or use the network.
 
@@ -162,6 +162,7 @@ What it cannot do with build folders:
 - A foreign file deeper than the first level is not seen, and neither is anything that you added inside `node_modules` or `.next`. This is a reason to leave the Trash on.
 - A build folder that you put somewhere else, or named otherwise (`CARGO_TARGET_DIR`, `distDir`), is not found.
 - A packaged Maven project is held, as `desilt` cannot tell its `.jar` from one that you put there. So is the `target` of an sbt 2 project, but the `target` in its folder `project` can be selected.
+- Git is the only version control that is asked. A project under Subversion, Mercurial or a Jujutsu without `.git`, or a work tree kept apart from its repository, as some do for dotfiles, counts as `not in Git`, so what is committed in the folder is not seen.
 - Outside of Git, `desilt` does not see that Maven is working in the folder around a module.
 - A program that uses the folder may not be seen when it was given a relative path and has changed its own folder since, when it has written over its arguments, or when it only has a file in the folder open.
 - It cannot tell whether your source still builds.
@@ -169,7 +170,7 @@ What it cannot do with build folders:
 ## What protects your files
 
 - Only known cache folders can be cleaned, and with `--projects` only build folders below the folders you name. Documents, Desktop, Downloads, Pictures, iCloud Drive, Mail, Messages, keychains, `.ssh` and `Library/Application Support`, where browsers keep bookmarks and passwords, are refused whatever a rule says.
-- A folder is left alone when it is reached through a link, is on another disk, or belongs to another user. So is one that would go to the Trash but holds a Git repository that the rule does not expect.
+- A folder is left alone when it is reached through a link, is on another disk, or belongs to another user. So is one that would go to the Trash but holds a repository or a checkout that the rule does not expect.
 - A cache is skipped while its application runs. Microsoft Edge can go on running in the background for about a minute after it was quit, and its cache is skipped for that long.
 - Right before removal everything is checked again. A folder that was replaced since the scan is skipped.
 - `scan` and `--dry-run` are never given the code that removes files. The compiler checks that.

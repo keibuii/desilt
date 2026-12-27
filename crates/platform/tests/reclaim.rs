@@ -308,7 +308,7 @@ mod tests {
         let found = measure(&home, &selected);
 
         assert_eq!(found.unreadable, 1);
-        assert!(!found.contains_git);
+        assert!(!found.contains_repository);
         assert_eq!(found.usage.allocated().0, 0);
     }
 }

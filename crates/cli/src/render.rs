@@ -274,7 +274,7 @@ fn refusal_reason(refusal: Refusal) -> &'static str {
     match refusal {
         Refusal::Protected => "this folder is protected",
         Refusal::Symlink => "it is a link to another place",
-        Refusal::ContainsRepository => "it holds a Git repository",
+        Refusal::ContainsRepository => "it holds a repository or a checkout",
         Refusal::OtherVolume => "it is on another volume",
         Refusal::NotOwned => "it belongs to another user",
         Refusal::OutsideHome => "it is outside your home folder",

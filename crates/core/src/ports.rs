@@ -34,8 +34,9 @@ pub struct Measurement {
     pub usage: Usage,
     /// How many entries inside could not be read, and so are not counted.
     pub unreadable: u64,
-    /// Whether a Git repository was seen inside.
-    pub contains_git: bool,
+    /// Whether a repository or a checkout was seen inside: of Git, Subversion, Mercurial or
+    /// Jujutsu.
+    pub contains_repository: bool,
     /// The newest time at which the folder itself, or a file or folder inside, was changed, as
     /// the disk says it. `None` when nothing said a time. Folders count, as tools such as pnpm
     /// and uv copy files with the old times they had. It can be older than the truth when

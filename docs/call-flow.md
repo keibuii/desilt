@@ -87,7 +87,7 @@ sequenceDiagram
         C->>R: space.available, trước khi xoá
         C->>K: clean::execute(plan, policy, read, write)
         loop từng bước: run_step
-            K->>R: meter.measure lại, chỉ khi một repo git bên trong sẽ giữ mục này
+            K->>R: meter.measure lại, chỉ khi một repo hay bản checkout bên trong sẽ giữ mục này
             K->>R: prechecks.passes, apps.any_running, any_running_from, kiểm tra lại
             K->>R: locator.locate lại, chỉ với lệnh chính chủ
             K->>W: journal.started, không ghi được thì không xoá
@@ -175,7 +175,7 @@ sequenceDiagram
     participant G as core::guard
     participant R as ReadPorts
     participant W as WritePorts
-    K->>R: meter.measure: repo Git khác, phần không đọc được
+    K->>R: meter.measure: repo hay bản checkout bên trong, phần không đọc được
     K->>R: apps: chạy từ trong thư mục, làm việc trong dự án
     K->>E: prove(rule, shown, folder)
     E->>R: projects.entries: file ở cạnh, dấu, mục lạ, lockfile

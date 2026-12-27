@@ -353,7 +353,7 @@ pub fn pieces_from_git_and_programs() -> Vec<Piece> {
         piece(
             Step::Project,
             Hold::Refused(Refusal::ContainsRepository),
-            |site| site.change_measurement(|found| found.contains_git = true),
+            |site| site.change_measurement(|found| found.contains_repository = true),
         ),
         // Git passes over a folder that it cannot open, so its answer is not enough.
         piece(Step::Project, denied(), |site| {
