@@ -235,6 +235,23 @@ mod tests {
         assert_eq!(folder, expected);
     }
 
+    // So a program left behind in a folder that is gone does not make every look fail.
+    #[test]
+    #[expect(clippy::disallowed_methods, reason = "a test removes what it made")]
+    fn a_removed_current_folder_keeps_its_last_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = fs::canonicalize(temp.path()).unwrap().join("around/gone");
+        fs::create_dir_all(&folder).unwrap();
+        let mut command = Command::new("/bin/cat");
+        let command = command.current_dir(&folder).stdin(Stdio::piped());
+        let cat = Started(command.spawn().unwrap());
+
+        fs::remove_dir(&folder).unwrap();
+        fs::remove_dir(folder.parent().unwrap()).unwrap();
+
+        assert_eq!(current_folder(cat.0.id() as i32).unwrap(), folder);
+    }
+
     #[test]
     fn asks_again_with_more_room_until_the_list_fits() {
         let mut rooms = Vec::new();

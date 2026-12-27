@@ -33,8 +33,7 @@ const INTERPRETERS: [&str; 5] = ["node", "bun", "deno", "ruby", "bash"];
 /// the arguments are matched in the same way. Names compare without ASCII case.
 ///
 /// A program works in a project when its current folder lies in it. Its name is matched in the
-/// same way, and also when a version follows it, as `python3.13` does `python`. The folder of
-/// no other program is read.
+/// same way, and also when a version follows it, as `python3.13` does `python`.
 ///
 /// The system keeps 31 bytes of a process name. A longer name, and the bundle of a longer one,
 /// is therefore found by the path alone, and not once the file is removed. Nor is it when the
@@ -47,11 +46,15 @@ const INTERPRETERS: [&str; 5] = ["node", "bun", "deno", "ruby", "bash"];
 /// A process works from inside a folder when the file it runs is in it. A process of this user
 /// also does when the path it was run from is in it, or one of its arguments holds the path of
 /// the folder. A framework python names the path it was run from in `__PYVENV_LAUNCHER__`; no
-/// other part of the environment is looked at. The folders are compared as they are given, so
-/// a process is not seen when it uses another spelling of the path, as through a link, or a
-/// relative path, or only has a file in the folder open. Nor is it when it has written over the
-/// arguments that named the folder and was not run from inside. The process that asks is left
-/// out.
+/// other part of the environment is looked at. A relative path it was run from is followed from
+/// its current folder, so it is not seen once it has changed that. Nor is it when it was given a
+/// relative path to the folder, or uses another spelling of the path, as through a link, or only
+/// has a file in the folder open. Nor when it has written over the arguments that named the
+/// folder and was not run from inside. The process that asks is left out.
+///
+/// The current folder is read only of a program with a wanted name, and of one that was run from
+/// a relative path. One that has been removed is still told by its last path, so it is no error.
+/// Test: a_removed_current_folder_keeps_its_last_path.
 pub struct MacApps;
 
 impl RunningApps for MacApps {
@@ -350,10 +353,16 @@ impl Search<'_> {
         // Test: sees_a_program_by_the_path_it_was_run_from.
         let mut run_from = std::iter::once(line.path).chain(line.launchers());
         let mut arguments = line.arguments.iter();
-        Ok(
-            run_from.any(|path| folders::lies_in(Path::new(OsStr::from_bytes(path)), folders))
-                || arguments.any(|one| folders::names_one_of(one, folders)),
-        )
+        let is_shown = run_from
+            .any(|path| folders::lies_in(Path::new(OsStr::from_bytes(path)), folders))
+            || arguments.any(|one| folders::names_one_of(one, folders));
+        if is_shown || line.path.starts_with(b"/") {
+            return Ok(is_shown);
+        }
+        let current = self.settled(pid, || self.table.current_folder(pid))?;
+        Ok(current.is_some_and(|current| {
+            folders::lies_in(&folders::seen_from(&current, line.path), folders)
+        }))
     }
 
     /// How `pid` was run, read into `buffer`. `None` when the process can be passed over.
@@ -1187,6 +1196,22 @@ mod tests {
         assert!(runs_from(folder.path()));
     }
 
+    /// `app/.venv/bin/python server.py` in the folder around a project. The python of uv shows
+    /// the environment nowhere else.
+    #[test]
+    fn sees_a_program_run_by_a_relative_path_from_outside() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        fs::create_dir(root.join("app")).unwrap();
+        symlink("/bin/bash", root.join("app/python")).unwrap();
+
+        let arguments = ["-c", SHELL_SLEEPER];
+        let _shell = Started::new(Path::new("app/python"), &arguments, &root).ready();
+
+        assert!(runs_from(&root.join("app")));
+        assert!(!runs_from(&root.join("other")));
+    }
+
     #[test]
     fn sees_a_folder_named_in_an_option() {
         let folder = tempfile::tempdir().unwrap();
@@ -1301,9 +1326,63 @@ mod tests {
         }
     }
 
+    /// A renamed process that was run from `run_as` and has `folder` as its current folder.
+    fn renamed_in(run_as: &'static str, folder: Result<&'static str, i32>) -> Fake {
+        Fake {
+            folder,
+            ..renamed(run_as)
+        }
+    }
+
+    #[test]
+    fn follows_a_relative_path_from_the_current_folder() {
+        for (folder, run_as) in [
+            ("/x", "uv/bin/python"),
+            ("/x", "./uv/bin/python"),
+            ("/X", "Uv/bin/python"),
+            ("/x/other/deep", "../../uv/bin/python"),
+            ("/", "../x/uv/python"),
+            ("/x/uv/bin", "python"),
+            ("/y", "z/.././../x/uv/python"),
+        ] {
+            let found = inside(renamed_in(run_as, Ok(folder)), "/x/uv");
+            assert_eq!(found, Ok(true), "{run_as} in {folder}");
+        }
+        for (folder, run_as) in [
+            ("/x", "uv-old/bin/python"),
+            ("/x", "bin/python"),
+            ("/y", "uv/bin/python"),
+            ("/x/uv", "../python"),
+            ("/x/uv/bin", "../../uv-old/python"),
+        ] {
+            let found = inside(renamed_in(run_as, Ok(folder)), "/x/uv");
+            assert_eq!(found, Ok(false), "{run_as} in {folder}");
+        }
+    }
+
+    #[test]
+    fn asks_for_the_current_folder_of_a_relative_path_only() {
+        for error in [libc::EIO, libc::EPERM] {
+            let relative = inside(renamed_in("uv/bin/python", Err(error)), "/x/uv");
+            assert!(matches!(relative, Err(PortError::Other(_))), "{relative:?}");
+            let absolute = inside(renamed_in("/y/python", Err(error)), "/x/uv");
+            assert_eq!(absolute, Ok(false));
+        }
+        let ended = Fake {
+            info: Err(libc::ESRCH),
+            ..renamed_in("uv/bin/python", Err(libc::ESRCH))
+        };
+        assert_eq!(inside(ended, "/x/uv"), Ok(false));
+        let foreign = Fake {
+            info: Ok((ME + 1, "")),
+            ..renamed_in("uv/bin/python", Err(libc::EPERM))
+        };
+        assert_eq!(inside(foreign, "/x/uv"), Ok(false));
+    }
+
     #[test]
     fn does_not_match_a_longer_path_it_was_run_from() {
-        for run_as in ["/x/uv-old/python", "/y/x/uv/python", "uv/python"] {
+        for run_as in ["/x/uv-old/python", "/y/x/uv/python"] {
             assert_eq!(inside(renamed(run_as), "/x/uv"), Ok(false), "{run_as}");
         }
         let other = Fake {
