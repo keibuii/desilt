@@ -26,7 +26,10 @@ impl Run<'_> {
         if let Some(hold) = hold {
             return Err(hold);
         }
-        prove(rule, target.as_path(), self.read)
+        let proof = prove(rule, target.as_path(), self.read)?;
+        // Once more: Git can take seconds, and a build may have been started meanwhile. The first
+        // time only tells quickly that a project is busy.
+        self.hold_by_programs(rule, target).map_or(Ok(proof), Err)
     }
 
     /// Whether a program uses the folder, or works in its project.

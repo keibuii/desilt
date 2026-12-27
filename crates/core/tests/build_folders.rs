@@ -17,7 +17,7 @@ mod tests {
     use desilt_core::clean::{Outcome, Status, execute};
     use desilt_core::guard::Refusal;
     use desilt_core::plan::{Operation, Plan, Removal, Subject, build_for_projects};
-    use desilt_core::ports::{Git, Measurement, PortError, ReadPorts};
+    use desilt_core::ports::{Git, Measurement, PortError, ReadPorts, RunningApps};
     use desilt_core::projects::BuildFolder;
     use desilt_core::rule::RuleId;
     use desilt_core::survey::Hold;
@@ -201,11 +201,14 @@ mod tests {
             Call::Measure(build.clone()),
             Call::RepositoryOf(build.clone()),
             Call::AnyRunningFrom(just_it.clone()),
-            Call::AnyWorkingIn(names, repository.to_owned()),
+            Call::AnyWorkingIn(names.clone(), repository.to_owned()),
             Call::Entries(parent),
             Call::Entries(build.clone()),
             Call::RepositoryOf(build.clone()),
-            Call::SeesAny(repository.to_owned(), just_it),
+            Call::SeesAny(repository.to_owned(), just_it.clone()),
+            Call::RepositoryOf(build.clone()),
+            Call::AnyRunningFrom(just_it),
+            Call::AnyWorkingIn(names, repository.to_owned()),
             Call::Started(build.clone()),
             Call::Facts(build.clone()),
             taken(removal, build.clone()),
@@ -248,8 +251,8 @@ mod tests {
         let plan = planned(&site.folders(), Removal::Trash);
         assert_eq!(statuses(carry_out(&site, plan)), [Status::Done]);
 
-        let names = vec!["tool-app".to_owned()];
-        assert_eq!(asked_projects(&site), [(names, app())]);
+        let asked = || (vec!["tool-app".to_owned()], app());
+        assert_eq!(asked_projects(&site), [asked(), asked()]);
     }
 
     /// Removes `app/build` after `change` has altered the Mac since the scan. The step has the
@@ -332,11 +335,11 @@ mod tests {
         }
     }
 
-    // It is asked for the project first and for the proof later. Neither answer stands for the
-    // other.
+    // It is asked for the project first, then for the proof, and for the project once more. No
+    // answer stands for another.
     #[test]
-    fn leaves_a_folder_alone_when_git_fails_at_either_question() {
-        for good in [0, 1] {
+    fn leaves_a_folder_alone_when_git_fails_at_any_question() {
+        for good in [0, 1, 2] {
             let site = Site::ready();
             let plan = planned(&site.folders(), Removal::Permanent);
             let read = site.fakes.read();
@@ -350,6 +353,68 @@ mod tests {
 
             let expected = Status::Skipped(Hold::GitUnknown(PortError::Denied));
             assert_eq!(statuses(outcomes), [expected], "{good}");
+            assert!(removals(&site).is_empty());
+            assert!(logged(&site).is_empty());
+        }
+    }
+
+    /// Programs that start while Git answers. The first look at them saw none.
+    struct Started<'a> {
+        apps: &'a dyn RunningApps,
+        git: &'a dyn Git,
+        has_answered: Cell<bool>,
+        /// Whether what starts runs from the folder. Otherwise it works in the project.
+        in_the_folder: bool,
+    }
+
+    impl Git for Started<'_> {
+        fn repository_of(&self, folder: &Path) -> Result<Option<PathBuf>, PortError> {
+            self.git.repository_of(folder)
+        }
+
+        fn sees_any(&self, repository: &Path, folders: &[PathBuf]) -> Result<bool, PortError> {
+            self.has_answered.set(true);
+            self.git.sees_any(repository, folders)
+        }
+    }
+
+    impl RunningApps for Started<'_> {
+        fn any_running(&self, names: &[String]) -> Result<bool, PortError> {
+            self.apps.any_running(names)
+        }
+
+        fn any_running_from(&self, folders: &[PathBuf]) -> Result<bool, PortError> {
+            let started = self.has_answered.get() && self.in_the_folder;
+            Ok(started || self.apps.any_running_from(folders)?)
+        }
+
+        fn any_working_in(&self, names: &[String], project: &Path) -> Result<bool, PortError> {
+            let started = self.has_answered.get() && !self.in_the_folder;
+            Ok(started || self.apps.any_working_in(names, project)?)
+        }
+    }
+
+    #[test]
+    fn leaves_a_folder_alone_when_a_program_starts_while_git_answers() {
+        for (in_the_folder, hold) in [(true, Hold::InUse), (false, Hold::ProjectInUse)] {
+            let site = Site::ready();
+            let plan = planned(&site.folders(), Removal::Permanent);
+            let read = site.fakes.read();
+            let started = Started {
+                apps: read.apps,
+                git: read.git,
+                has_answered: Cell::new(false),
+                in_the_folder,
+            };
+            let read = ReadPorts {
+                apps: &started,
+                git: &started,
+                ..read
+            };
+
+            let outcomes = execute(plan, &site.policy, &read, &site.fakes.write());
+
+            assert_eq!(statuses(outcomes), [Status::Skipped(hold)]);
             assert!(removals(&site).is_empty());
             assert!(logged(&site).is_empty());
         }
