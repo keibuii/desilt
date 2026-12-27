@@ -520,14 +520,22 @@ mod tests {
         MacApps.any_running(&[name.to_owned()]).unwrap()
     }
 
-    // PyPy runs as `pypy3.10`, for one, which `python` does not stand for.
+    // The names under which macOS has run each kind of Python on GitHub's Mac. PyPy and GraalPy
+    // have names of their own, which `python` does not stand for.
     #[test]
-    fn pypy_working_in_a_project_holds_its_python_environment() {
+    fn every_kind_of_python_working_in_a_project_holds_its_environment() {
         let rules = desilt_core::rule::embedded_projects();
         let venv = desilt_core::rule::find_project(&rules, "python-venv").unwrap();
 
-        for found in [&b"pypy"[..], b"pypy3", b"PyPy3.10"] {
-            let stands = |name: &String| is_named_or_versioned(found, name);
+        let cpython = [
+            "Python",
+            "PythonT",
+            "python3.8",
+            "python3.15t",
+            "python3.15d",
+        ];
+        for found in cpython.into_iter().chain(["pypy3.12", "graalpy"]) {
+            let stands = |name: &String| is_named_or_versioned(found.as_bytes(), name);
             assert!(venv.running.iter().any(stands), "{found:?}");
         }
     }
