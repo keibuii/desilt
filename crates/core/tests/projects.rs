@@ -23,8 +23,8 @@ mod tests {
     use desilt_core::usage::Bytes;
 
     use crate::site::{
-        Piece, ROOT, Site, Step, TRIED, again, app, asked_projects, build, builds, code, file,
-        folder, listed, monorepo, odd, pieces, rule, tool, with_custom,
+        Piece, ROOT, Site, Step, TRIED, again, app, asked_projects, build, builds, built_by_sbt,
+        code, file, folder, listed, monorepo, odd, pieces, rule, tool, with_custom,
     };
     use crate::support::{Call, Fakes, facts, measurement};
 
@@ -682,6 +682,63 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
         asked.sort();
         let names = || vec!["tool-app".to_owned()];
         assert_eq!(asked, [(names(), code("alone")), (names(), code("mono"))]);
+    }
+
+    /// The only folder that `java` was asked about.
+    fn asked_about(site: &Site) -> PathBuf {
+        let mut asked = asked_projects(site);
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        let (names, project) = asked.remove(0);
+        assert_eq!(names, ["java"]);
+        project
+    }
+
+    // sbt is started beside `project`, and builds the build itself in `project/target`.
+    #[test]
+    fn a_program_works_above_the_folder_that_the_rule_names() {
+        let properties = [file("build.properties")];
+        let mut site = built_by_sbt("ledger/project/target", &properties);
+        assert_eq!(site.only().hold, None);
+        assert_eq!(asked_about(&site), code("ledger"));
+
+        site.fakes.system.working.insert(code("ledger"), Ok(true));
+        assert_eq!(site.only().hold, Some(Hold::ProjectInUse));
+    }
+
+    #[test]
+    fn takes_the_folder_above_only_where_the_rule_names_the_one_around() {
+        let build = [file("build.sbt")];
+        let properties = [file("build.properties")];
+        for (folder, beside, project) in [
+            ("ledger/target", &build, "ledger"),
+            // Without `build.properties` it is the build of `ledger` all the same.
+            ("ledger/project/target", &build, "ledger"),
+            // The build of the build, which the same sbt makes.
+            ("ledger/project/project/target", &properties, "ledger"),
+        ] {
+            let site = built_by_sbt(folder, beside);
+            assert_eq!(site.only().hold, None, "{folder}");
+            assert_eq!(asked_about(&site), code(project), "{folder}");
+        }
+
+        let mut other = Site::empty();
+        let build = other.add("project");
+        other.fakes.disk.repositories.insert(build, Ok(None));
+        assert_eq!(other.only().hold, None);
+        assert_eq!(asked_projects(&other)[0].1, code("project"));
+    }
+
+    #[test]
+    fn a_repository_is_the_project_also_of_a_folder_that_the_rule_names() {
+        let mut site = built_by_sbt("mono/ledger/project/target", &[file("build.properties")]);
+        let target = code("mono/ledger/project/target");
+        let disk = &mut site.fakes.disk;
+        disk.repositories
+            .insert(target.clone(), Ok(Some(code("mono"))));
+        disk.seen_by_git.insert(target, Ok(false));
+
+        assert_eq!(site.only().hold, None);
+        assert_eq!(asked_about(&site), code("mono"));
     }
 
     /// The folders that programs were asked about, one list for each time.

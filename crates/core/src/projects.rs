@@ -210,7 +210,7 @@ fn hold_by_git(inspected: &mut [Inspected], read: &ReadPorts<'_>) {
 fn hold_by_programs(inspected: &mut [Inspected], read: &ReadPorts<'_>) {
     hold_each(unheld(inspected).collect(), &|paths| use_hold(paths, read));
     for folder in unheld(inspected) {
-        let project = project_of(&folder.path, folder.repository.path());
+        let project = project_of(&folder.rule, &folder.path, folder.repository.path());
         folder.hold = project_hold(&folder.rule.running, project, read);
     }
 }

@@ -352,6 +352,32 @@ pub fn with_custom(inside: &[Named]) -> Site {
     site
 }
 
+/// `folder` under a rule in the shape of the one for sbt, which works in the folder around
+/// `project`. It is in no repository, and no `java` works in the folders around it.
+pub fn built_by_sbt(folder: &str, beside: &[Named]) -> Site {
+    let signs = r#"
+names = ["target"]
+beside = [["build.sbt", "project/build.properties"]]
+marks = ["streams/"]
+"#;
+    let mut sbt = rule("sbt", signs, &again("sbt compile", "", TRIED));
+    sbt.running = vec!["java".to_owned()];
+    let mut site = Site::empty();
+    site.rules = vec![sbt];
+    let target = code(folder);
+    site.put(&target, beside, &[self::folder("streams")]);
+    site.fakes
+        .disk
+        .repositories
+        .insert(target.clone(), Ok(None));
+    site.fakes.disk.seen_by_git.clear();
+    for around in target.ancestors().skip(1) {
+        let nothing = Ok(false);
+        site.fakes.system.working.insert(around.to_owned(), nothing);
+    }
+    site
+}
+
 /// The folders that were listed, in order, without the ones that the user named.
 pub fn listed(site: &Site) -> Vec<PathBuf> {
     let listed = |call| match call {

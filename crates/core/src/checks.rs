@@ -3,11 +3,12 @@
 //!
 //! When something is unknown, the answer counts against removal.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use crate::guard::{ApprovedPath, Refusal};
 use crate::ports::{Measurement, PortError, ReadPorts};
-use crate::rule::{Action, Location, Rule, Verified};
+use crate::rule::{Action, Location, ProjectRule, Rule, Verified};
 use crate::survey::Hold;
 
 /// What is inside the folder, unless cleaning keeps a part of it.
@@ -90,9 +91,23 @@ pub(crate) fn git_hold(
 
 /// The project of a build folder, where a program that works on what it is built from would be:
 /// the repository around it, or else the folder it is in.
-pub(crate) fn project_of<'p>(folder: &'p Path, repository: Option<&'p Path>) -> &'p Path {
-    let around = || folder.parent().unwrap_or(folder);
-    repository.unwrap_or_else(around)
+///
+/// Where the rule asks for the name of that folder, it is a part of the project that the tool
+/// knows by this name, and the tool works in the folder above. sbt does so with `project/target`.
+/// The name is enough: `build.properties` need not be there for sbt to build in `project`. Taking
+/// too large a folder for the project only holds what could have gone.
+pub(crate) fn project_of<'p>(
+    rule: &ProjectRule,
+    folder: &'p Path,
+    repository: Option<&'p Path>,
+) -> &'p Path {
+    let signs = || rule.folder.beside.iter().flatten();
+    let is_a_part = |around: &&Path| {
+        let mut parts = signs().filter_map(|sign| sign.within.as_deref());
+        parts.any(|part| around.file_name() == Some(OsStr::new(part)))
+    };
+    let mut around = folder.ancestors().skip(1).skip_while(is_a_part);
+    repository.or_else(|| around.next()).unwrap_or(folder)
 }
 
 /// Whether one of these programs works in the project of a build folder.

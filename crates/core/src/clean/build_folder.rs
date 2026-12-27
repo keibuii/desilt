@@ -39,7 +39,7 @@ impl Run<'_> {
             Ok(repository) => repository,
             Err(error) => return Some(Hold::GitUnknown(error)),
         };
-        let project = project_of(&folder, repository.as_deref());
+        let project = project_of(rule, &folder, repository.as_deref());
         let works_there = || project_hold(&rule.running, project, self.read);
         use_hold(slice::from_ref(&folder), self.read).or_else(works_there)
     }

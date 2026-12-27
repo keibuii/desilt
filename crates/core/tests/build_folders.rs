@@ -24,8 +24,8 @@ mod tests {
     use desilt_core::usage::{Bytes, CloneInfo, FileRecord, Usage};
 
     use crate::site::{
-        Site, Step, app, asked_projects, build, builds, code, file, folder, listed, monorepo,
-        pieces, tool, with_custom,
+        Site, Step, app, asked_projects, build, builds, built_by_sbt, code, file, folder, listed,
+        monorepo, pieces, tool, with_custom,
     };
     use crate::support::Call;
 
@@ -253,6 +253,31 @@ mod tests {
 
         let asked = || (vec!["tool-app".to_owned()], app());
         assert_eq!(asked_projects(&site), [asked(), asked()]);
+    }
+
+    /// Removes what sbt built in `ledger/project`, with `java` at work in `ledger` or not.
+    fn remove_the_build_of_a_build(removal: Removal, is_at_work: bool) -> (Status, Site) {
+        let mut site = built_by_sbt("ledger/project/target", &[file("build.properties")]);
+        let found = site.only();
+        assert_eq!(found.hold, None);
+        let working = &mut site.fakes.system.working;
+        working.insert(code("ledger"), Ok(is_at_work));
+        let mut ended = statuses(carry_out(&site, planned(&[found], removal)));
+        (ended.remove(0), site)
+    }
+
+    #[test]
+    fn asks_where_sbt_works_right_before_a_removal() {
+        for removal in BOTH {
+            let (status, site) = remove_the_build_of_a_build(removal, true);
+            assert_eq!(status, Status::Skipped(Hold::ProjectInUse));
+            assert!(removals(&site).is_empty());
+
+            let (status, site) = remove_the_build_of_a_build(removal, false);
+            assert_eq!(status, Status::Done);
+            let asked = || (vec!["java".to_owned()], code("ledger"));
+            assert_eq!(asked_projects(&site), [asked(), asked()]);
+        }
     }
 
     /// Removes `app/build` after `change` has altered the Mac since the scan. The step has the
