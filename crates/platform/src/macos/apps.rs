@@ -511,6 +511,18 @@ mod tests {
         MacApps.any_running(&[name.to_owned()]).unwrap()
     }
 
+    // PyPy runs as `pypy3.10`, for one, which `python` does not stand for.
+    #[test]
+    fn pypy_working_in_a_project_holds_its_python_environment() {
+        let rules = desilt_core::rule::embedded_projects();
+        let venv = desilt_core::rule::find_project(&rules, "python-venv").unwrap();
+
+        for found in [&b"pypy"[..], b"pypy3", b"PyPy3.10"] {
+            let stands = |name: &String| is_named_or_versioned(found, name);
+            assert!(venv.running.iter().any(stands), "{found:?}");
+        }
+    }
+
     /// A process of the test's own, stopped by its handle.
     struct Started(Child);
 

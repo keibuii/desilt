@@ -12,9 +12,10 @@ known = [
     "bin/", "lib/", "include/", "pyvenv.cfg", ".gitignore", "CACHEDIR.TAG", ".lock", ".project",
 ]
 
-# The Python of a framework runs as `Python`, which only `python` stands for.
+# The Python of a framework runs as `Python`, which only `python` stands for. PyPy runs under its
+# own name, such as `pypy3.10`, which `pypy` stands for.
 [safety]
-running = ["python", "python3", "uv"]
+running = ["python", "python3", "pypy", "uv"]
 
 [text]
 name = "Python environment"
