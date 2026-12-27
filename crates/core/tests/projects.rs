@@ -46,7 +46,7 @@ names = [".venv", "venv"]
 marks = ["pyvenv.cfg"]
 known = ["pyvenv.cfg", "bin/", "lib/"]
 "#;
-        let needs = "file = \"requirements.txt\"";
+        let needs = "file = \"requirements.txt\"\nfolder = \"venv\"";
         rule("environment", folder, &again("pip install", needs, TRIED))
     }
 
@@ -570,11 +570,6 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
         assert_eq!(environment_made_again(&both, ".venv"), found("dotted"));
         let pending = (Some("plain".to_owned()), Some(Hold::NotVerified));
         assert_eq!(environment_made_again(&both, "venv"), pending);
-
-        let any = [again("any", "file = \"uv.lock\"", TRIED)];
-        for name in [".venv", "venv"] {
-            assert_eq!(environment_made_again(&any, name), found("any"));
-        }
     }
 
     /// The questions for Git, in order: the repository, and the folders in it.

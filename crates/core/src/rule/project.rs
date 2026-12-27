@@ -73,7 +73,7 @@ pub struct Recipe {
     /// without one does not count when the mark of another way of the same rule is inside.
     pub mark: Option<String>,
     /// The folder that the command makes, one of [`FolderSigns::names`]. For a folder of another
-    /// name this way counts as if it were not in the rule. `None` when it makes any of them.
+    /// name this way counts as if it were not in the rule. `None` only when there is one name.
     pub folder: Option<String>,
     pub evidence: Evidence,
 }

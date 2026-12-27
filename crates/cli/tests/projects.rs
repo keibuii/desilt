@@ -537,6 +537,7 @@ cost = "A download"
 [[again]]
 command = "npm ci"
 file = "package-lock.json"
+folder = "node_modules"
 source = "https://example.com/npm"
 verified = "npm 11, macOS 27, 2026-12-27"
 
@@ -544,6 +545,7 @@ verified = "npm 11, macOS 27, 2026-12-27"
 command = "yarn install --immutable"
 file = "yarn.lock"
 mark = ".yarn-state.yml"
+folder = "node_modules"
 source = "https://example.com/yarn"
 verified = "pending"
 
@@ -571,12 +573,12 @@ Comes back            They are installed again
 Cost                  A download
 Skipped while         node is working in the project
 
-Made again by         `npm ci`, with `package-lock.json` beside it
+Made again by         `npm ci`, only for `node_modules`, with `package-lock.json` beside it
 Tested                npm 11, macOS 27, 2026-12-27
 Source                https://example.com/npm
 
-Made again by         `yarn install --immutable`, with `yarn.lock` beside it and \
-`.yarn-state.yml` in it
+Made again by         `yarn install --immutable`, only for `node_modules`, with `yarn.lock` \
+beside it and `.yarn-state.yml` in it
 Tested                not tested yet, so it is only shown
 Source                https://example.com/yarn
 

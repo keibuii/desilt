@@ -238,9 +238,14 @@ fn read_recipes(raw: Vec<RawRecipe>, names: &[String]) -> Result<Vec<Recipe>, Ru
     Ok(recipes)
 }
 
-/// Refuses a way to make a folder that the rule never finds: nobody would notice the mistake.
+/// Refuses a way to make a folder that the rule never finds, as nobody would notice the mistake,
+/// and one that does not say which of several it makes.
 fn check_makes_one_of(names: &[String], recipe: &Recipe) -> Result<(), RuleError> {
     match &recipe.folder {
+        None if names.len() > 1 => {
+            let reason = "is missing: with several `folder.names`, each way has to name its own";
+            Err(refuse("again.folder", reason))
+        }
         Some(folder) if !names.contains(folder) => {
             let reason = format!("is {folder:?}, which is not one of `folder.names`");
             Err(refuse("again.folder", reason))
@@ -572,17 +577,26 @@ mod tests {
             "\n[[again]]\ncommand = \"c\"\nfile = \"Cargo.lock\"\nmark = \"CACHEDIR.TAG\"\n\
              {folder}\nsource = \"https://example.com\"\nverified = \"pending\"\n"
         );
-        parse_project("cargo-target", &(changed(NAMES, names) + &third))
+        let named = "command = \"cargo build\"\nfolder = \"target\"";
+        let two = changed(NAMES, names).replacen("command = \"cargo build\"", named, 1);
+        parse_project("cargo-target", &(two + &third))
     }
 
     #[test]
     fn takes_two_recipes_that_make_different_folders() {
         let both = "names = [\"target\", \"build\"]";
-        for folder in ["folder = \"build\"", ""] {
-            let rule = with_a_third(both, folder).expect(folder);
-            assert_eq!(rule.again.len(), 3);
-        }
+        let rule = with_a_third(both, "folder = \"build\"").unwrap();
+        assert_eq!(rule.again.len(), 3);
         assert!(with_a_third(both, "folder = \"target\"").is_err());
+    }
+
+    // Nobody could tell which of the folders its command makes.
+    #[test]
+    fn refuses_a_recipe_without_a_folder_in_a_rule_for_several() {
+        let both = "names = [\"target\", \"build\"]";
+        let message = with_a_third(both, "").expect_err("accepted").to_string();
+        assert!(message.contains("`again.folder`"), "{message}");
+        assert!(with_a_third(NAMES, "").is_ok());
     }
 
     #[test]
