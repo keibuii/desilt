@@ -257,23 +257,35 @@ fn weigh_recipes<'r>(
     beside: &[Named],
     inside: &[Named],
 ) -> Judged<'r> {
-    let holds = |listing: &[Named], file: &Option<String>| {
-        let is_there = |name: &String| listing.iter().any(|named| is_file(named, name));
-        file.as_ref().is_none_or(is_there)
-    };
-    let recorded = |recipe: &&Recipe| makes(recipe, folder) && holds(beside, &recipe.file);
+    let is_beside = |name: &String| beside.iter().any(|named| is_file(named, name));
+    let recorded =
+        |recipe: &&Recipe| makes(recipe, folder) && recipe.file.as_ref().is_none_or(is_beside);
     let recorded: Vec<&Recipe> = rule.again.iter().filter(recorded).collect();
     if recorded.is_empty() {
         return held(rule, Hold::NoRecord);
     }
-    let would_do = |recipe: &&Recipe| holds(inside, &recipe.mark);
-    let mut would_do = recorded.into_iter().filter(would_do);
-    let tried = would_do.clone().find(|recipe| was_tried(recipe));
+    let would_do = |recipe: &&Recipe| filled(recipe, rule, inside);
+    let would_do: Vec<&Recipe> = recorded.into_iter().filter(would_do).collect();
+    let Some(&first) = would_do.first() else {
+        return held(rule, Hold::OtherRecord);
+    };
+    let tried = would_do.into_iter().find(|recipe| was_tried(recipe));
     Judged {
         rule,
         hold: tried.is_none().then_some(Hold::NotVerified),
-        recipe: tried.or_else(|| would_do.next()),
+        recipe: tried.or(Some(first)),
     }
+}
+
+/// Whether `inside` speaks for `recipe` as the one of `rule` that filled the folder: its mark is
+/// there. One without a mark leaves nothing to look for, so no mark of another may be there. For
+/// that one the spelling and the kind do not matter, as nothing is taken for granted from it.
+fn filled(recipe: &Recipe, rule: &ProjectRule, inside: &[Named]) -> bool {
+    if let Some(mark) = &recipe.mark {
+        return inside.iter().any(|named| is_file(named, mark));
+    }
+    let mut marks = rule.again.iter().filter_map(|other| other.mark.as_ref());
+    !marks.any(|mark| inside.iter().any(|named| level_matches(mark, &named.name)))
 }
 
 /// Whether what the command makes is called like `folder`.

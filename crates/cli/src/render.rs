@@ -198,6 +198,9 @@ fn hold_message(hold: &Hold, found: &Found<'_>) -> String {
         }
         Hold::Foreign(name) => return foreign_message(name, found.maker()),
         Hold::NoRecord => "skipped: nothing here says which packages to install again",
+        Hold::OtherRecord => {
+            "skipped: nothing in it shows that the tool of the lockfile beside it installed it"
+        }
         Hold::SeenByGit => "skipped: Git does not ignore everything in it",
         Hold::GitUnknown(error) => return git_message(error),
         Hold::ProjectInUse => {

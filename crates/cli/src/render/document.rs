@@ -160,6 +160,7 @@ fn reason(hold: &Hold) -> &'static str {
         Hold::NoMark => "no_mark",
         Hold::Foreign(_) => "foreign_entry",
         Hold::NoRecord => "no_record",
+        Hold::OtherRecord => "record_of_another_tool",
         Hold::SeenByGit => "seen_by_git",
         Hold::GitUnknown(_) => "git_unknown",
         Hold::ProjectInUse => "project_in_use",
@@ -358,7 +359,11 @@ verified = "pending"
 
     /// The reasons that only a build folder in a project has.
     fn of_a_build_folder() -> Vec<(Hold, &'static str, &'static str)> {
-        let unknown = |text: &str| Hold::GitUnknown(PortError::Other(text.to_owned()));
+        [by_names(), by_git_and_programs()].concat()
+    }
+
+    /// What the names in and around a build folder say against it.
+    fn by_names() -> Vec<(Hold, &'static str, &'static str)> {
         vec![
             (
                 Hold::NoMark,
@@ -375,6 +380,17 @@ verified = "pending"
                 "skipped: nothing here says which packages to install again",
                 "no_record",
             ),
+            (
+                Hold::OtherRecord,
+                "skipped: nothing in it shows that the tool of the lockfile beside it installed it",
+                "record_of_another_tool",
+            ),
+        ]
+    }
+
+    fn by_git_and_programs() -> Vec<(Hold, &'static str, &'static str)> {
+        let unknown = |text: &str| Hold::GitUnknown(PortError::Other(text.to_owned()));
+        vec![
             (
                 Hold::SeenByGit,
                 "skipped: Git does not ignore everything in it",

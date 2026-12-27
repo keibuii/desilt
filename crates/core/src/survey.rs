@@ -35,6 +35,9 @@ pub enum Hold {
     Foreign(String),
     /// Nothing beside a build folder says what to install to have it again.
     NoRecord,
+    /// Something beside a build folder does, but nothing inside shows that the tool which wrote
+    /// it also filled the folder.
+    OtherRecord,
     /// Git tracks something in a build folder, or does not ignore all of it.
     SeenByGit,
     /// Git could not say whether it sees something in a build folder.
@@ -369,12 +372,13 @@ fn precedence(hold: &Hold) -> u8 {
         Hold::NoMark => 6,
         Hold::Foreign(_) => 7,
         Hold::NoRecord => 8,
-        Hold::NotVerified => 9,
-        Hold::GitUnknown(_) => 10,
-        Hold::SeenByGit => 11,
-        Hold::AppRunning => 12,
-        Hold::InUse => 13,
-        Hold::ProjectInUse => 14,
+        Hold::OtherRecord => 9,
+        Hold::NotVerified => 10,
+        Hold::GitUnknown(_) => 11,
+        Hold::SeenByGit => 12,
+        Hold::AppRunning => 13,
+        Hold::InUse => 14,
+        Hold::ProjectInUse => 15,
     }
 }
 

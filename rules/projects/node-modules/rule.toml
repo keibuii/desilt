@@ -51,7 +51,8 @@ mark = ".yarn-state.yml"
 source = "https://yarnpkg.com/cli/install"
 verified = "pending"
 
-# Bun leaves nothing inside that its documentation speaks of, so its ways come last.
+# Bun leaves nothing inside that its documentation speaks of. So its ways have no mark, and count
+# only when none of the marks above is there.
 [[again]]
 command = "bun install --frozen-lockfile"
 file = "bun.lock"

@@ -451,7 +451,7 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
             again("one", "file = \"a.lock\"\nmark = \"missing\"", TRIED),
             again("two", "file = \"a.lock\"\nmark = \"out\"", TRIED),
         ];
-        let nothing = (None, Some(Hold::NotVerified));
+        let nothing = (None, Some(Hold::OtherRecord));
         // `out` is there, but a mark is a file.
         assert_eq!(made_again(&ways, &[file("a.lock")]), nothing);
 
@@ -483,8 +483,68 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
         let marked = [again("one", "mark = \"state\"", TRIED)];
         assert_eq!(made_again(&marked, &[]), found("one"));
         let unmarked = [again("one", "mark = \"missing\"", TRIED)];
-        let nothing = (None, Some(Hold::NotVerified));
+        let nothing = (None, Some(Hold::OtherRecord));
         assert_eq!(made_again(&unmarked, &[]), nothing);
+    }
+
+    /// The ways to install packages: two tools that leave a mark, and one that leaves none.
+    fn installers(npm: &str, yarn: &str, bun: &str) -> [String; 3] {
+        let marked = |file: &str, mark: &str| format!("file = \"{file}\"\nmark = \"{mark}\"");
+        [
+            again("npm", &marked("package-lock.json", ".npm"), npm),
+            again("yarn", &marked("yarn.lock", ".yarn"), yarn),
+            again("bun", "file = \"bun.lock\"", bun),
+        ]
+    }
+
+    /// What packages with `inside` are installed again with, beside these lockfiles.
+    fn installed_again(
+        ways: &[String],
+        lockfiles: &[&str],
+        inside: &[Named],
+    ) -> (Option<String>, Option<Hold>) {
+        let folder = "names = [\"node_modules\"]\nbeside = [[\"package.json\"]]";
+        let rule = rule("ways", folder, &ways.concat());
+        let mut beside: Vec<Named> = lockfiles.iter().map(|name| file(name)).collect();
+        beside.push(file("package.json"));
+        let found = Site::of(rule, "node_modules", &beside, inside).only();
+        (found.recipe.map(|recipe| recipe.command), found.hold)
+    }
+
+    #[test]
+    fn a_way_without_a_mark_does_not_count_beside_the_mark_of_another() {
+        let all = installers(TRIED, TRIED, TRIED);
+        let found = |command: &str| (Some(command.to_owned()), None);
+        let packages = folder("left-pad");
+        let none = std::slice::from_ref(&packages);
+        assert_eq!(installed_again(&all, &["bun.lock"], none), found("bun"));
+
+        // Whatever it is on the disk and however it is spelled, it may be of the other tool.
+        for mark in [file(".npm"), folder(".npm"), link(".yarn"), file(".Yarn")] {
+            let inside = [packages.clone(), mark];
+            let nothing = (None, Some(Hold::OtherRecord));
+            let held = installed_again(&all, &["bun.lock"], &inside);
+            assert_eq!(held, nothing, "{inside:?}");
+        }
+    }
+
+    #[test]
+    fn a_leftover_lockfile_does_not_speak_for_what_another_tool_installed() {
+        let inside = [file(".yarn")];
+        let both = ["bun.lock", "yarn.lock"];
+        let with_yarn = |hold| (Some("yarn".to_owned()), hold);
+
+        // Bun was tried and Yarn was not: that does not make it a folder of Bun.
+        let only_bun = installers("pending", "pending", TRIED);
+        let held = installed_again(&only_bun, &both, &inside);
+        assert_eq!(held, with_yarn(Some(Hold::NotVerified)));
+
+        let all = installers(TRIED, TRIED, TRIED);
+        assert_eq!(installed_again(&all, &both, &inside), with_yarn(None));
+        let nothing = (None, Some(Hold::OtherRecord));
+        for left in ["bun.lock", "package-lock.json"] {
+            assert_eq!(installed_again(&all, &[left], &inside), nothing, "{left}");
+        }
     }
 
     /// What an environment called `name` beside `uv.lock` is made again with.

@@ -290,7 +290,7 @@ pub fn pieces_beside_and_inside() -> Vec<Piece> {
             site.listing(&build()).push(file("samples"));
         }),
         missing(Hold::NoRecord, |site| site.lose(&app(), "tool.lock")),
-        missing(Hold::NotVerified, |site| site.lose(&build(), "state")),
+        missing(Hold::OtherRecord, |site| site.lose(&build(), "state")),
         missing(Hold::NotVerified, |site| {
             site.rules[0].again[0].evidence.verified = Verified::Pending;
         }),
