@@ -250,7 +250,8 @@ fn is_known_by_content(
         .any(|sign| is_among(sign, &inside)))
 }
 
-/// Looks for a way to make `folder` again. Only one that was tried counts.
+/// Looks for a way to make `folder` again. Only one that was tried counts, and none when another
+/// tool could have filled the folder as well: the command of the wrong one may fail.
 fn weigh_recipes<'r>(
     rule: &'r ProjectRule,
     folder: &Path,
@@ -265,10 +266,13 @@ fn weigh_recipes<'r>(
         return held(rule, Hold::NoRecord);
     }
     let would_do = |recipe: &&Recipe| filled(recipe, rule, inside);
-    let would_do: Vec<&Recipe> = recorded.into_iter().filter(would_do).collect();
+    let would_do: Vec<&Recipe> = recorded.iter().copied().filter(would_do).collect();
     let Some(&first) = would_do.first() else {
         return held(rule, Hold::OtherRecord);
     };
+    if are_of_several_tools(&recorded, inside) {
+        return held(rule, Hold::SeveralRecords);
+    }
     let tried = would_do.into_iter().find(|recipe| was_tried(recipe));
     Judged {
         rule,
@@ -278,14 +282,32 @@ fn weigh_recipes<'r>(
 }
 
 /// Whether `inside` speaks for `recipe` as the one of `rule` that filled the folder: its mark is
-/// there. One without a mark leaves nothing to look for, so no mark of another may be there. For
-/// that one the spelling and the kind do not matter, as nothing is taken for granted from it.
+/// there. One without a mark leaves nothing to look for, so no mark of another may be there.
 fn filled(recipe: &Recipe, rule: &ProjectRule, inside: &[Named]) -> bool {
     if let Some(mark) = &recipe.mark {
         return inside.iter().any(|named| is_file(named, mark));
     }
     let mut marks = rule.again.iter().filter_map(|other| other.mark.as_ref());
-    !marks.any(|mark| inside.iter().any(|named| level_matches(mark, &named.name)))
+    !marks.any(|mark| may_have(mark, inside))
+}
+
+/// Whether ways with different commands could have filled the folder, out of those that are
+/// recorded beside it. One without a mark always could: when it takes the place of another tool,
+/// the mark of that one may stay. Whether a way was tried says nothing about it.
+fn are_of_several_tools(recorded: &[&Recipe], inside: &[Named]) -> bool {
+    let could_have = |recipe: &&&Recipe| {
+        let mark = recipe.mark.as_ref();
+        mark.is_none_or(|mark| may_have(mark, inside))
+    };
+    let mut commands = recorded.iter().filter(could_have).map(|way| &way.command);
+    let first = commands.next();
+    commands.any(|command| Some(command) != first)
+}
+
+/// Whether something inside may be the mark of another tool. The spelling and the kind do not
+/// matter, as nothing is taken for granted from it.
+fn may_have(mark: &str, inside: &[Named]) -> bool {
+    inside.iter().any(|named| level_matches(mark, &named.name))
 }
 
 /// Whether what the command makes is called like `folder`.

@@ -202,6 +202,9 @@ fn hold_message(hold: &Hold, found: &Found<'_>) -> String {
         Hold::OtherRecord => {
             "skipped: nothing in it shows that the tool of the lockfile beside it installed it"
         }
+        Hold::SeveralRecords => {
+            "skipped: the files beside it are of more than one tool, and any of these could have installed it"
+        }
         Hold::SeenByGit => "skipped: Git does not ignore everything in it",
         Hold::GitUnknown(error) => return git_message(error),
         Hold::ProjectInUse => {

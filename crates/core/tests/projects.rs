@@ -18,7 +18,7 @@ mod tests {
 
     use desilt_core::ports::{FoundFolders, Named, NamedKind, PortError};
     use desilt_core::projects::{BuildFolder, Repository, RootProblem};
-    use desilt_core::rule::ProjectRule;
+    use desilt_core::rule::{ProjectRule, Verified, embedded_projects, find_project};
     use desilt_core::survey::Hold;
     use desilt_core::usage::Bytes;
 
@@ -413,9 +413,12 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
         assert_eq!(site.only().hold, None);
     }
 
+    /// The command that makes a folder again, and why it is held.
+    type Answer = (Option<String>, Option<Hold>);
+
     /// `app/build` under a rule with these ways to make it again, beside `files`. It holds
     /// `.tool`, `state` and `out`.
-    fn made_again(ways: &[String], files: &[Named]) -> (Option<String>, Option<Hold>) {
+    fn made_again(ways: &[String], files: &[Named]) -> Answer {
         let folder = "names = [\"build\"]\nbeside = [[\"tool.toml\"]]\nmarks = [\".tool\"]";
         let mut site = Site::ready();
         site.rules = vec![rule("ways", folder, &ways.concat())];
@@ -427,21 +430,16 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
     }
 
     #[test]
-    fn prefers_a_way_that_was_tried() {
+    fn one_tried_way_is_enough_among_those_with_the_same_command() {
         let ways = [
-            again("pending", "file = \"a.lock\"", "pending"),
-            again("tried", "file = \"b.lock\"", TRIED),
-            again("tried too", "file = \"c.lock\"", TRIED),
+            again("install", "file = \"a.lock\"", "pending"),
+            again("install", "file = \"b.lock\"", TRIED),
         ];
-        let (a, b, c) = (file("a.lock"), file("b.lock"), file("c.lock"));
+        let (a, b) = (file("a.lock"), file("b.lock"));
 
-        let tried = |name: &str| (Some(name.to_owned()), None);
-        assert_eq!(
-            made_again(&ways, &[c.clone(), b, a.clone()]),
-            tried("tried")
-        );
-        assert_eq!(made_again(&ways, &[a.clone(), c]), tried("tried too"));
-        let pending = (Some("pending".to_owned()), Some(Hold::NotVerified));
+        let install = |hold| (Some("install".to_owned()), hold);
+        assert_eq!(made_again(&ways, &[a.clone(), b]), install(None));
+        let pending = install(Some(Hold::NotVerified));
         assert_eq!(made_again(&ways, &[a]), pending);
     }
 
@@ -456,9 +454,13 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
         assert_eq!(made_again(&ways, &[file("a.lock")]), nothing);
 
         let third = again("three", "file = \"a.lock\"\nmark = \"state\"", TRIED);
-        let ways = [&ways[..], &[third]].concat();
+        let [one, two] = ways;
         let found = (Some("three".to_owned()), None);
-        assert_eq!(made_again(&ways, &[file("a.lock")]), found);
+        let marked = made_again(&[one, third.clone()], &[file("a.lock")]);
+        assert_eq!(marked, found);
+        // `out` opens nothing, but it may be of the second one.
+        let both = made_again(&[two, third], &[file("a.lock")]);
+        assert_eq!(both, (None, Some(Hold::SeveralRecords)));
     }
 
     #[test]
@@ -498,11 +500,7 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
     }
 
     /// What packages with `inside` are installed again with, beside these lockfiles.
-    fn installed_again(
-        ways: &[String],
-        lockfiles: &[&str],
-        inside: &[Named],
-    ) -> (Option<String>, Option<Hold>) {
+    fn installed_again(ways: &[String], lockfiles: &[&str], inside: &[Named]) -> Answer {
         let folder = "names = [\"node_modules\"]\nbeside = [[\"package.json\"]]";
         let rule = rule("ways", folder, &ways.concat());
         let mut beside: Vec<Named> = lockfiles.iter().map(|name| file(name)).collect();
@@ -531,24 +529,172 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
     #[test]
     fn a_leftover_lockfile_does_not_speak_for_what_another_tool_installed() {
         let inside = [file(".yarn")];
-        let both = ["bun.lock", "yarn.lock"];
+        let both = ["package-lock.json", "yarn.lock"];
         let with_yarn = |hold| (Some("yarn".to_owned()), hold);
 
-        // Bun was tried and Yarn was not: that does not make it a folder of Bun.
-        let only_bun = installers("pending", "pending", TRIED);
-        let held = installed_again(&only_bun, &both, &inside);
+        // npm was tried and Yarn was not: that does not make it a folder of npm.
+        let only_npm = installers(TRIED, "pending", "pending");
+        let held = installed_again(&only_npm, &both, &inside);
         assert_eq!(held, with_yarn(Some(Hold::NotVerified)));
 
         let all = installers(TRIED, TRIED, TRIED);
         assert_eq!(installed_again(&all, &both, &inside), with_yarn(None));
         let nothing = (None, Some(Hold::OtherRecord));
-        for left in ["bun.lock", "package-lock.json"] {
-            assert_eq!(installed_again(&all, &[left], &inside), nothing, "{left}");
+        for left in [
+            &["bun.lock"][..],
+            &["package-lock.json"],
+            &["bun.lock", "package-lock.json"],
+        ] {
+            assert_eq!(installed_again(&all, left, &inside), nothing, "{left:?}");
         }
     }
 
+    /// The shipped rule with this id, as if only the ways that `is_tried` picks had been tried.
+    fn shipped(id: &str, is_tried: impl Fn(usize) -> bool) -> ProjectRule {
+        let mut rule = find_project(&embedded_projects(), id).unwrap().clone();
+        for (at, way) in rule.again.iter_mut().enumerate() {
+            way.evidence.verified = match is_tried(at) {
+                true => Verified::On(TRIED.to_owned()),
+                false => Verified::Pending,
+            };
+        }
+        rule
+    }
+
+    /// What `node_modules` with these marks is made again with, beside these lockfiles.
+    fn packages_made_again(rule: ProjectRule, lockfiles: &[&str], marks: &[Named]) -> Answer {
+        let mut beside: Vec<Named> = lockfiles.iter().map(|name| file(name)).collect();
+        beside.push(file("package.json"));
+        let inside = [&[folder("left-pad")], marks].concat();
+        let found = Site::of(rule, "node_modules", &beside, &inside).only();
+        (found.recipe.map(|recipe| recipe.command), found.hold)
+    }
+
+    /// What is there after a project went from one tool to another and kept the lockfile of the
+    /// first: the lockfiles, and the marks inside. pnpm and Bun leave the mark of the tool before
+    /// them, and Bun has none of its own. The last one was never seen: each Yarn removes the mark
+    /// of the other.
+    const SWITCHED: [(&str, &[&str], &[&str]); 5] = [
+        (
+            "npm to pnpm",
+            &["package-lock.json", "pnpm-lock.yaml"],
+            &[".package-lock.json", ".modules.yaml"],
+        ),
+        (
+            "npm to Bun",
+            &["package-lock.json", "bun.lock"],
+            &[".package-lock.json"],
+        ),
+        (
+            "pnpm to Bun",
+            &["pnpm-lock.yaml", "bun.lock"],
+            &[".modules.yaml"],
+        ),
+        (
+            "Yarn 1 to Bun",
+            &["yarn.lock", "bun.lock"],
+            &[".yarn-integrity"],
+        ),
+        (
+            "one Yarn to the other",
+            &["yarn.lock"],
+            &[".yarn-integrity", ".yarn-state.yml"],
+        ),
+    ];
+
+    fn several() -> Answer {
+        (None, Some(Hold::SeveralRecords))
+    }
+
+    /// What is said after each switch, with only the ways tried that `is_tried` picks.
+    fn after_each_switch(is_tried: impl Fn(usize) -> bool) -> [(&'static str, Answer); 5] {
+        SWITCHED.map(|(switch, lockfiles, marks)| {
+            let marks: Vec<Named> = marks.iter().map(|name| file(name)).collect();
+            let rule = shipped("node-modules", &is_tried);
+            (switch, packages_made_again(rule, lockfiles, &marks))
+        })
+    }
+
+    #[test]
+    fn holds_packages_that_more_than_one_tool_could_have_installed() {
+        let held = SWITCHED.map(|(switch, ..)| (switch, several()));
+        assert_eq!(after_each_switch(|_| true), held);
+    }
+
+    // That nobody has tried the way of the other tool does not make it less likely.
+    #[test]
+    fn a_way_that_was_not_tried_is_a_doubt_as_well() {
+        let held = SWITCHED.map(|(switch, ..)| (switch, several()));
+        assert_eq!(after_each_switch(|_| false), held);
+        for tried in 0..shipped("node-modules", |_| true).again.len() {
+            assert_eq!(after_each_switch(|at| at == tried), held, "way {tried}");
+        }
+    }
+
+    // Nothing is taken for granted from such a mark, but it may be of the other tool.
+    #[test]
+    fn a_mark_with_another_spelling_or_kind_is_a_doubt_as_well() {
+        let lockfiles = ["package-lock.json", "pnpm-lock.yaml"];
+        let odd = [
+            file(".Package-Lock.json"),
+            folder(".package-lock.json"),
+            link(".package-lock.json"),
+        ];
+        let held = odd.map(|mark| {
+            let marks = [file(".modules.yaml"), mark];
+            let all = shipped("node-modules", |_| true);
+            packages_made_again(all, &lockfiles, &marks)
+        });
+        assert_eq!(held, [several(), several(), several()]);
+    }
+
+    #[test]
+    fn two_lockfiles_with_the_same_command_are_no_doubt() {
+        let npm = ["package-lock.json", "npm-shrinkwrap.json"];
+        let bun = ["bun.lock", "bun.lockb"];
+        let of_npm = [file(".package-lock.json")];
+        for (lockfiles, marks, command) in [
+            (npm, &of_npm[..], "npm ci"),
+            (bun, &[], "bun install --frozen-lockfile"),
+        ] {
+            let all = shipped("node-modules", |_| true);
+            let offered = (Some(command.to_owned()), None);
+            assert_eq!(packages_made_again(all, &lockfiles, marks), offered);
+        }
+    }
+
+    // Yarn 1 removes the mark of npm, so what is there can only be of Yarn.
+    #[test]
+    fn a_lockfile_whose_mark_is_gone_is_no_doubt() {
+        let lockfiles = ["package-lock.json", "yarn.lock"];
+        let marks = [file(".yarn-integrity")];
+        let all = shipped("node-modules", |_| true);
+        let offered = (Some("yarn install --frozen-lockfile".to_owned()), None);
+        assert_eq!(packages_made_again(all, &lockfiles, &marks), offered);
+    }
+
+    #[test]
+    fn holds_an_environment_that_pip_or_another_tool_could_have_filled() {
+        let inside = [file("pyvenv.cfg")];
+        let made_again = |name: &str, lockfile: &str| {
+            let beside = [file(lockfile), file("requirements.txt")];
+            let all = shipped("python-venv", |_| true);
+            let found = Site::of(all, name, &beside, &inside).only();
+            (found.recipe.map(|recipe| recipe.command), found.hold)
+        };
+        let lockfiles = ["uv.lock", "poetry.lock", "Pipfile.lock"];
+        let held = lockfiles.map(|lockfile| made_again(".venv", lockfile));
+        assert_eq!(held, [several(), several(), several()]);
+
+        // Only pip fills a `venv`. The others never make a folder of that name.
+        let pip = "python3 -m venv venv && venv/bin/pip install -r requirements.txt";
+        let offered = || (Some(pip.to_owned()), None);
+        let found = lockfiles.map(|lockfile| made_again("venv", lockfile));
+        assert_eq!(found, [offered(), offered(), offered()]);
+    }
+
     /// What an environment called `name` beside `uv.lock` is made again with.
-    fn environment_made_again(ways: &[String], name: &str) -> (Option<String>, Option<Hold>) {
+    fn environment_made_again(ways: &[String], name: &str) -> Answer {
         let folder = "names = [\".venv\", \"venv\"]\nmarks = [\"pyvenv.cfg\"]";
         let rule = rule("ways", folder, &ways.concat());
         let found = Site::of(rule, name, &[file("uv.lock")], &[file("pyvenv.cfg")]).only();

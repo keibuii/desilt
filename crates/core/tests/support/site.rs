@@ -1,5 +1,6 @@
 //! A made-up Mac with projects, for the tests about build folders. Nothing here touches the disk.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use desilt_core::guard::{PathFacts, Policy, Refusal};
@@ -48,7 +49,8 @@ pub fn again(command: &str, needs: &str, verified: &str) -> String {
 
 pub const TRIED: &str = "Tool 1.0, macOS 27, 2026-12-27";
 
-/// `build` beside `tool.toml`, which asks for every kind of evidence.
+/// `build` beside `tool.toml`, which asks for every kind of evidence. Another tool leaves the same
+/// mark, and has a lockfile of its own.
 pub fn tool() -> ProjectRule {
     let folder = r#"
 names = ["build"]
@@ -57,8 +59,12 @@ marks = [".tool"]
 known = [".tool", "state", "out/", "lib-*/"]
 known_folders_with = [".lock"]
 "#;
-    let needs = "file = \"tool.lock\"\nmark = \"state\"";
-    rule("tool", folder, &again("tool install", needs, TRIED))
+    let way = |command: &str, lockfile: &str| {
+        let needs = format!("file = \"{lockfile}\"\nmark = \"state\"");
+        again(command, &needs, TRIED)
+    };
+    let ways = way("tool install", "tool.lock") + &way("other install", "other.lock");
+    rule("tool", folder, &ways)
 }
 
 pub fn file(name: &str) -> Named {
@@ -289,8 +295,16 @@ pub fn pieces_beside_and_inside() -> Vec<Piece> {
         missing(Hold::Foreign("samples".to_owned()), |site| {
             site.listing(&build()).push(file("samples"));
         }),
-        missing(Hold::NoRecord, |site| site.lose(&app(), "tool.lock")),
+        // Of the other tool too, which a later piece adds.
+        missing(Hold::NoRecord, |site| {
+            let is_lockfile = |name: &OsStr| name == "tool.lock" || name == "other.lock";
+            site.listing(&app())
+                .retain(|named| !is_lockfile(&named.name));
+        }),
         missing(Hold::OtherRecord, |site| site.lose(&build(), "state")),
+        missing(Hold::SeveralRecords, |site| {
+            site.listing(&app()).push(file("other.lock"));
+        }),
         missing(Hold::NotVerified, |site| {
             site.rules[0].again[0].evidence.verified = Verified::Pending;
         }),

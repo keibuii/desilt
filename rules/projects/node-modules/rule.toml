@@ -15,6 +15,7 @@ recreated_by = "npm, pnpm, Yarn or Bun installs what the lockfile lists again"
 cost = "The project does not run until its packages are installed again, which takes a network connection. Changes made by hand in a package are gone, and so are packages that were linked (`npm link`) or installed without being saved. Code that a tool generated into a package after the install does not come back by itself. A package that its server no longer has, or that needs a login, may not install again"
 
 # One lockfile may be left over from another tool, so what is inside has to be of the same one.
+# When it could be of more than one tool, the folder is held.
 [[again]]
 command = "npm ci"
 file = "package-lock.json"
@@ -53,7 +54,8 @@ source = "https://yarnpkg.com/cli/install"
 verified = "pending"
 
 # Bun leaves nothing inside that its documentation speaks of. So its ways have no mark, and count
-# only when none of the marks above is there.
+# only when none of the marks above is there. It leaves the mark of a tool before it, so its
+# lockfile is a doubt beside that of another one.
 [[again]]
 command = "bun install --frozen-lockfile"
 file = "bun.lock"

@@ -1,9 +1,10 @@
-# Paths below a made-up home, with one project for each way to install. In `half-moved-shop`
-# somebody tried Bun, but what is there is still of Yarn.
+# Paths below a made-up home, with one project for each way to install.
 #
 # What stays: `letters` and `copied-shop` have no `package.json`. In the ones called `moved` the
-# lockfiles are of other tools than the one that installed what is there. The lockfile of
-# `npm-shop` does not speak for the package inside it.
+# lockfiles are of other tools than the one that installed what is there. The ones called
+# `half-moved` have the lockfiles of two tools, and nothing shows which of them installed last:
+# Bun and pnpm leave the mark of the tool before them. The lockfile of `npm-shop` does not speak
+# for the package inside it.
 must_go = [
     "code/npm-shop/node_modules/.package-lock.json",
     "code/npm-shop/node_modules/left-pad/index.js",
@@ -17,8 +18,6 @@ must_go = [
     "code/yarn-shop/node_modules/left-pad/index.js",
     "code/bun-shop/node_modules/left-pad/index.js",
     "code/old-bun-shop/node_modules/left-pad/index.js",
-    "code/half-moved-shop/node_modules/.yarn-integrity",
-    "code/half-moved-shop/node_modules/left-pad/index.js",
 ]
 must_stay = [
     "code/npm-shop/package.json",
@@ -41,6 +40,13 @@ must_stay = [
     "code/half-moved-shop/package.json",
     "code/half-moved-shop/yarn.lock",
     "code/half-moved-shop/bun.lock",
+    "code/half-moved-shop/node_modules/.yarn-integrity",
+    "code/half-moved-shop/node_modules/left-pad/index.js",
+    "code/half-moved-library/package.json",
+    "code/half-moved-library/package-lock.json",
+    "code/half-moved-library/pnpm-lock.yaml",
+    "code/half-moved-library/node_modules/.package-lock.json",
+    "code/half-moved-library/node_modules/.modules.yaml",
     "code/moved-from-yarn/package.json",
     "code/moved-from-yarn/package-lock.json",
     "code/moved-from-yarn/npm-shrinkwrap.json",
@@ -69,4 +75,3 @@ yarn-one-shop = "yarn install --frozen-lockfile"
 yarn-shop = "yarn install --immutable"
 bun-shop = "bun install --frozen-lockfile"
 old-bun-shop = "bun install --frozen-lockfile"
-half-moved-shop = "yarn install --frozen-lockfile"

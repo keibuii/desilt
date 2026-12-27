@@ -147,6 +147,7 @@ fn reason(hold: &Hold) -> String {
         Hold::Foreign(name) => format!("foreign_entry: {name}"),
         Hold::NoRecord => "no_record".to_owned(),
         Hold::OtherRecord => "record_of_another_tool".to_owned(),
+        Hold::SeveralRecords => "records_of_several_tools".to_owned(),
         Hold::SeenByGit => "seen_by_git".to_owned(),
         Hold::GitUnknown(error) => format!("git_unknown: {error}"),
         Hold::ProjectInUse => "project_in_use".to_owned(),
@@ -322,7 +323,7 @@ mod tests {
     }
 
     /// The holds that only a build folder in a project has.
-    fn of_a_build_folder() -> [(Hold, &'static str); 8] {
+    fn of_a_build_folder() -> [(Hold, &'static str); 9] {
         [
             (Hold::Refused(Refusal::InACache), "refused: in_a_cache"),
             (Hold::NoMark, "no_mark"),
@@ -332,6 +333,7 @@ mod tests {
             ),
             (Hold::NoRecord, "no_record"),
             (Hold::OtherRecord, "record_of_another_tool"),
+            (Hold::SeveralRecords, "records_of_several_tools"),
             (Hold::SeenByGit, "seen_by_git"),
             (
                 Hold::GitUnknown(PortError::Denied),

@@ -38,6 +38,9 @@ pub enum Hold {
     /// Something beside a build folder does, but nothing inside shows that the tool which wrote
     /// it also filled the folder.
     OtherRecord,
+    /// What is beside a build folder is of more than one tool, and any of these could have filled
+    /// it. So the command of one may be the wrong one.
+    SeveralRecords,
     /// Git tracks something in a build folder, or does not ignore all of it.
     SeenByGit,
     /// Git could not say whether it sees something in a build folder.
@@ -373,12 +376,13 @@ fn precedence(hold: &Hold) -> u8 {
         Hold::Foreign(_) => 7,
         Hold::NoRecord => 8,
         Hold::OtherRecord => 9,
-        Hold::NotVerified => 10,
-        Hold::GitUnknown(_) => 11,
-        Hold::SeenByGit => 12,
-        Hold::AppRunning => 13,
-        Hold::InUse => 14,
-        Hold::ProjectInUse => 15,
+        Hold::SeveralRecords => 10,
+        Hold::NotVerified => 11,
+        Hold::GitUnknown(_) => 12,
+        Hold::SeenByGit => 13,
+        Hold::AppRunning => 14,
+        Hold::InUse => 15,
+        Hold::ProjectInUse => 16,
     }
 }
 

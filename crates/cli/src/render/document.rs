@@ -161,6 +161,7 @@ fn reason(hold: &Hold) -> &'static str {
         Hold::Foreign(_) => "foreign_entry",
         Hold::NoRecord => "no_record",
         Hold::OtherRecord => "record_of_another_tool",
+        Hold::SeveralRecords => "records_of_several_tools",
         Hold::SeenByGit => "seen_by_git",
         Hold::GitUnknown(_) => "git_unknown",
         Hold::ProjectInUse => "project_in_use",
@@ -384,6 +385,11 @@ verified = "pending"
                 Hold::OtherRecord,
                 "skipped: nothing in it shows that the tool of the lockfile beside it installed it",
                 "record_of_another_tool",
+            ),
+            (
+                Hold::SeveralRecords,
+                "skipped: the files beside it are of more than one tool, and any of these could have installed it",
+                "records_of_several_tools",
             ),
         ]
     }
