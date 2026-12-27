@@ -1,9 +1,14 @@
-//! Every rule in `rules/macos`, against its `fixture.toml`, on a home in a temporary folder.
+//! Every rule against its `fixture.toml`, on a home in a temporary folder. Those of
+//! `rules/projects` are in a module of their own, and what follows is about `rules/macos`.
 //!
 //! A fixture lists paths below home: `must_go` is what the rule may remove and `must_stay` what
 //! it may not. A rule that asks a tool also says which folder the fake tool `reports`.
 
 #![cfg(target_os = "macos")]
+
+#[cfg(test)]
+#[path = "rules/projects.rs"]
+mod projects;
 
 #[cfg(test)]
 mod tests {
@@ -19,7 +24,7 @@ mod tests {
     use tempfile::TempDir;
 
     /// Nothing runs, whatever the Mac is doing.
-    struct Idle;
+    pub(super) struct Idle;
 
     impl RunningApps for Idle {
         fn any_running(&self, _: &[String]) -> Result<bool, PortError> {
@@ -36,10 +41,16 @@ mod tests {
     }
 
     /// What one rule's fixture says.
-    struct Fixture {
-        must_go: Vec<String>,
-        must_stay: Vec<String>,
-        reports: Option<String>,
+    pub(super) struct Fixture {
+        pub(super) must_go: Vec<String>,
+        pub(super) must_stay: Vec<String>,
+        pub(super) reports: Option<String>,
+    }
+
+    impl Fixture {
+        pub(super) fn paths(&self) -> impl Iterator<Item = &String> {
+            self.must_go.iter().chain(&self.must_stay)
+        }
     }
 
     fn rules_folder() -> PathBuf {
@@ -71,7 +82,7 @@ mod tests {
         (rule, fixture)
     }
 
-    fn parse_fixture(name: &str, text: &str) -> Fixture {
+    pub(super) fn parse_fixture(name: &str, text: &str) -> Fixture {
         let mut table: toml::Table = toml::from_str(text).unwrap();
         let mut paths = |key: &str| {
             let value = table.remove(key);
@@ -119,7 +130,7 @@ mod tests {
 
         /// The files are empty, so that one with a name a precheck reads is valid for it.
         fn add(&self, fixture: &Fixture) {
-            for below in fixture.must_go.iter().chain(&fixture.must_stay) {
+            for below in fixture.paths() {
                 let path = self.home.join(below);
                 fs::create_dir_all(path.parent().unwrap()).unwrap();
                 fs::write(path, "").unwrap();

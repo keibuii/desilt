@@ -50,6 +50,8 @@ pub fn find_project<'r>(rules: &'r [ProjectRule], id: &str) -> Option<&'r Projec
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
+
     use super::*;
 
     #[test]
@@ -97,24 +99,45 @@ mod tests {
         }
     }
 
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Fixture {
-        must_go: Vec<String>,
-        must_stay: Vec<String>,
+    // One tool's `target` is another's too, and whoever is asked first must see what is not its
+    // own.
+    #[test]
+    fn project_rules_that_share_a_folder_name_know_what_belongs_in_it() {
+        let rules = embedded_projects();
+
+        for (at, one) in rules.iter().enumerate() {
+            let shares = |other: &&ProjectRule| {
+                let names = &other.folder.names;
+                names.iter().any(|name| one.folder.names.contains(name))
+            };
+            for other in rules[at + 1..].iter().filter(shares) {
+                let both = one.folder.known.is_some() && other.folder.known.is_some();
+                assert!(both, "{} and {}", one.id.0, other.id.0);
+            }
+        }
     }
 
+    // The last name is there for a pattern that takes every name.
     #[test]
-    fn the_cargo_target_fixture_names_paths_below_home() {
-        let text = include_str!("../../../rules/projects/cargo-target/fixture.toml");
+    fn no_project_rule_knows_a_name_that_people_give_to_their_own_folders() {
+        let own = [
+            "src",
+            "share",
+            "etc",
+            "man",
+            "out",
+            "samples",
+            "made-up_name.1",
+        ];
 
-        let fixture: Fixture = toml::from_str(text).unwrap();
-
-        assert!(!fixture.must_go.is_empty() && !fixture.must_stay.is_empty());
-        for path in fixture.must_go.iter().chain(&fixture.must_stay) {
-            let mut levels = path.split('/');
-            let is_below = levels.all(|level| !matches!(level, "" | "." | ".." | "~"));
-            assert!(is_below, "{path}");
+        for rule in embedded_projects() {
+            let known = rule.folder.known.iter();
+            let signs = known.flat_map(|known| known.entries.iter().chain(&known.folders_with));
+            for sign in signs {
+                let is_taken = |name: &&str| level_matches(&sign.pattern, OsStr::new(name));
+                let taken = own.iter().copied().find(is_taken);
+                assert_eq!(taken, None, "{}: {sign:?}", rule.id.0);
+            }
         }
     }
 }

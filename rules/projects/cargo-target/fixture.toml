@@ -1,7 +1,18 @@
 # Paths below a made-up home. `code/archery/target` is only called that: Cargo did not make it.
+# `bench-fast` is a profile of the project's own, and the last one is for another platform.
 must_go = [
     "code/engine/target/CACHEDIR.TAG",
+    "code/engine/target/.rustc_info.json",
+    "code/engine/target/.rustdoc_fingerprint.json",
+    "code/engine/target/.future-incompat-report.json",
     "code/engine/target/debug/engine",
+    "code/engine/target/release/engine",
+    "code/engine/target/doc/engine/index.html",
+    "code/engine/target/package/engine-0.1.0.crate",
+    "code/engine/target/tmp/scratch",
+    "code/engine/target/cargo-timings/cargo-timing.html",
+    "code/engine/target/bench-fast/.cargo-lock",
+    "code/engine/target/x86_64-apple-darwin/CACHEDIR.TAG",
 ]
 must_stay = [
     "code/engine/Cargo.toml",
