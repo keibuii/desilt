@@ -53,7 +53,8 @@ pub enum Ask {
     /// How much is its own. In a folder of many small files this takes longer than all the rest.
     PrivateSize,
     /// Whether it may share any. One that shares none is taken to have all of its own, which is
-    /// true on a volume without snapshots.
+    /// true on a volume without snapshots. The private size says the same once the data is on
+    /// the disk, and may be zero before.
     WhetherShared,
 }
 
@@ -569,6 +570,7 @@ mod tests {
         fs::create_dir(file("folder")).unwrap();
         fs::write(file("folder/inside"), "x").unwrap();
         clone_folder(&file("folder"), &file("folder-copy"));
+        wait_for_the_disk(temp.path());
 
         let asked = read_asking(temp.path(), Ask::PrivateSize);
         let told = read_asking(temp.path(), Ask::WhetherShared);
@@ -588,6 +590,16 @@ mod tests {
         for folder in ["folder", "folder-copy"] {
             let inside = read_asking(&file(folder), Ask::WhetherShared);
             assert!(inside[0].needs_private_size, "{folder}");
+        }
+    }
+
+    /// Until its data is on the disk, a file may have a private size of zero.
+    fn wait_for_the_disk(folder: &Path) {
+        for entry in fs::read_dir(folder).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_file() {
+                File::open(entry.path()).unwrap().sync_all().unwrap();
+            }
         }
     }
 

@@ -493,8 +493,12 @@ mod tests {
             let plain = fixture.file(&format!("{number}/plain/file"));
             let copy = fixture.folder(&format!("{number}/clones")).join("copy");
             fs::copy(&plain, &copy).unwrap();
-            fixture.file(&format!("{number}/clones/beside"));
-            fixture.file(&format!("{number}/later/file"));
+            let beside = fixture.file(&format!("{number}/clones/beside"));
+            let later = fixture.file(&format!("{number}/later/file"));
+            // Until its data is on the disk, a file may have a private size of zero.
+            for file in [plain, copy, beside, later] {
+                File::open(file).unwrap().sync_all().unwrap();
+            }
         }
         let device = fs::metadata(&fixture.cache).unwrap().dev();
         let read_all = |private_sizes: AskedFor| {
