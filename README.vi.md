@@ -148,7 +148,7 @@ Không có code nào trong dự án của bạn được chạy. Chương trình
 | Thư mục build của Maven | `maven-target` | `target` | Lần build sau lâu hơn. Báo cáo của các lần chạy test trước không quay lại |
 | Thư mục build của Next.js | `next-build` | `.next` | Phải build lại ứng dụng. Trang và dữ liệu mà nó tự lưu trong lúc chạy không quay lại như cũ |
 | Gói đã cài của dự án | `node-modules` | `node_modules` | Phải cài lại các gói. Chỗ bạn sửa tay trong gói, và gói được nối vào hoặc cài mà không ghi lại, sẽ mất. Code mà một công cụ sinh thêm vào trong gói không tự quay lại. Gói đã bị gỡ khỏi máy chủ, hoặc cần đăng nhập, có thể không cài lại được |
-| Môi trường Python | `python-venv` | `.venv`, `venv` | Phải cài lại các gói. Gói bạn tự cài thêm mà không file nào ghi lại sẽ mất. Gói đã bị gỡ khỏi máy chủ, hoặc cần đăng nhập, có thể không cài lại được. `requirements.txt` có thể không ghi phiên bản, nên bản cài có thể khác. `uv sync` và `poetry install` không cài các phần tuỳ chọn (extras) của dự án. Môi trường mới có thể dùng phiên bản Python khác |
+| Môi trường Python | `python-venv` | `.venv`, `venv` | Phải cài lại các gói. Gói bạn tự cài thêm mà không file nào ghi lại sẽ mất. Gói đã bị gỡ khỏi máy chủ, hoặc cần đăng nhập, có thể không cài lại được. `requirements.txt` có thể không ghi phiên bản, nên bản cài có thể khác. `uv sync` và `poetry install` không cài các phần tuỳ chọn (extras) và các nhóm gói tuỳ chọn của dự án, và `uv sync` còn bỏ qua các thành viên khác của một workspace. Môi trường mới có thể dùng phiên bản Python khác |
 | Thư mục build của sbt | `sbt-target` | `target` | Lần build sau lâu hơn. Báo cáo của các lần chạy test trước và lịch sử gõ lệnh không quay lại |
 
 Với thư mục build, những điều chưa làm được:
