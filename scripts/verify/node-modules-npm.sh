@@ -51,7 +51,7 @@ is_held_after_deno() {
 }
 
 NPM=$(npm --version)
-begin_way "npm $NPM" package-lock.json .package-lock.json
+begin_way "npm $NPM" file=package-lock.json mark=.package-lock.json
 FIRST=$TRIAL
 
 say "make a project with two packages"
@@ -99,7 +99,7 @@ git add .
 git commit --quiet --message "another lockfile"
 is_held_in "$APP" not_verified
 
-begin_way "npm $NPM" npm-shrinkwrap.json .package-lock.json
+begin_way "npm $NPM" file=npm-shrinkwrap.json mark=.package-lock.json
 is_held_in "$COPY" not_verified
 is_removed_and_made_again
 is_held_by_git

@@ -18,7 +18,7 @@ yarn set version stable
 cat .yarnrc.yml
 YARN=$(version_in "$(yarn --version)")
 [[ $YARN != 1.* ]] || fail "this is Yarn $YARN"
-begin_way "Yarn $YARN" yarn.lock .yarn-state.yml
+begin_way "Yarn $YARN" file=yarn.lock mark=.yarn-state.yml
 cd "$APP"
 yarn install
 works

@@ -7,6 +7,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 1
 #   RULE   the id of the rule
 #   CACHE  the build folders in APP that have to go, each written out
 #   works  a function that proves that what was built works, without building anything
+# One of installed packages also sets:
+#   STORE  what its tool keeps for all projects, and what the packages lead to outside of theirs
 CODE=$WORK/code
 # The project that is cleaned, in a repository of its own.
 APP=$CODE/app
@@ -25,6 +27,47 @@ begin_rule() {
   ways=$(grep -c '^\[\[again\]\]' "$ROOT/rules/projects/$RULE/rule.toml")
   [ "$ways" = 1 ] || fail "$RULE knows $ways ways to make a folder again, and one is tried"
   begin "$1" "$RULE"
+}
+
+# begin_way <tool and version> <key>=<value>...: unlocks one way of RULE, and builds the program.
+begin_way() {
+  note_trial "$1"
+  unlock_way "$RULE" "${@:2}"
+  prepare
+}
+
+# unlock_way <rule> <key>=<value>...: unlocks the one way of the rule that has exactly these of
+# `file`, `folder` and `mark`. Every other way of it is pending afterwards, whatever it was, so
+# that none of them can stand in.
+unlock_way() {
+  local known=$ROOT/rules/projects/$1/rule.toml
+  mkdir -p "$WORK"
+  awk -v wanted="${*:2}" -v trial="$TRIAL" '
+    BEGIN {
+      value["file"] = value["folder"] = value["mark"] = ""
+      count = split(wanted, pairs, " ")
+      for (at = 1; at <= count; at++) {
+        cut = index(pairs[at], "=")
+        value[substr(pairs[at], 1, cut - 1)] = substr(pairs[at], cut + 1)
+      }
+    }
+    function flush(  one, key, line) {
+      one = index(way, "[[again]]\n") == 1
+      for (key in value) {
+        line = "\n" key " = " (value[key] == "" ? "" : "\"" value[key] "\"\n")
+        if ((index(way, line) > 0) != (value[key] != "")) one = 0
+      }
+      sub(/\nverified = "[^"]*"\n/, "\nverified = \"" (one ? trial : "pending") "\"\n", way)
+      printf "%s", way
+      found += one
+      way = ""
+    }
+    /^\[\[again\]\]$/ { flush() }
+    { way = way $0 "\n" }
+    END { flush(); exit found != 1 }' "$known" > "$WORK/rule.toml" ||
+    fail "not one way of $*"
+  cp "$WORK/rule.toml" "$known"
+  grep -E '^(command|file|folder|mark|verified) = ' "$known"
 }
 
 # keep_in_git <pattern>...: puts APP into a repository that ignores these.
@@ -231,6 +274,90 @@ made_again() {
   is_offered_in "$APP"
 }
 
+# is_removed_and_made_again [little]: all that a trial proves of a way in APP.
+is_removed_and_made_again() {
+  through_the_trash
+  echo "SIZES of ${CACHE[0]#"$CODE/"}: promised $PROMISED, du $(taken)"
+  leaves_the_store for_good "${1:-enough}"
+  made_again
+}
+
+# leaves_the_store <command>...: proves that STORE is the same after it.
+leaves_the_store() {
+  fingerprint "${STORE[@]}" > "$WORK/store.before"
+  "$@"
+  fingerprint "${STORE[@]}" > "$WORK/store.after"
+  same "$WORK/store.before" "$WORK/store.after" "what lies outside of all projects (${STORE[*]})"
+}
+
+# What the folders take by themselves, as if they shared nothing.
+taken() {
+  local kilobytes
+  kilobytes=$(du -skc "${CACHE[@]}" | tail -1 | cut -f 1) || return
+  echo $((kilobytes * 1024))
+}
+
+# For for_good, where the tool clones each file from its store. Removing the clone gives next to
+# nothing back, however large it looks, and desilt has to say so. How much became free is too coarse
+# to show that it was no more, so the file system is asked what each file has for itself.
+promises_little() {
+  local taken private
+  taken=$(taken)
+  private=$(private_size "${CACHE[@]}")
+  echo "the files have $private bytes for themselves, of $taken"
+  head -c 1000000 /dev/urandom > "$WORK/own"
+  [ "$(private_size "$WORK/own")" -ge 1000000 ] || fail "what a file has for itself is not read"
+  [ "$private" -lt $((TOLERANCE / 4)) ] || fail "$private bytes would come back"
+  [ "$taken" -gt $((5 * TOLERANCE)) ] || fail "$taken bytes are too few to prove anything"
+  [ "$PROMISED" -lt $((TOLERANCE / 4)) ] || fail "$PROMISED bytes are promised of a shared folder"
+}
+
+# private_size <path>...: ATTR_CMNEXT_PRIVATESIZE of all files, the bytes that no clone shares.
+private_size() {
+  /usr/bin/perl -MFile::Find -we '
+    my $sum = 0;
+    find({ no_chdir => 1, wanted => sub {
+      my ($asked, $told) = (pack("S2L5", 5, 0, 0, 0, 0, 0, 8), "\0" x 12);
+      syscall(220, $_, $asked, $told, 12, 0x21) == 0 or die "$_: $!\n"; # getattrlist
+      $sum += unpack("x4q", $told);
+    } }, @ARGV);
+    print "$sum\n";' "$@"
+}
+
+# comes_back <project>: removes its build folders for good, and makes them again with what the scan
+# said.
+comes_back() {
+  is_removed "$1"
+  is_made_again "$1"
+}
+
+# is_removed <project>: removes its build folders for good, and proves that nothing else in any
+# project is gone or changed.
+is_removed() {
+  local folder
+  is_offered_in "$1"
+  all_but_folders > "$WORK/others.before"
+  "$DESILT" clean --projects "$1" --only "$RULE" --yes --permanent
+  for folder in "${FOLDERS[@]}"; do [ ! -e "$folder" ] || fail "still there: $folder"; done
+  all_but_folders > "$WORK/others.after"
+  same "$WORK/others.before" "$WORK/others.after" "everything else in all projects, and the Trash"
+}
+
+# is_made_again <project>: runs there what the scan said before the removal.
+is_made_again() {
+  say "made again with: $AGAIN"
+  cd "$1"
+  bash -c "$AGAIN"
+  is_offered_in "$1"
+}
+
+all_but_folders() {
+  local folder skip=(-false)
+  for folder in "${FOLDERS[@]}"; do skip+=(-o -path "$folder"); done
+  fingerprint "$CODE" \( "${skip[@]}" \) -prune -o
+  in_trash
+}
+
 # --- What holds a folder ---
 
 # Each of three things in the build folders of APP is enough.
@@ -240,6 +367,11 @@ is_held_for_its_content() {
 }
 
 is_held_by_git() {
+  is_held_when_committed
+  is_held_when_not_ignored
+}
+
+is_held_when_committed() {
   local folder
   cd "$APP"
   say "a file in it is committed"
@@ -250,7 +382,10 @@ is_held_by_git() {
   is_held_in "$APP" seen_by_git
   git reset --quiet HEAD~1
   is_offered_in "$APP"
+}
 
+is_held_when_not_ignored() {
+  cd "$APP"
   say "Git does not ignore it"
   mv .gitignore "$WORK/gitignore"
   is_held_in "$APP" seen_by_git
@@ -267,6 +402,15 @@ is_held_for_a_foreign_folder() {
   done
   is_held_in "$APP" foreign_entry
   for folder in "${CACHE[@]}"; do rm -r "$folder/samples"; done
+  is_offered_in "$APP"
+}
+
+# is_held_without <file>: one in the folder around a project can be of anything.
+is_held_without() {
+  say "$1 is only in the folder around the project"
+  mv "$APP/$1" "$CODE/$1"
+  is_held_in "$APP" no_record
+  mv "$CODE/$1" "$APP/$1"
   is_offered_in "$APP"
 }
 

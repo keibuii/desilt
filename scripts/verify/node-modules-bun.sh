@@ -9,7 +9,7 @@ CACHE=("$APP/node_modules")
 STORE=$HOME/.bun/install/cache
 
 install_bun
-begin_way "Bun $(version_in "$(bun --version)")" bun.lock
+begin_way "Bun $(version_in "$(bun --version)")" file=bun.lock
 
 say "make a project with two packages"
 make_project "$APP"

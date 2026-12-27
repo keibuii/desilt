@@ -10,7 +10,7 @@ CACHE=("$APP/node_modules")
 # The machine has it from Yarn's own installer.
 YARN=$(version_in "$(yarn --version)")
 [[ $YARN == 1.* ]] || fail "this is Yarn $YARN"
-begin_way "Yarn $YARN" yarn.lock .yarn-integrity
+begin_way "Yarn $YARN" file=yarn.lock mark=.yarn-integrity
 STORE=$(yarn cache dir)
 
 say "make a project with two packages"

@@ -31,7 +31,7 @@ is_held_in_a_workspace() {
 }
 
 npm install --global pnpm@12
-begin_way "pnpm $(version_in "$(pnpm --version)")" pnpm-lock.yaml .modules.yaml
+begin_way "pnpm $(version_in "$(pnpm --version)")" file=pnpm-lock.yaml mark=.modules.yaml
 STORE=$(pnpm store path)
 
 say "make a project with two packages"
@@ -71,7 +71,7 @@ comes_back "$PWD"
 works_in "$PWD"
 
 OWN=$TRIAL
-begin_way "npm $(npm --version)" package-lock.json .package-lock.json
+begin_way "npm $(npm --version)" file=package-lock.json mark=.package-lock.json
 is_held_in_a_workspace
 
 TRIAL=$OWN passed "$RULE pnpm-lock.yaml"

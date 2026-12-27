@@ -104,7 +104,7 @@ made_by_somebody() {
 in_a_monorepo() {
   local root=$CODE/monorepo
   say "a monorepo"
-  unlock_way package-lock.json .package-lock.json
+  unlock_way node-modules file=package-lock.json mark=.package-lock.json
   prepare
   make_site "$root/apps/shop"
   cd "$root"

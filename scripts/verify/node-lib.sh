@@ -4,40 +4,9 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 1
 source "$ROOT/scripts/verify/projects-lib.sh"
 
-# A trial of `node_modules` also sets STORE, where its tool keeps the packages of all projects.
-
 # These tools do other things when they see that they run for a service, such as to refuse a
 # lockfile that has to change. Here they run as on somebody's Mac. lib.sh has looked at both.
 unset CI GITHUB_ACTIONS
-
-# begin_way <tool and version> <lockfile> [mark]: unlocks the one way of `node-modules` that has
-# both, or no mark, and builds the program.
-begin_way() {
-  note_trial "$1"
-  unlock_way "${@:2}"
-  prepare
-}
-
-# Every other way is pending afterwards, whatever it was, so that none of them can stand in.
-unlock_way() {
-  local rule=$ROOT/rules/projects/node-modules/rule.toml
-  mkdir -p "$WORK"
-  awk -v file="$1" -v mark="${2:-}" -v trial="$TRIAL" '
-    function flush(  one) {
-      one = index(way, "\nfile = \"" file "\"\n") &&
-        (mark == "" ? !index(way, "\nmark = ") : index(way, "\nmark = \"" mark "\"\n"))
-      sub(/\nverified = "[^"]*"\n/, "\nverified = \"" (one ? trial : "pending") "\"\n", way)
-      printf "%s", way
-      found += one ? 1 : 0
-      way = ""
-    }
-    /^\[\[again\]\]$/ { flush() }
-    { way = way $0 "\n" }
-    END { flush(); exit found != 1 }' "$rule" > "$WORK/rule.toml" ||
-    fail "not one way for $*"
-  cp "$WORK/rule.toml" "$rule"
-  grep -E '^(command|file|mark|verified) = ' "$rule"
-}
 
 # --- Projects ---
 
@@ -91,86 +60,7 @@ packages_work_in() {
   [ "$(node "$1/apps/shop/index.js")" = "2.0.0 6.3.1 5.7.2" ] || fail "the packages do not work"
 }
 
-# --- The removal ---
-
-# is_removed_and_made_again [little]: all that a trial proves of a way in APP.
-is_removed_and_made_again() {
-  through_the_trash
-  echo "SIZES of ${CACHE[0]#"$CODE/"}: promised $PROMISED, du $(taken)"
-  fingerprint "$STORE" > "$WORK/store.before"
-  for_good "${1:-enough}"
-  fingerprint "$STORE" > "$WORK/store.after"
-  same "$WORK/store.before" "$WORK/store.after" "what the tool keeps for all projects"
-  made_again
-}
-
-# What the folders take by themselves, as if they shared nothing.
-taken() {
-  local kilobytes
-  kilobytes=$(du -skc "${CACHE[@]}" | tail -1 | cut -f 1) || return
-  echo $((kilobytes * 1024))
-}
-
-# For for_good, where the tool clones each file from its store. Removing the clone gives next to
-# nothing back, however large it looks, and desilt has to say so. How much became free is too coarse
-# to show that it was no more, so the file system is asked what each file has for itself.
-promises_little() {
-  local taken private
-  taken=$(taken)
-  private=$(private_size "${CACHE[@]}")
-  echo "the files have $private bytes for themselves, of $taken"
-  head -c 1000000 /dev/urandom > "$WORK/own"
-  [ "$(private_size "$WORK/own")" -ge 1000000 ] || fail "what a file has for itself is not read"
-  [ "$private" -lt $((TOLERANCE / 4)) ] || fail "$private bytes would come back"
-  [ "$taken" -gt $((5 * TOLERANCE)) ] || fail "$taken bytes are too few to prove anything"
-  [ "$PROMISED" -lt $((TOLERANCE / 4)) ] || fail "$PROMISED bytes are promised of a shared folder"
-}
-
-# private_size <path>...: ATTR_CMNEXT_PRIVATESIZE of all files, the bytes that no clone shares.
-private_size() {
-  /usr/bin/perl -MFile::Find -we '
-    my $sum = 0;
-    find({ no_chdir => 1, wanted => sub {
-      my ($asked, $told) = (pack("S2L5", 5, 0, 0, 0, 0, 0, 8), "\0" x 12);
-      syscall(220, $_, $asked, $told, 12, 0x21) == 0 or die "$_: $!\n"; # getattrlist
-      $sum += unpack("x4q", $told);
-    } }, @ARGV);
-    print "$sum\n";' "$@"
-}
-
-# comes_back <project>: removes its build folders for good, proves that nothing else in any project
-# is gone or changed, and makes them again with what the scan said.
-comes_back() {
-  local folder
-  is_offered_in "$1"
-  all_but_folders > "$WORK/others.before"
-  "$DESILT" clean --projects "$1" --only "$RULE" --yes --permanent
-  for folder in "${FOLDERS[@]}"; do [ ! -e "$folder" ] || fail "still there: $folder"; done
-  all_but_folders > "$WORK/others.after"
-  same "$WORK/others.before" "$WORK/others.after" "everything else in all projects, and the Trash"
-  say "made again with: $AGAIN"
-  cd "$1"
-  bash -c "$AGAIN"
-  is_offered_in "$1"
-}
-
-all_but_folders() {
-  local folder skip=(-false)
-  for folder in "${FOLDERS[@]}"; do skip+=(-o -path "$folder"); done
-  fingerprint "$CODE" \( "${skip[@]}" \) -prune -o
-  in_trash
-}
-
 # --- What holds a folder ---
-
-# is_held_without <lockfile>: one in the folder around a project can be of anything.
-is_held_without() {
-  say "$1 is only in the folder around the project"
-  mv "$APP/$1" "$CODE/$1"
-  is_held_in "$APP" no_record
-  mv "$CODE/$1" "$APP/$1"
-  is_offered_in "$APP"
-}
 
 # is_held_after_a_switch <first tool> <its lockfile> <second tool>: the second one leaves the mark
 # of the first where it is, so nothing shows which of them installed what is there. Ends in that
