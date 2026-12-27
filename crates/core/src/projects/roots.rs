@@ -10,19 +10,19 @@ use crate::rule::{FolderSigns, ProjectRule};
 
 /// Everything found in the project roots of `policy`, which have to have passed
 /// [`check_project_root`](crate::guard::check_project_root). The error names the first one that
-/// cannot be searched. All of them are looked at before the first search, which can take long.
+/// cannot be searched. All of them are looked at before the first search, which can take long,
+/// also one that lies in another: it was named, so it gets an answer of its own.
 pub(super) fn search(
     rules: &[ProjectRule],
     policy: &Policy,
     read: &ReadPorts<'_>,
 ) -> Result<FoundFolders, (PathBuf, RootProblem)> {
     let signs: Vec<FolderSigns> = rules.iter().map(|rule| rule.folder.clone()).collect();
-    let roots = outermost(&policy.project_roots);
-    for &root in &roots {
-        check(rules, root, policy, read).map_err(|problem| (root.to_owned(), problem))?;
+    for root in &policy.project_roots {
+        check(rules, root, policy, read).map_err(|problem| (root.clone(), problem))?;
     }
     let mut total = FoundFolders::default();
-    for root in roots {
+    for root in outermost(&policy.project_roots) {
         let found = read.projects.find(root, &signs);
         let found = found.map_err(|error| (root.to_owned(), RootProblem::Unreadable(error)))?;
         total.folders.extend(found.folders);

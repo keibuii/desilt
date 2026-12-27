@@ -556,17 +556,22 @@ Next: desilt clean --projects ~/code/shop --projects ~/code/engine
             ("link", "permission denied"),
         ]
         .map(|(typed, reason)| {
-            let [more, typed_path] = ["more", typed].map(|path| below(&fake, path));
-            let named = ["scan", "--projects", &more, "--projects", &typed_path];
             let expected = format!("desilt: cannot look in `~/{typed}`: {reason}\n");
-            (fake.output(&named), expected)
+            // Beside another folder, and in one that is named as well.
+            let outputs = ["more", "code"].map(|other| {
+                let [other, typed] = [other, typed].map(|path| below(&fake, path));
+                fake.output(&["scan", "--projects", &other, "--projects", &typed])
+            });
+            (outputs, expected)
         });
         fs::set_permissions(&closed, Permissions::from_mode(0o755)).unwrap();
 
-        for (output, expected) in told {
-            assert_eq!(text(&output.stderr), expected);
-            assert_eq!(text(&output.stdout), LOOKING);
-            assert_eq!(output.status.code(), Some(2));
+        for (outputs, expected) in told {
+            for output in outputs {
+                assert_eq!(text(&output.stderr), expected);
+                assert_eq!(text(&output.stdout), LOOKING);
+                assert_eq!(output.status.code(), Some(2));
+            }
         }
     }
 

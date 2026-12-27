@@ -828,6 +828,29 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
         }
     }
 
+    // Only the outer one is searched, and the other was named all the same.
+    #[test]
+    fn looks_at_a_named_folder_that_lies_in_another_named_one() {
+        for (inner, problem) in [
+            ("/Users/u/code/app/build", RootProblem::InBuildFolder),
+            (
+                "/Users/u/code/closed",
+                RootProblem::Unreadable(PortError::Denied),
+            ),
+        ] {
+            for roots in [[inner, ROOT], [ROOT, inner]] {
+                let mut site = Site::ready();
+                name_roots(&mut site, &roots);
+                site.cannot_list(Path::new("/Users/u/code/closed"), PortError::Denied);
+
+                let error = site.survey().unwrap_err();
+
+                assert_eq!(error, (PathBuf::from(inner), problem.clone()), "{roots:?}");
+                assert!(searched(&site).is_empty(), "{roots:?}");
+            }
+        }
+    }
+
     // Nothing is prepared for the folder around home, so a look there would panic.
     #[test]
     fn does_not_look_at_home_or_above_for_a_build_folder() {
