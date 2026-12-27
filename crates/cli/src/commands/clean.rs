@@ -95,9 +95,14 @@ fn until_yes(
 
 /// Refuses, before the scan, arguments that cannot work.
 fn check(args: &CleanArgs, app: &App, interactive: bool) -> Result<(), AppError> {
+    // Going on would clean caches, which is not what was asked for.
+    if !args.projects.is_empty() {
+        return Err(AppError::Usage(render::cannot_clean_projects()));
+    }
     let mut named = args.only.iter();
     if let Some(unknown) = named.find(|id| rule::find(&app.rules, id).is_none()) {
-        return Err(AppError::Usage(render::unknown_rule(unknown, &app.rules)));
+        let known = app.rules.iter().map(|rule| &rule.id);
+        return Err(AppError::Usage(render::unknown_rule(unknown, known)));
     }
     if !interactive && !args.yes && !args.dry_run {
         return Err(AppError::Usage(render::needs_a_terminal()));

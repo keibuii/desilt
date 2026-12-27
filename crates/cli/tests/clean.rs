@@ -19,11 +19,10 @@ mod tests {
     use clap::Parser;
     use desilt::args::Args;
     use desilt::prompt::{Entry, Prompt};
-    use desilt::{App, AppError, Console, render};
+    use desilt::{AppError, Console, render};
     use desilt_core::rule::{self, Rule, Verified};
-    use desilt_platform::MacPlatform;
 
-    use crate::common::{Fake, Idle, npm_rule, parsed, pnpm_rule, snapshot, text, trash_rule};
+    use crate::common::{Fake, npm_rule, parsed, pnpm_rule, snapshot, text, trash_rule};
 
     type Answer<T> = io::Result<Option<T>>;
     type Choose<'a> = Box<dyn FnMut(&[Entry]) -> Answer<Vec<usize>> + 'a>;
@@ -146,11 +145,7 @@ mod tests {
         let harmless = ["--permanent", "--dry-run"];
         let is_harmless = arguments.iter().any(|a| harmless.contains(a));
         assert!(is_harmless, "a test may not move files to the Trash");
-        let platform = MacPlatform::new(&fake.home, fake.bin.clone().into_os_string());
-        let app = App {
-            rules,
-            platform: platform.unwrap().with_apps(Box::new(Idle)),
-        };
+        let app = fake.app(rules, Vec::new());
         let args = Args::parse_from([&["desilt", "clean"], arguments].concat());
         let mut console = Console {
             out: &mut screen,

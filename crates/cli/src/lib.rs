@@ -11,7 +11,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use desilt_core::ports::PortError;
-use desilt_core::rule::Rule;
+use desilt_core::rule::{ProjectRule, Rule};
 use desilt_platform::MacPlatform;
 
 use crate::args::{Args, Command, ScanArgs};
@@ -21,6 +21,8 @@ use crate::prompt::Prompt;
 /// What every command works with.
 pub struct App {
     pub rules: Vec<Rule>,
+    /// The rules about build folders, which are looked for only in folders that the user names.
+    pub project_rules: Vec<ProjectRule>,
     pub platform: MacPlatform,
 }
 

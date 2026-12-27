@@ -12,7 +12,7 @@ use desilt_core::rule::{OwnerCommand, Tier};
 use desilt_core::survey::{Hold, Item, Survey, Target};
 use desilt_core::usage::{Bytes, Usage};
 
-use super::{Layout, hold_message, printable, size_of};
+use super::{Held, Layout, hold_message, printable, size_of};
 
 /// What the lines of a plan are written from.
 pub struct PlanView<'a> {
@@ -139,7 +139,7 @@ pub fn about_named(
             continue;
         };
         if let Some(hold) = &item.hold {
-            let why = hold_message(hold, item, layout.rules);
+            let why = hold_message(hold, &Held::Cache(item, layout.rules));
             writeln!(out, "Left alone: {name}: {why}")?;
             any_held = true;
         }
@@ -331,7 +331,7 @@ fn not_done(
             format!("skipped: {} is not installed", printable(tool))
         }
         Status::Skipped(hold) => match item {
-            Some(item) => hold_message(hold, item, layout.rules),
+            Some(item) => hold_message(hold, &Held::Cache(item, layout.rules)),
             None => "skipped".to_owned(),
         },
         Status::Failed(error) => failure(error),

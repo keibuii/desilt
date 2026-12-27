@@ -1,5 +1,7 @@
 //! The command line.
 
+use std::path::PathBuf;
+
 /// Finds caches on this Mac and removes the ones you choose.
 #[derive(Debug, clap::Parser)]
 #[command(name = desilt_core::APP_NAME, version)]
@@ -27,6 +29,9 @@ pub struct ScanArgs {
     /// Also show the size of Downloads and Trash, which macOS may ask you to allow
     #[arg(long)]
     pub personal: bool,
+    /// Look for build folders below this folder instead of caches. Can be given more than once
+    #[arg(long, value_name = "FOLDER", conflicts_with = "personal")]
+    pub projects: Vec<PathBuf>,
 }
 
 #[derive(Debug, clap::Args)]
@@ -43,6 +48,9 @@ pub struct CleanArgs {
     /// Delete instead of moving to the Trash. This cannot be undone
     #[arg(long)]
     pub permanent: bool,
+    /// Look for build folders below this folder instead of caches. Can be given more than once
+    #[arg(long, value_name = "FOLDER")]
+    pub projects: Vec<PathBuf>,
 }
 
 #[derive(Debug, clap::Args)]

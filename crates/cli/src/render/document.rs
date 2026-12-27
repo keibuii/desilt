@@ -1,13 +1,15 @@
 //! The whole scan as JSON, for a program to read.
 
 use std::io::{self, Write};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use desilt_core::ports::PortError;
+use desilt_core::projects::{BuildFolder, ProjectSurvey, Repository};
 use desilt_core::rule::Tier;
 use desilt_core::survey::{Hold, Item, Survey, Unrecognized};
 use serde_json::{Value, json};
 
-use super::{Layout, hold_message, size_of, steers};
+use super::{Held, Layout, hold_message, size_of, steers};
 use crate::commands::scan::PersonalFolder;
 
 /// The whole scan as one JSON document. Sizes are in bytes and paths are whole.
@@ -27,7 +29,27 @@ pub fn json(
     if let Some(personal) = personal {
         document["personal"] = personal.iter().map(json_personal).collect();
     }
-    let text = serde_json::to_string_pretty(&document)?;
+    write(out, &document)
+}
+
+/// Every build folder that a search has found, as one JSON document of the same kind.
+pub fn json_projects(
+    out: &mut dyn Write,
+    found: &ProjectSurvey,
+    snapshots: bool,
+) -> io::Result<()> {
+    let folders = found.folders.iter();
+    let folders = folders.map(|folder| json_build_folder(folder, snapshots));
+    let document = json!({
+        "has_snapshots": snapshots,
+        "projects": folders.collect::<Vec<_>>(),
+        "unreadable_folders": found.unreadable,
+    });
+    write(out, &document)
+}
+
+fn write(out: &mut dyn Write, document: &Value) -> io::Result<()> {
+    let text = serde_json::to_string_pretty(document)?;
     writeln!(out, "{}", escaped(&text))
 }
 
@@ -45,10 +67,7 @@ fn escaped(document: &str) -> String {
 fn json_item(item: &Item, layout: &Layout<'_>) -> Value {
     let size = size_of(item);
     let likely = size.filter(|_| !layout.snapshots);
-    let hold = item.hold.as_ref().map(|hold| {
-        let message = hold_message(hold, item, layout.rules);
-        json!({ "reason": reason(hold), "message": message })
-    });
+    let hold = json_hold(item.hold.as_ref(), &Held::Cache(item, layout.rules));
     let paths = item.targets.iter();
     let paths = paths.map(|target| target.path.as_path().to_string_lossy());
     json!({
@@ -61,6 +80,47 @@ fn json_item(item: &Item, layout: &Layout<'_>) -> Value {
         "hold": hold,
         "paths": paths.collect::<Vec<_>>(),
     })
+}
+
+fn json_build_folder(folder: &BuildFolder, snapshots: bool) -> Value {
+    let held = Held::Build(folder);
+    let target = folder.target.as_ref();
+    let size = target.map(|target| target.usage.reclaimable());
+    let likely = size.filter(|_| !snapshots);
+    let in_git = match folder.repository {
+        Repository::Unknown => None,
+        Repository::None => Some(false),
+        Repository::At(_) => Some(true),
+    };
+    json!({
+        "id": folder.rule.id.0,
+        "path": folder.path.to_string_lossy(),
+        "at_least": size.map(|size| size.at_least.0),
+        "likely": likely.map(|size| size.likely.0),
+        "unmeasured": size.map(|size| size.unmeasured.0),
+        "unreadable": held.unreadable(),
+        "last_changed": folder.last_changed.map(unix_seconds),
+        "in_git": in_git,
+        "make_again": folder.recipe.as_ref().map(|recipe| recipe.command.as_str()),
+        "hold": json_hold(folder.hold.as_ref(), &held),
+    })
+}
+
+/// Whole seconds since 1970, below zero for a time before it.
+fn unix_seconds(time: SystemTime) -> i64 {
+    let whole = |time: Duration| i64::try_from(time.as_secs()).unwrap_or(i64::MAX);
+    match time.duration_since(UNIX_EPOCH) {
+        Ok(after) => whole(after),
+        Err(before) => -whole(before.duration()),
+    }
+}
+
+/// `null` when nothing holds it.
+fn json_hold(hold: Option<&Hold>, held: &Held<'_>) -> Value {
+    hold.map_or(
+        Value::Null,
+        |hold| json!({ "reason": reason(hold), "message": hold_message(hold, held) }),
+    )
 }
 
 fn json_unrecognized(folder: &Unrecognized) -> Value {
@@ -121,6 +181,7 @@ mod tests {
     use desilt_core::guard::Refusal;
     use desilt_core::rule::{self, Precheck, Rule, RuleId};
 
+    use super::super::samples::{alone, folder};
     use super::*;
 
     fn rule(id: &str, name: &str) -> Rule {
@@ -302,17 +363,17 @@ verified = "pending"
         vec![
             (
                 Hold::NoMark,
-                "skipped: nothing in it shows which tool made it",
+                "skipped: nothing in it shows that Cargo made it",
                 "no_mark",
             ),
             (
                 Hold::Foreign("a\u{1b}[2J".to_owned()),
-                "skipped: it also holds `a\\u{1b}[2J`, which its tool is not known to make",
+                "skipped: it also holds `a\\u{1b}[2J`, which Cargo did not make",
                 "foreign_entry",
             ),
             (
                 Hold::NoRecord,
-                "skipped: nothing beside it says what to install again",
+                "skipped: nothing here says which packages to install again",
                 "no_record",
             ),
             (
@@ -326,8 +387,13 @@ verified = "pending"
                 "git_unknown",
             ),
             (
+                Hold::GitUnknown(PortError::TimedOut("git".to_owned())),
+                "skipped: Git could not say whether it ignores this: it did not answer in time",
+                "git_unknown",
+            ),
+            (
                 Hold::ProjectInUse,
-                "skipped while a program works in its project",
+                "skipped while cargo or rustc is working in this project",
                 "project_in_use",
             ),
         ]
@@ -335,11 +401,75 @@ verified = "pending"
 
     #[test]
     fn writes_every_hold_with_its_sentence_and_reason() {
-        let of_caches = [others(), rule_wide(), refusals(), failures()].concat();
-        for (hold, message, reason) in [of_caches, of_a_build_folder()].concat() {
+        for (hold, message, reason) in [others(), rule_wide(), refusals(), failures()].concat() {
             let expected = json!({ "reason": reason, "message": message });
             assert_eq!(held(hold.clone())["hold"], expected, "{hold:?}");
         }
+    }
+
+    fn held_build(hold: Hold) -> Value {
+        let mut folder = folder("engine/target", alone(5));
+        folder.hold = Some(hold);
+        json_build_folder(&folder, false)
+    }
+
+    /// What can hold a cache can hold a build folder too, but for what is about its rule.
+    #[test]
+    fn writes_every_hold_of_a_build_folder_with_its_sentence_and_reason() {
+        let shared = refusals().into_iter().chain([
+            (
+                Hold::InUse,
+                "skipped while a program runs from this folder",
+                "in_use",
+            ),
+            (
+                Hold::Unreadable(PortError::Denied),
+                "skipped: not everything in it could be read",
+                "unreadable",
+            ),
+            (
+                Hold::NotVerified,
+                "shown only: removing it has not been tested yet",
+                "not_verified",
+            ),
+        ]);
+        for (hold, message, reason) in shared.chain(of_a_build_folder()) {
+            let expected = json!({ "reason": reason, "message": message });
+            assert_eq!(held_build(hold.clone())["hold"], expected, "{hold:?}");
+        }
+    }
+
+    #[test]
+    fn writes_null_for_what_is_not_known_of_a_build_folder() {
+        let mut unknown = folder("engine/target", alone(5));
+        unknown.target = None;
+        unknown.recipe = None;
+        unknown.repository = Repository::Unknown;
+
+        let written = json_build_folder(&unknown, false);
+
+        for field in [
+            "at_least",
+            "likely",
+            "unmeasured",
+            "unreadable",
+            "last_changed",
+            "in_git",
+            "make_again",
+            "hold",
+        ] {
+            assert_eq!(written.get(field), Some(&Value::Null), "{field}: {written}");
+        }
+        let known = folder("engine/target", alone(5));
+        assert_eq!(json_build_folder(&known, false)["likely"], 5);
+        assert_eq!(json_build_folder(&known, true)["likely"], Value::Null);
+    }
+
+    #[test]
+    fn counts_the_seconds_of_a_time_before_1970_below_zero() {
+        let time = Duration::from_secs(90);
+        assert_eq!(unix_seconds(UNIX_EPOCH + time), 90);
+        assert_eq!(unix_seconds(UNIX_EPOCH - time), -90);
     }
 
     #[test]

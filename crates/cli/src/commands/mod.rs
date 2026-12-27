@@ -2,4 +2,5 @@
 
 pub mod clean;
 pub mod explain;
+pub mod projects;
 pub mod scan;

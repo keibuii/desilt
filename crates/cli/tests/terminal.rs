@@ -63,6 +63,7 @@ mod tests {
         let platform = MacPlatform::new(&root.join("home"), root.join("bin").into_os_string());
         let app = App {
             rules: vec![cargo, npm_rule()],
+            project_rules: Vec::new(),
             platform: platform.unwrap().with_apps(Box::new(Idle)),
         };
         // Waits, so that a test can type before anything is asked.

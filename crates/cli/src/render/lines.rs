@@ -6,9 +6,9 @@ use desilt_core::APP_NAME;
 use desilt_core::ports::{DisplaySize, PortError};
 use desilt_core::rule::{Rule, Tier};
 use desilt_core::survey::{Hold, Item, Survey};
-use desilt_core::usage::{Bytes, Reclaimable};
+use desilt_core::usage::{Bytes, Reclaimable, Usage};
 
-use super::{Layout, group, hold_message, shown, size_of, unread_count};
+use super::{Held, Layout, group, hold_message, shown, size_of, unread_count};
 use crate::commands::scan::PersonalFolder;
 
 /// `likely` is shown when it is at least this much more than `at_least`, and a tenth more.
@@ -65,17 +65,12 @@ fn name_width(rules: &[Rule]) -> usize {
 fn notes(item: &Item, layout: &Layout<'_>) -> Vec<String> {
     let mut notes = Vec::new();
     let hold = item.hold.as_ref();
-    notes.extend(hold.map(|hold| hold_message(hold, item, layout.rules)));
+    notes.extend(hold.map(|hold| hold_message(hold, &Held::Cache(item, layout.rules))));
     if item.keeps_a_part() && !item.targets.is_empty() {
         notes.push("what it frees is known only after cleaning".to_owned());
     }
-    if let Some(size) = size_of(item) {
-        let allocated = item.usage().allocated();
-        notes.extend(comparison(size, allocated, layout.snapshots));
-        if size.unmeasured > Bytes(0) {
-            let more = size.unmeasured;
-            notes.push(format!("up to {more} more, not measured exactly"));
-        }
+    if size_of(item).is_some() {
+        notes.extend(size_notes(&item.usage(), layout.snapshots));
     }
     // A hold for what could not be read has said it already.
     if !matches!(hold, Some(Hold::Unreadable(_))) {
@@ -87,11 +82,20 @@ fn notes(item: &Item, layout: &Layout<'_>) -> Vec<String> {
     notes
 }
 
+/// What there is to say about a size beside `at_least`.
+pub(super) fn size_notes(usage: &Usage, snapshots: bool) -> Vec<String> {
+    let size = usage.reclaimable();
+    let more = size.unmeasured;
+    let unmeasured = (more > Bytes(0)).then(|| format!("up to {more} more, not measured exactly"));
+    let compared = comparison(size, usage.allocated(), snapshots);
+    compared.into_iter().chain(unmeasured).collect()
+}
+
 /// What could not be read, with a number only when it counts all of it.
 fn unread(item: &Item) -> Option<String> {
     let is_partly_read = item.targets.iter().any(|target| target.unreadable > 0);
     let uncounted = || is_partly_read.then(|| "not everything in it could be read".to_owned());
-    unread_count(item).or_else(uncounted)
+    unread_count(item.unreadable()).or_else(uncounted)
 }
 
 /// What more than `at_least` may come back, and why `du` would say something else.
@@ -204,7 +208,7 @@ mod tests {
     use desilt_core::guard::{self, FileIdentity, PathFacts, Policy, Refusal};
     use desilt_core::rule::{self, Precheck, RuleId};
     use desilt_core::survey::{Target, Unrecognized};
-    use desilt_core::usage::{Bytes, CloneInfo, FileRecord, Usage};
+    use desilt_core::usage::{CloneInfo, FileRecord};
 
     use super::*;
 

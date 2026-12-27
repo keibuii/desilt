@@ -7,12 +7,16 @@ mod clean;
 mod document;
 mod explain;
 mod lines;
+mod projects;
+#[cfg(test)]
+mod samples;
 
 use std::io::{self, Write};
 use std::path::Path;
 
 use desilt_core::guard::Refusal;
 use desilt_core::ports::PortError;
+use desilt_core::projects::BuildFolder;
 use desilt_core::rule::{Precheck, Rule, RuleId, Tier};
 use desilt_core::survey::{Hold, Item};
 use desilt_core::usage::Reclaimable;
@@ -23,9 +27,10 @@ pub use clean::{
     CHOOSE, Cleaned, PlanView, Report, about_named, cancelled, choice, cleaning, looking,
     needs_a_terminal, nothing_to_clean, outcomes, plan, question, unchanged,
 };
-pub use document::json;
-pub use explain::rule;
+pub use document::{json, json_projects};
+pub use explain::{project_rule, rule};
 pub use lines::{item, survey};
+pub use projects::{Search, cannot_clean_projects, projects, root_error, root_problem, searching};
 
 /// The most programs that the sentence about running ones names.
 const NAMED_AT_MOST: usize = 3;
@@ -53,49 +58,88 @@ fn size_of(item: &Item) -> Option<Reclaimable> {
     is_known.then(|| item.usage().reclaimable())
 }
 
-/// How many entries could not be read, when that number is the whole truth.
-fn unread_count(item: &Item) -> Option<String> {
-    match item.unreadable()? {
+/// `count` entries that could not be read, in words. `None` when it is none or not known.
+fn unread_count(count: Option<u64>) -> Option<String> {
+    match count? {
         0 => None,
         1 => Some("1 entry inside could not be read".to_owned()),
         many => Some(format!("{many} entries inside could not be read")),
     }
 }
 
-/// Why an item may not be selected, in words that stay true when a check could not be made.
-fn hold_message(hold: &Hold, item: &Item, rules: &[Rule]) -> String {
-    let rule = &item.rule;
+/// What a hold is about, for the parts of its sentence that the hold does not say.
+enum Held<'a> {
+    /// A cache, with every rule of the scan, as the hold can be about another one.
+    Cache(&'a Item, &'a [Rule]),
+    Build(&'a BuildFolder),
+}
+
+impl Held<'_> {
+    /// The programs that may not be running.
+    fn running(&self) -> &[String] {
+        match self {
+            Held::Cache(item, _) => &item.rule.safety.running,
+            Held::Build(folder) => &folder.rule.running,
+        }
+    }
+
+    /// How many entries could not be read, when that number is the whole truth.
+    fn unreadable(&self) -> Option<u64> {
+        match self {
+            Held::Cache(item, _) => item.unreadable(),
+            Held::Build(folder) => folder.target.as_ref().map(|target| target.unreadable),
+        }
+    }
+
+    /// Who should have made what is in it.
+    fn maker(&self) -> &str {
+        match self {
+            // No hold of a cache speaks of it.
+            Held::Cache(..) => "its tool",
+            Held::Build(folder) => &folder.rule.text.made_by,
+        }
+    }
+}
+
+/// Why an item or a build folder may not be selected, in words that stay true when a check
+/// could not be made.
+fn hold_message(hold: &Hold, held: &Held<'_>) -> String {
     let fixed = match hold {
-        Hold::AppRunning => return running_message(&rule.safety.running),
-        Hold::Overlaps(other) if *other != rule.id => return overlap_message(other, rules),
+        Hold::AppRunning => return running_message(held.running()),
+        Hold::Overlaps(other) => return overlap_message(other, held),
         Hold::ToolMissing(tool) => return format!("not checked: {tool} is not installed"),
-        Hold::Overlaps(_) => "skipped: its folders lie inside one another",
         Hold::InUse => "skipped while a program runs from this folder",
-        Hold::Refused(refusal) => refusal_message(*refusal),
+        Hold::Refused(refusal) => return format!("skipped: {}", refusal_reason(*refusal)),
         Hold::ToolFailed(tool, error) => return tool_message(tool, error),
-        Hold::Unreadable(_) => match unread_count(item) {
+        Hold::Unreadable(_) => match unread_count(held.unreadable()) {
             Some(count) => return format!("skipped: {count}"),
             None => "skipped: not everything in it could be read",
         },
         Hold::PrecheckFailed(check) => precheck_message(*check),
         Hold::NotVerified => "shown only: removing it has not been tested yet",
-        Hold::NoMark => "skipped: nothing in it shows which tool made it",
-        Hold::Foreign(name) => return foreign_message(name),
-        Hold::NoRecord => "skipped: nothing beside it says what to install again",
+        Hold::NoMark => {
+            let maker = held.maker();
+            return format!("skipped: nothing in it shows that {maker} made it");
+        }
+        Hold::Foreign(name) => return foreign_message(name, held.maker()),
+        Hold::NoRecord => "skipped: nothing here says which packages to install again",
         Hold::SeenByGit => "skipped: Git does not ignore everything in it",
         Hold::GitUnknown(error) => return git_message(error),
-        Hold::ProjectInUse => "skipped while a program works in its project",
+        Hold::ProjectInUse => {
+            let programs = named_programs(held.running());
+            return format!("skipped while {programs} is working in this project");
+        }
     };
     fixed.to_owned()
 }
 
-fn foreign_message(name: &str) -> String {
+fn foreign_message(name: &str, maker: &str) -> String {
     let name = printable(name);
-    format!("skipped: it also holds `{name}`, which its tool is not known to make")
+    format!("skipped: it also holds `{name}`, which {maker} did not make")
 }
 
 fn git_message(error: &PortError) -> String {
-    let cause = printable(&error.to_string());
+    let cause = printable(&failure_cause("git", error));
     format!("skipped: Git could not say whether it ignores this: {cause}")
 }
 
@@ -134,31 +178,35 @@ fn failure_cause(tool: &str, error: &PortError) -> String {
     }
 }
 
-fn refusal_message(refusal: Refusal) -> &'static str {
+/// Why the guard refused a path, to follow what was refused.
+fn refusal_reason(refusal: Refusal) -> &'static str {
     match refusal {
-        Refusal::Protected => "skipped: this folder is protected",
-        Refusal::Symlink => "skipped: it is a link to another place",
-        Refusal::ContainsRepository => "skipped: it holds a Git repository",
-        Refusal::OtherVolume => "skipped: it is on another volume",
-        Refusal::NotOwned => "skipped: it belongs to another user",
-        Refusal::OutsideHome => "skipped: it is outside your home folder",
-        Refusal::NotACacheFolder => "skipped: it is not in a known cache folder",
-        Refusal::OutsideProjects => "skipped: it is not in a folder that you named",
-        Refusal::InACache => "skipped: it is in a cache and not in a project",
-        Refusal::NotPlainPath => "skipped: its path is not a plain one",
-        Refusal::ChangedSinceScan => "skipped: it changed since the scan",
+        Refusal::Protected => "this folder is protected",
+        Refusal::Symlink => "it is a link to another place",
+        Refusal::ContainsRepository => "it holds a Git repository",
+        Refusal::OtherVolume => "it is on another volume",
+        Refusal::NotOwned => "it belongs to another user",
+        Refusal::OutsideHome => "it is outside your home folder",
+        Refusal::NotACacheFolder => "it is not in a known cache folder",
+        Refusal::OutsideProjects => "it is not in a folder that you named",
+        Refusal::InACache => "it is in a cache and not in a project",
+        Refusal::NotPlainPath => "its path is not a plain one",
+        Refusal::ChangedSinceScan => "it changed since the scan",
     }
+}
+
+fn running_message(names: &[String]) -> String {
+    format!("skipped while {} is running", named_programs(names))
 }
 
 /// Up to [`NAMED_AT_MOST`] programs are all named. A longer list would make the line too long,
 /// and `explain` has the whole of it.
-fn running_message(names: &[String]) -> String {
+fn named_programs(names: &[String]) -> String {
     let names = app_names(names);
-    let named = match names.as_slice() {
+    match names.as_slice() {
         [first, ..] if names.len() > NAMED_AT_MOST => format!("{first} or a related program"),
         _ => names.join(" or "),
-    };
-    format!("skipped while {named} is running")
+    }
 }
 
 fn app_names(names: &[String]) -> Vec<&str> {
@@ -168,9 +216,16 @@ fn app_names(names: &[String]) -> Vec<&str> {
         .collect()
 }
 
-fn overlap_message(other: &RuleId, rules: &[Rule]) -> String {
-    let named = rules.iter().find(|rule| rule.id == *other);
-    let name = named.map_or(other.0.as_str(), |rule| &rule.text.name);
+fn overlap_message(other: &RuleId, held: &Held<'_>) -> String {
+    let name = match held {
+        Held::Cache(item, rules) if *other != item.rule.id => {
+            let named = rules.iter().find(|rule| rule.id == *other);
+            named.map_or(other.0.as_str(), |rule| &rule.text.name)
+        }
+        Held::Cache(..) | Held::Build(_) => {
+            return "skipped: its folders lie inside one another".to_owned();
+        }
+    };
     format!("skipped: shares a folder with {name}")
 }
 
@@ -202,9 +257,9 @@ pub fn unusable_home(home: &Path, error: &PortError) -> String {
     format!("cannot use `{}` as HOME: {error}", home.display())
 }
 
-/// The message for an id that no rule has.
-pub fn unknown_rule(id: &str, rules: &[Rule]) -> String {
-    let known: Vec<_> = rules.iter().map(|rule| rule.id.0.as_str()).collect();
+/// The message for an id that none of the `known` ones is.
+pub fn unknown_rule<'a>(id: &str, known: impl Iterator<Item = &'a RuleId>) -> String {
+    let known: Vec<_> = known.map(|id| id.0.as_str()).collect();
     format!(
         "no rule is called `{id}`. Known rules: {}",
         known.join(", ")
@@ -214,6 +269,7 @@ pub fn unknown_rule(id: &str, rules: &[Rule]) -> String {
 /// A path as it is shown to a person.
 fn shown(path: &Path, home: &Path) -> String {
     let short = match path.strip_prefix(home) {
+        Ok(below) if below.as_os_str().is_empty() => "~".to_owned(),
         Ok(below) => format!("~/{}", below.display()),
         Err(_) => path.display().to_string(),
     };

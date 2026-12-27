@@ -1,4 +1,5 @@
-//! `scan`: looks for every cache and prints what it finds. Only reads.
+//! `scan`: looks for every cache and prints what it finds. Only reads. With `--projects` it
+//! leaves that to [`projects`].
 
 use std::io;
 use std::path::PathBuf;
@@ -9,6 +10,7 @@ use desilt_core::rule::{Rule, Tier};
 use desilt_core::survey::{self, Item, Survey};
 
 use crate::args::ScanArgs;
+use crate::commands::projects;
 use crate::render::{self, Layout};
 use crate::{App, AppError, Console};
 
@@ -24,6 +26,10 @@ pub struct PersonalFolder {
 
 /// Prints each item as soon as it is found, or all of it as JSON at the end.
 pub fn run(args: &ScanArgs, app: &App, console: &mut Console<'_>) -> Result<ExitCode, AppError> {
+    if !args.projects.is_empty() {
+        projects::scan(args, app, console)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let read = app.platform.read_ports();
     let rules = in_printed_order(&app.rules);
     let layout = layout(app, &rules);

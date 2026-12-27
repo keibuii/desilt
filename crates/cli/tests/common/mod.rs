@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::fs::{self, File, Permissions};
 use std::io::Write;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output};
 
@@ -12,7 +12,7 @@ use desilt::args::Args;
 use desilt::prompt::Terminal;
 use desilt::{App, Console};
 use desilt_core::ports::{PortError, RunningApps};
-use desilt_core::rule::{self, Rule};
+use desilt_core::rule::{self, ProjectRule, Rule};
 use desilt_platform::MacPlatform;
 use tempfile::TempDir;
 
@@ -89,24 +89,27 @@ impl Fake {
         self.tool("pnpm", &body);
     }
 
+    /// The `git` of this Mac among the tools.
+    #[allow(dead_code, reason = "not every test program uses it")]
+    pub fn real_git(&self) {
+        symlink("/usr/bin/git", self.bin.join("git")).unwrap();
+    }
+
+    #[allow(dead_code, reason = "not every test program uses it")]
+    /// The whole program on this home, where nothing runs.
+    pub fn app(&self, rules: Vec<Rule>, project_rules: Vec<ProjectRule>) -> App {
+        let platform = MacPlatform::new(&self.home, self.bin.clone().into_os_string());
+        App {
+            rules,
+            project_rules,
+            platform: platform.unwrap().with_apps(Box::new(Idle)),
+        }
+    }
+
     #[allow(dead_code, reason = "not every test program uses it")]
     /// What the program prints for these arguments and rules.
     pub fn run(&self, rules: Vec<Rule>, arguments: &[&str]) -> String {
-        let platform = MacPlatform::new(&self.home, self.bin.clone().into_os_string());
-        let app = App {
-            rules,
-            platform: platform.unwrap().with_apps(Box::new(Idle)),
-        };
-        let args = Args::parse_from([&["desilt"], arguments].concat());
-        let mut out = Vec::new();
-        let mut console = Console {
-            out: &mut out,
-            interactive: false,
-            prompt: &mut Terminal,
-        };
-        let code = desilt::run(args, &app, &mut console).unwrap();
-        assert_eq!(format!("{code:?}"), format!("{:?}", ExitCode::SUCCESS));
-        String::from_utf8(out).unwrap()
+        printed(&self.app(rules, Vec::new()), arguments)
     }
 
     #[allow(dead_code, reason = "not every test program uses it")]
@@ -127,6 +130,21 @@ impl Fake {
     pub fn output(&self, arguments: &[&str]) -> Output {
         self.binary(arguments).output().unwrap()
     }
+}
+
+#[allow(dead_code, reason = "not every test program uses it")]
+/// What the program prints for these arguments, which have to work.
+pub fn printed(app: &App, arguments: &[&str]) -> String {
+    let args = Args::parse_from([&["desilt"], arguments].concat());
+    let mut out = Vec::new();
+    let mut console = Console {
+        out: &mut out,
+        interactive: false,
+        prompt: &mut Terminal,
+    };
+    let code = desilt::run(args, app, &mut console).unwrap();
+    assert_eq!(format!("{code:?}"), format!("{:?}", ExitCode::SUCCESS));
+    String::from_utf8(out).unwrap()
 }
 
 #[allow(dead_code, reason = "not every test program uses it")]
@@ -182,6 +200,7 @@ location.ask = { program = "pnpm", args = ["store", "path"] }"#;
     )
 }
 
+#[allow(dead_code, reason = "not every test program uses it")]
 pub fn npm_rule() -> Rule {
     let body = r#"action.command = { program = "npm", args = ["cache", "clean", "--force"], partial = false }
 location.ask = { program = "npm", args = ["config", "get", "cache"], subdir = "_cacache" }"#;

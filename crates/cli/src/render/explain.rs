@@ -2,7 +2,10 @@
 
 use std::io::{self, Write};
 
-use desilt_core::rule::{Action, Location, OwnerCommand, Precheck, Rule, Verified};
+use desilt_core::rule::{
+    Action, FolderSigns, Known, Location, OwnerCommand, Precheck, ProjectRule, Recipe, Rule, Sign,
+    SignKind, Verified,
+};
 
 use super::{app_names, group};
 
@@ -14,6 +17,92 @@ pub fn rule(out: &mut dyn Write, rule: &Rule) -> io::Result<()> {
         writeln!(out, "{label:<22}{value}")?;
     }
     Ok(())
+}
+
+/// Everything about one rule for build folders, with each way to make such a folder again.
+pub fn project_rule(out: &mut dyn Write, rule: &ProjectRule) -> io::Result<()> {
+    writeln!(out, "{} ({})", rule.text.name, rule.id.0)?;
+    writeln!(out, "IN YOUR PROJECTS: never selected for you")?;
+    let ways = rule.again.iter().map(again);
+    for facts in [project_facts(rule)].into_iter().chain(ways) {
+        writeln!(out)?;
+        for (label, value) in facts {
+            writeln!(out, "{label:<22}{value}")?;
+        }
+    }
+    Ok(())
+}
+
+fn project_facts(rule: &ProjectRule) -> Vec<(&'static str, String)> {
+    let FolderSigns {
+        names,
+        beside,
+        marks,
+        known,
+    } = &rule.folder;
+    let mut facts = vec![("Looks for", listed(names, " or "))];
+    let beside = beside.iter().map(|group| signs(group, " or "));
+    facts.extend(beside.map(|group| ("Only beside", group)));
+    if !marks.is_empty() {
+        facts.push(("Only with", format!("{} in it", signs(marks, " or "))));
+    }
+    facts.extend(
+        known
+            .as_ref()
+            .map(|known| ("Nothing in it but", expected(known))),
+    );
+    facts.push(("Comes back", rule.text.recreated_by.clone()));
+    facts.push(("Cost", rule.text.cost.clone()));
+    if !rule.running.is_empty() {
+        let programs = app_names(&rule.running).join(" or ");
+        let working = format!("{programs} is working in the project");
+        facts.push(("Skipped while", working));
+    }
+    facts
+}
+
+fn expected(known: &Known) -> String {
+    let entries = signs(&known.entries, ", ");
+    if known.folders_with.is_empty() {
+        return entries;
+    }
+    let holders = signs(&known.folders_with, " or ");
+    format!("{entries}, or a folder with {holders} in it")
+}
+
+fn again(recipe: &Recipe) -> Vec<(&'static str, String)> {
+    let file = recipe.file.iter().map(|file| format!("`{file}` beside it"));
+    let mark = recipe.mark.iter().map(|mark| format!("`{mark}` in it"));
+    let needs: Vec<String> = file.chain(mark).collect();
+    let needs = match needs.as_slice() {
+        [] => String::new(),
+        needs => format!(", with {}", needs.join(" and ")),
+    };
+    vec![
+        ("Made again by", format!("`{}`{needs}", recipe.command)),
+        ("Tested", tested(&recipe.evidence.verified)),
+        ("Source", recipe.evidence.source.clone()),
+    ]
+}
+
+fn signs(signs: &[Sign], between: &str) -> String {
+    let spelled: Vec<String> = signs.iter().map(sign).collect();
+    listed(&spelled, between)
+}
+
+/// As the rule spells it: with the folder it has to be in, and a `/` after a folder.
+fn sign(sign: &Sign) -> String {
+    let within = sign.within.as_ref().map(|within| format!("{within}/"));
+    let end = match sign.kind {
+        SignKind::File => "",
+        SignKind::Folder => "/",
+    };
+    format!("{}{}{end}", within.unwrap_or_default(), sign.pattern)
+}
+
+fn listed(names: &[String], between: &str) -> String {
+    let quoted: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
+    quoted.join(between)
 }
 
 fn facts(rule: &Rule) -> Vec<(&'static str, String)> {

@@ -40,6 +40,7 @@ mod macos {
     fn start(args: Args) -> Result<ExitCode, AppError> {
         let app = App {
             rules: rule::embedded(),
+            project_rules: rule::embedded_projects(),
             platform: platform().map_err(AppError::Platform)?,
         };
         let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();

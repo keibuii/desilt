@@ -251,11 +251,12 @@ mod demo {
             Ok(own_files.all(|path| is_kept(&self.home.join(path))))
         }
 
-        /// The real program, with the made-up home and tools and no rule locked.
+        /// The real program, with the made-up home and tools and no rule about caches locked.
         fn app(&self) -> Result<App, PortError> {
             let platform = MacPlatform::new(&self.home, self.bin.clone().into_os_string())?;
             Ok(App {
                 rules: unlocked(),
+                project_rules: rule::embedded_projects(),
                 platform: platform.with_apps(Box::new(OnlyFirefox)),
             })
         }
