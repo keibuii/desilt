@@ -71,5 +71,8 @@ pub struct Recipe {
     pub file: Option<String>,
     /// A file that has to be directly inside as well, where one file name serves two tools.
     pub mark: Option<String>,
+    /// The folder that the command makes, one of [`FolderSigns::names`]. For a folder of another
+    /// name this way counts as if it were not in the rule. `None` when it makes any of them.
+    pub folder: Option<String>,
     pub evidence: Evidence,
 }

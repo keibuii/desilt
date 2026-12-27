@@ -57,6 +57,7 @@ struct RawRecipe {
     command: String,
     file: Option<String>,
     mark: Option<String>,
+    folder: Option<String>,
     source: String,
     verified: String,
 }
@@ -65,12 +66,13 @@ struct RawRecipe {
 pub fn parse_project(folder: &str, toml: &str) -> Result<ProjectRule, RuleError> {
     let raw: RawRule = toml::from_str(toml)?;
     check_identity(folder, &raw.id)?;
+    let folder = read_folder(raw.folder)?;
     Ok(ProjectRule {
         id: RuleId(raw.id),
-        folder: read_folder(raw.folder)?,
         running: require_entries("safety.running", raw.safety.running)?,
         text: read_text(raw.text)?,
-        again: read_recipes(raw.again)?,
+        again: read_recipes(raw.again, &folder.names)?,
+        folder,
     })
 }
 
@@ -217,7 +219,8 @@ fn read_text(raw: RawText) -> Result<ProjectText, RuleError> {
     })
 }
 
-fn read_recipes(raw: Vec<RawRecipe>) -> Result<Vec<Recipe>, RuleError> {
+/// `names` are those of the folders that the rule looks for.
+fn read_recipes(raw: Vec<RawRecipe>, names: &[String]) -> Result<Vec<Recipe>, RuleError> {
     if raw.is_empty() {
         let reason = "needs at least one `[[again]]` table: a way to make the folder again";
         return Err(refuse("again", reason));
@@ -225,17 +228,33 @@ fn read_recipes(raw: Vec<RawRecipe>) -> Result<Vec<Recipe>, RuleError> {
     let mut recipes: Vec<Recipe> = Vec::new();
     for raw in raw {
         let recipe = read_recipe(raw)?;
-        // Without case, as the usual volume of a Mac takes both spellings for one file.
-        let same = |other: &Recipe| {
-            is_same_name(&other.file, &recipe.file) && is_same_name(&other.mark, &recipe.mark)
-        };
-        if recipes.iter().any(same) {
-            let reason = "has two tables with the same `file` and `mark`";
+        check_makes_one_of(names, &recipe)?;
+        if recipes.iter().any(|other| is_same_way(other, &recipe)) {
+            let reason = "has two tables with the same `file`, `mark` and `folder`";
             return Err(refuse("again", reason));
         }
         recipes.push(recipe);
     }
     Ok(recipes)
+}
+
+/// Refuses a way to make a folder that the rule never finds: nobody would notice the mistake.
+fn check_makes_one_of(names: &[String], recipe: &Recipe) -> Result<(), RuleError> {
+    match &recipe.folder {
+        Some(folder) if !names.contains(folder) => {
+            let reason = format!("is {folder:?}, which is not one of `folder.names`");
+            Err(refuse("again.folder", reason))
+        }
+        Some(_) | None => Ok(()),
+    }
+}
+
+/// Whether both ask for the same. Without case, as the usual volume of a Mac takes both spellings
+/// for one file.
+fn is_same_way(one: &Recipe, other: &Recipe) -> bool {
+    is_same_name(&one.file, &other.file)
+        && is_same_name(&one.mark, &other.mark)
+        && is_same_name(&one.folder, &other.folder)
 }
 
 fn is_same_name(one: &Option<String>, other: &Option<String>) -> bool {
@@ -257,6 +276,7 @@ fn read_recipe(raw: RawRecipe) -> Result<Recipe, RuleError> {
         command: require_text("again.command", raw.command)?,
         file: name("again.file", raw.file)?,
         mark: name("again.mark", raw.mark)?,
+        folder: name("again.folder", raw.folder)?,
         evidence: Evidence {
             verified: read_verified("again.verified", raw.verified)?,
             source: raw.source,
@@ -297,6 +317,7 @@ verified = "pending"
 command = "cargo fetch"
 file = "Cargo.lock"
 mark = "CACHEDIR.TAG"
+folder = "target"
 source = "https://doc.rust-lang.org/cargo/commands/cargo-fetch.html"
 verified = "cargo 1.100, macOS 27, 2026-12-27"
 "#;
@@ -383,9 +404,11 @@ mod tests {
         };
         assert_eq!(plain.command, "cargo build");
         assert_eq!((&plain.file, &plain.mark), (&None, &None));
+        assert_eq!(plain.folder, None);
         assert_eq!(plain.evidence.verified, Verified::Pending);
         assert_eq!(locked.file.as_deref(), Some("Cargo.lock"));
         assert_eq!(locked.mark.as_deref(), Some("CACHEDIR.TAG"));
+        assert_eq!(locked.folder.as_deref(), Some("target"));
         let tried = "cargo 1.100, macOS 27, 2026-12-27".to_owned();
         assert_eq!(locked.evidence.verified, Verified::On(tried));
     }
@@ -517,11 +540,11 @@ mod tests {
 
     #[test]
     fn refuses_two_recipes_that_differ_only_in_case() {
-        let second = "file = \"Cargo.lock\"\nmark = \"CACHEDIR.TAG\"\n";
+        let second = "file = \"Cargo.lock\"\nmark = \"CACHEDIR.TAG\"\nfolder = \"target\"\n";
         let copy = |file, mark| {
             format!(
                 "{PROJECT}\n[[again]]\ncommand = \"c\"\nfile = \"{file}\"\nmark = \"{mark}\"\n\
-                 source = \"https://example.com\"\nverified = \"pending\"\n"
+                 folder = \"target\"\nsource = \"https://example.com\"\nverified = \"pending\"\n"
             )
         };
         assert!(PROJECT.contains(second));
@@ -538,9 +561,37 @@ mod tests {
     }
 
     #[test]
-    fn refuses_two_recipes_for_the_same_file_and_mark() {
-        let second = "file = \"Cargo.lock\"\nmark = \"CACHEDIR.TAG\"\n";
+    fn refuses_two_recipes_for_the_same_file_mark_and_folder() {
+        let second = "file = \"Cargo.lock\"\nmark = \"CACHEDIR.TAG\"\nfolder = \"target\"\n";
         assert_refused("`again`", &[(second, "")]);
+    }
+
+    /// The sample with a third recipe for the same file and mark as the second, and this line.
+    fn with_a_third(names: &str, folder: &str) -> Result<ProjectRule, RuleError> {
+        let third = format!(
+            "\n[[again]]\ncommand = \"c\"\nfile = \"Cargo.lock\"\nmark = \"CACHEDIR.TAG\"\n\
+             {folder}\nsource = \"https://example.com\"\nverified = \"pending\"\n"
+        );
+        parse_project("cargo-target", &(changed(NAMES, names) + &third))
+    }
+
+    #[test]
+    fn takes_two_recipes_that_make_different_folders() {
+        let both = "names = [\"target\", \"build\"]";
+        for folder in ["folder = \"build\"", ""] {
+            let rule = with_a_third(both, folder).expect(folder);
+            assert_eq!(rule.again.len(), 3);
+        }
+        assert!(with_a_third(both, "folder = \"target\"").is_err());
+    }
+
+    #[test]
+    fn refuses_a_recipe_for_a_folder_that_the_rule_does_not_look_for() {
+        let folder = "folder = \"target\"";
+        for other in ["debug", "Target", "target/", "*", ""] {
+            let to = format!("folder = \"{other}\"");
+            assert_refused("again.folder", &[(folder, &to)]);
+        }
     }
 
     #[test]

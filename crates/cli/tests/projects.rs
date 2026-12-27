@@ -546,6 +546,13 @@ file = "yarn.lock"
 mark = ".yarn-state.yml"
 source = "https://example.com/yarn"
 verified = "pending"
+
+[[again]]
+command = "npm install"
+file = "package.json"
+folder = "modules"
+source = "https://example.com/modules"
+verified = "pending"
 "#;
 
     #[test]
@@ -572,6 +579,10 @@ Made again by         `yarn install --immutable`, with `yarn.lock` beside it and
 `.yarn-state.yml` in it
 Tested                not tested yet, so it is only shown
 Source                https://example.com/yarn
+
+Made again by         `npm install`, only for `modules`, with `package.json` beside it
+Tested                not tested yet, so it is only shown
+Source                https://example.com/modules
 ";
         assert_eq!(printed(&app, &["explain", "node-modules"]), expected);
     }

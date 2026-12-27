@@ -141,7 +141,7 @@ pub(crate) fn judge<'r>(
     };
     Some(match foreign {
         Some(hold) => held(rule, hold),
-        None => weigh_recipes(rule, &beside, &inside),
+        None => weigh_recipes(rule, folder, &beside, &inside),
     })
 }
 
@@ -250,13 +250,18 @@ fn is_known_by_content(
         .any(|sign| is_among(sign, &inside)))
 }
 
-/// Looks for a way to make the folder again. Only one that was tried counts.
-fn weigh_recipes<'r>(rule: &'r ProjectRule, beside: &[Named], inside: &[Named]) -> Judged<'r> {
+/// Looks for a way to make `folder` again. Only one that was tried counts.
+fn weigh_recipes<'r>(
+    rule: &'r ProjectRule,
+    folder: &Path,
+    beside: &[Named],
+    inside: &[Named],
+) -> Judged<'r> {
     let holds = |listing: &[Named], file: &Option<String>| {
         let is_there = |name: &String| listing.iter().any(|named| is_file(named, name));
         file.as_ref().is_none_or(is_there)
     };
-    let recorded = |recipe: &&Recipe| holds(beside, &recipe.file);
+    let recorded = |recipe: &&Recipe| makes(recipe, folder) && holds(beside, &recipe.file);
     let recorded: Vec<&Recipe> = rule.again.iter().filter(recorded).collect();
     if recorded.is_empty() {
         return held(rule, Hold::NoRecord);
@@ -269,6 +274,12 @@ fn weigh_recipes<'r>(rule: &'r ProjectRule, beside: &[Named], inside: &[Named]) 
         hold: tried.is_none().then_some(Hold::NotVerified),
         recipe: tried.or_else(|| would_do.next()),
     }
+}
+
+/// Whether what the command makes is called like `folder`.
+fn makes(recipe: &Recipe, folder: &Path) -> bool {
+    let made = recipe.folder.as_ref();
+    made.is_none_or(|made| folder.file_name() == Some(OsStr::new(made)))
 }
 
 fn was_tried(recipe: &Recipe) -> bool {

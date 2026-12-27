@@ -81,8 +81,13 @@ fn again(recipe: &Recipe) -> Vec<(&'static str, String)> {
         [] => String::new(),
         needs => format!(", with {}", needs.join(" and ")),
     };
+    let only = recipe.folder.as_ref();
+    let only = only.map_or(String::new(), |folder| format!(", only for `{folder}`"));
     vec![
-        ("Made again by", format!("`{}`{needs}", recipe.command)),
+        (
+            "Made again by",
+            format!("`{}`{only}{needs}", recipe.command),
+        ),
         ("Tested", tested(&recipe.evidence.verified)),
         ("Source", recipe.evidence.source.clone()),
     ]

@@ -487,6 +487,36 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
         assert_eq!(made_again(&unmarked, &[]), nothing);
     }
 
+    /// What an environment called `name` beside `uv.lock` is made again with.
+    fn environment_made_again(ways: &[String], name: &str) -> (Option<String>, Option<Hold>) {
+        let folder = "names = [\".venv\", \"venv\"]\nmarks = [\"pyvenv.cfg\"]";
+        let rule = rule("ways", folder, &ways.concat());
+        let found = Site::of(rule, name, &[file("uv.lock")], &[file("pyvenv.cfg")]).only();
+        (found.recipe.map(|recipe| recipe.command), found.hold)
+    }
+
+    #[test]
+    fn a_way_that_makes_another_folder_is_as_if_it_were_not_there() {
+        let dotted = again("dotted", "file = \"uv.lock\"\nfolder = \".venv\"", TRIED);
+        let found = |command: &str| (Some(command.to_owned()), None);
+        let one = [dotted.clone()];
+        assert_eq!(environment_made_again(&one, ".venv"), found("dotted"));
+        let nothing = (None, Some(Hold::NoRecord));
+        assert_eq!(environment_made_again(&one, "venv"), nothing);
+
+        // The one that was tried makes the other folder, so it does not count for this one.
+        let plain = again("plain", "file = \"uv.lock\"\nfolder = \"venv\"", "pending");
+        let both = [dotted, plain];
+        assert_eq!(environment_made_again(&both, ".venv"), found("dotted"));
+        let pending = (Some("plain".to_owned()), Some(Hold::NotVerified));
+        assert_eq!(environment_made_again(&both, "venv"), pending);
+
+        let any = [again("any", "file = \"uv.lock\"", TRIED)];
+        for name in [".venv", "venv"] {
+            assert_eq!(environment_made_again(&any, name), found("any"));
+        }
+    }
+
     /// The questions for Git, in order: the repository, and the folders in it.
     fn asked_git(site: &Site) -> Vec<(PathBuf, Vec<PathBuf>)> {
         let asked = |call| match call {
