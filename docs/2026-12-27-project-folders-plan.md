@@ -465,7 +465,7 @@ Danh sách `known`:
 
 ### Task 14: Mở khoá
 
-- [ ] Mọi job của `verify-projects.yml` và `verify-rules.yml` xanh trên cùng một commit.
+- [x] Mọi job của `verify-projects.yml` và `verify-rules.yml` xanh trên cùng một commit.
 - [x] Mỗi `again` đã thử một dòng `verified`, đúng bằng dòng `VERIFIED` trong log. Mỗi luật một commit `rule(<id>): record verification`. `poetry.lock`, `Pipfile.lock`, `bun.lockb` vẫn `pending`.
 - [x] Hai README: bảng luật và phần giới hạn theo đúng những gì đã thử. Thiết kế: trạng thái và mọi chỗ khác với bản đã làm.
-- [ ] PR, CI xanh, review toàn nhánh, rồi gộp bằng cách đẩy đúng commit đã qua CI.
+- [x] PR, CI xanh, review toàn nhánh, rồi gộp bằng cách đẩy đúng commit đã qua CI.
