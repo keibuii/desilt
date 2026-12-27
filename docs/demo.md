@@ -33,7 +33,7 @@ Vài thứ đáng thử:
 - Home giả là một thư mục cố định trong dự án. Bản dùng thử không lấy home từ biến `HOME`, và dừng lại khi gặp một liên kết trong đó thay vì ghi qua nó.
 - `uv`, `npm`, `pip3`, `pnpm` và `go` ở đây là script giả. Mỗi script chỉ xoá đúng vài file giả, ghi bằng đường dẫn đầy đủ.
 - `clean` luôn xoá thẳng, vì macOS sẽ đưa file vào Thùng rác **thật** của tài khoản, dù home là giả.
-- Đây là bản debug, và bản debug từ chối dọn trong home thật của tài khoản.
+- Đây là bản debug, và bản debug từ chối dọn trong home thật của tài khoản, kể cả khi `HOME` trỏ vào một thư mục bên trong. Chỗ duy nhất ở đó được dọn là bên dưới thư mục `target` chứa chính bản debug này.
 
 **Đừng đặt file thật hay liên kết tới file thật vào `target/demo`.** Dọn là xoá cả nội dung thư mục cache, kể cả file do bạn chép vào.
 

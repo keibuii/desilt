@@ -89,6 +89,8 @@ pub struct MacPlatform {
     apps: Box<dyn RunningApps>,
     /// From the user database, so that `HOME` cannot say what it is.
     account_home: Result<PathBuf, PortError>,
+    /// The file of the running program.
+    program: Result<PathBuf, PortError>,
 }
 
 #[cfg(target_os = "macos")]
@@ -120,6 +122,7 @@ impl MacPlatform {
             readers,
             apps: Box::new(MacApps),
             account_home: account_home(),
+            program: env::current_exe().map_err(port_error),
             policy,
         })
     }
@@ -170,8 +173,9 @@ impl MacPlatform {
     /// Everything that may change the disk, and the policy as it is now. To be called once the
     /// user has confirmed. Opens the log, which is made when it is missing.
     ///
-    /// Refused when run as root. A debug build also refuses the home of the account, so that
-    /// no run during development can remove anything of the user's.
+    /// Refused when run as root. A debug build also refuses the home of the account and every
+    /// folder in it or around it, so that no run during development can remove anything of the
+    /// user's. Only what lies below the `target` folder that it runs from is taken all the same.
     pub fn open_writers(&self) -> Result<Writers, PortError> {
         self.open_writers_as(effective_user(), &[])
     }
@@ -192,7 +196,7 @@ impl MacPlatform {
         }
         if cfg!(debug_assertions) {
             // Before anything is created.
-            refuse_the_accounts_home(&self.policy.home, &self.account_home)?;
+            refuse_the_accounts_home(&self.policy.home, &self.account_home, &self.program)?;
         }
         // Read again: what is protected may have changed since the scan.
         let mut policy = policy_for(&self.policy.home)?;
@@ -242,30 +246,73 @@ impl MacPlatform {
     }
 }
 
-/// Fails unless `home` is surely another folder than the home of the account. The same folder
-/// can have two canonical paths, one of them through `/System/Volumes/Data`, so the volume and
-/// inode are compared as well.
+/// A folder that is there. The same one can have two real paths, one of them through
+/// `/System/Volumes/Data`, so the volume and inode count as well.
+#[cfg(target_os = "macos")]
+struct Place {
+    path: PathBuf,
+    device: u64,
+    inode: u64,
+}
+
+#[cfg(target_os = "macos")]
+impl Place {
+    /// What `path` leads to and every folder around that, the innermost first.
+    fn from_inside(path: &Path) -> io::Result<Vec<Place>> {
+        let read = |path: &Path| {
+            let metadata = fs::metadata(path)?;
+            Ok(Place {
+                path: path.to_owned(),
+                device: metadata.dev(),
+                inode: metadata.ino(),
+            })
+        };
+        fs::canonicalize(path)?.ancestors().map(read).collect()
+    }
+
+    fn is(&self, other: &Place) -> bool {
+        self.path == other.path || (self.device, self.inode) == (other.device, other.inode)
+    }
+}
+
+/// Whether a debug build may change something in `home`: a folder apart from the home of the
+/// account, or one in there below the `target` folder that `program` runs from, where Cargo and
+/// the demo put what they make.
+#[cfg(target_os = "macos")]
+fn is_made_up(home: &Path, account_home: &Path, program: &Path) -> io::Result<bool> {
+    let (home, account) = (Place::from_inside(home)?, Place::from_inside(account_home)?);
+    let holds = |around: &[Place], folder: &Place| around.iter().any(|place| place.is(folder));
+    let (Some(home_itself), Some(account_itself)) = (home.first(), account.first()) else {
+        return Ok(false);
+    };
+    if holds(&account, home_itself) {
+        return Ok(false);
+    }
+    if !holds(&home, account_itself) {
+        return Ok(true);
+    }
+    let program = Place::from_inside(program)?;
+    let mut around_program = program.iter().skip(1);
+    let target = around_program.find(|place| place.path.ends_with("target"));
+    let below_account = home.iter().take_while(|place| !place.is(account_itself));
+    let mut around_home = below_account.skip(1);
+    Ok(target.is_some_and(|target| around_home.any(|place| place.is(target))))
+}
+
+/// Fails unless [`is_made_up`] surely holds for `home`.
 #[cfg(target_os = "macos")]
 fn refuse_the_accounts_home(
     home: &Path,
     account_home: &Result<PathBuf, PortError>,
+    program: &Result<PathBuf, PortError>,
 ) -> Result<(), PortError> {
-    let place = |path: &Path| {
-        let path = fs::canonicalize(path)?;
-        let metadata = fs::metadata(&path)?;
-        Ok::<_, io::Error>((path, metadata.dev(), metadata.ino()))
-    };
-    let account = account_home.as_ref().ok().and_then(|path| place(path).ok());
-    let is_another = match (place(home), account) {
-        (Ok((home, device, inode)), Some(account)) => {
-            home != account.0 && (device, inode) != (account.1, account.2)
-        }
-        _ => false,
-    };
-    if is_another {
+    if let (Ok(account_home), Ok(program)) = (account_home, program)
+        && is_made_up(home, account_home, program).unwrap_or(false)
+    {
         return Ok(());
     }
-    let text = "a debug build removes nothing from the home of your account";
+    let text = "a debug build removes nothing from the home of your account, nor from a folder \
+                in it or around it";
     Err(PortError::Other(text.to_owned()))
 }
 
@@ -317,6 +364,7 @@ fn prechecks(home: &Path, tools: Tools) -> MacPrechecks {
 #[cfg(test)]
 #[cfg(target_os = "macos")]
 mod tests {
+    use std::ffi::OsString;
     use std::fs;
     use std::os::unix::fs::symlink;
     use std::path::Path;
@@ -327,6 +375,7 @@ mod tests {
     use desilt_core::ports::PortError;
     use serde_json::Value;
 
+    use crate::MacPlatform;
     use crate::homes::Home;
 
     const LOG: &str = "Library/Logs/desilt/operations.jsonl";
@@ -462,6 +511,95 @@ mod tests {
 
             assert!(opened.is_err() && for_projects.is_err(), "{account:?}");
             assert!(!home.path("Library/Logs").exists(), "{account:?}");
+        }
+    }
+
+    // As with `HOME=/Users`, where the folders of every account are below home.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn debug_builds_change_nothing_in_a_folder_around_the_real_home() {
+        let mut home = Home::new();
+        let account = home.path("someone");
+        fs::create_dir(&account).unwrap();
+        home.platform.account_home = Ok(account);
+
+        assert!(home.platform.open_writers().is_err());
+
+        assert!(!home.path("Library/Logs").exists());
+    }
+
+    // Else a home there would pass for one in a build folder of the account.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn debug_builds_do_not_count_a_target_folder_around_the_real_home() {
+        let temp = tempfile::tempdir().unwrap();
+        let target = fs::canonicalize(temp.path()).unwrap().join("target");
+        let account = target.join("account");
+        let home = account.join("code");
+        fs::create_dir_all(&home).unwrap();
+        let program = target.join("desilt");
+        fs::write(&program, "").unwrap();
+        let mut platform = MacPlatform::new(&home, OsString::new()).unwrap();
+        platform.account_home = Ok(account);
+        platform.program = Ok(program);
+
+        assert!(platform.open_writers().is_err());
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn debug_builds_change_nothing_in_the_real_home_when_they_cannot_tell_where_they_run() {
+        let mut home = Home::new();
+        home.platform.account_home = Ok(home.fakes.temp.path().to_owned());
+        for program in [Err(PortError::Denied), Ok(home.path("target/missing"))] {
+            home.platform.program = program.clone();
+
+            assert!(home.platform.open_writers().is_err(), "{program:?}");
+        }
+    }
+
+    /// Whether a debug build that runs from `program` may change `home`, below an account whose
+    /// home is the folder around them all. Both are paths in there.
+    #[cfg(debug_assertions)]
+    fn opens_in_an_account(home: &str, program: &str) -> bool {
+        let temp = tempfile::tempdir().unwrap();
+        let account = fs::canonicalize(temp.path()).unwrap();
+        let (home, program) = (account.join(home), account.join(program));
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(program.parent().unwrap()).unwrap();
+        fs::write(&program, "").unwrap();
+        let mut platform = MacPlatform::new(&home, OsString::new()).unwrap();
+        platform.account_home = Ok(account);
+        platform.program = Ok(program);
+
+        let opened = platform.open_writers().is_ok();
+        let for_projects = platform.open_project_writers(&[]).is_ok();
+
+        assert_eq!(opened, for_projects);
+        assert_eq!(home.join(LOG).exists(), opened);
+        opened
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn debug_builds_change_nothing_in_the_real_home_but_below_their_own_target_folder() {
+        let program = "code/desilt/target/debug/examples/demo";
+        assert!(opens_in_an_account("code/desilt/target/demo/home", program));
+
+        for home in [
+            "code",
+            "code/desilt",
+            // The folder itself is Cargo's.
+            "code/desilt/target",
+            "code/other/target/demo/home",
+            "code/desilt/target-2/home",
+        ] {
+            assert!(!opens_in_an_account(home, program), "{home}");
+        }
+        // Installed, and with a build folder of another name.
+        for program in [".cargo/bin/desilt", "code/desilt/out/debug/desilt"] {
+            let home = "code/desilt/target/demo/home";
+            assert!(!opens_in_an_account(home, program), "{program}");
         }
     }
 
