@@ -27,7 +27,7 @@ mod tests {
     use desilt::prompt::Entry;
     use desilt::{App, AppError, render};
     use desilt_core::ports::{PortError, RunningApps};
-    use desilt_core::rule::ProjectRule;
+    use desilt_core::rule::{self, ProjectRule};
     use serde_json::{Value, json};
 
     use crate::common::{Fake, snapshot, text, trash_rule};
@@ -744,19 +744,24 @@ Nothing was changed.
         // A folder that is not there would be the next thing to be told.
         let nowhere = ["--projects", &gone];
         let needs_only = "with --projects, --yes needs --only: name what to remove";
-        let not_a_project = "`npm-cache` is not about projects. For projects: cargo-target";
-        let unknown = "no rule is called `nothing`. Known rules: cargo-target";
+        let ids: Vec<String> = rule::embedded_projects()
+            .into_iter()
+            .map(|rule| rule.id.0)
+            .collect();
+        let ids = ids.join(", ");
+        let not_a_project = format!("`npm-cache` is not about projects. For projects: {ids}");
+        let unknown = format!("no rule is called `nothing`. Known rules: {ids}");
         for (named, more, why) in [
             (&projects[..], &["--yes"][..], needs_only),
             (&nowhere, &["--yes"], needs_only),
             (&projects, &["--yes", "--dry-run"], needs_only),
-            (&projects, &["--only", "npm-cache"], not_a_project),
+            (&projects, &["--only", "npm-cache"], &not_a_project),
             (
                 &nowhere,
                 &["--only", "cargo-target,npm-cache", "--yes"],
-                not_a_project,
+                &not_a_project,
             ),
-            (&projects, &["--only", "nothing", "--dry-run"], unknown),
+            (&projects, &["--only", "nothing", "--dry-run"], &unknown),
             (
                 &[],
                 &["--only", "npm-cache,cargo-target", "--yes"],

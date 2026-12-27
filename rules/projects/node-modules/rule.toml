@@ -1,0 +1,66 @@
+id = "node-modules"
+
+[folder]
+names = ["node_modules"]
+beside = [["package.json"]]
+
+[safety]
+running = ["node", "npm", "pnpm", "yarn", "bun", "deno"]
+
+[text]
+name = "Installed packages"
+made_by = "npm, pnpm, Yarn or Bun"
+recreated_by = "npm, pnpm, Yarn or Bun installs what the lockfile lists again"
+cost = "The project does not run until its packages are installed again, which takes a network connection. Changes made by hand in a package are gone, and so are packages that were linked (`npm link`) or installed without being saved. A package that its server no longer has, or that needs a login, may not install again"
+
+# One lockfile may be left over from another tool, so what is inside has to be of the same one.
+[[again]]
+command = "npm ci"
+file = "package-lock.json"
+mark = ".package-lock.json"
+source = "https://docs.npmjs.com/cli/v11/commands/npm-ci"
+verified = "pending"
+
+[[again]]
+command = "npm ci"
+file = "npm-shrinkwrap.json"
+mark = ".package-lock.json"
+source = "https://docs.npmjs.com/cli/v11/commands/npm-ci"
+verified = "pending"
+
+[[again]]
+command = "pnpm install --frozen-lockfile"
+file = "pnpm-lock.yaml"
+mark = ".modules.yaml"
+source = "https://pnpm.io/cli/install"
+verified = "pending"
+
+# Yarn 1.
+[[again]]
+command = "yarn install --frozen-lockfile"
+file = "yarn.lock"
+mark = ".yarn-integrity"
+source = "https://classic.yarnpkg.com/lang/en/docs/cli/install/"
+verified = "pending"
+
+# Yarn 2 and later.
+[[again]]
+command = "yarn install --immutable"
+file = "yarn.lock"
+mark = ".yarn-state.yml"
+source = "https://yarnpkg.com/cli/install"
+verified = "pending"
+
+# Bun leaves nothing inside that its documentation speaks of, so its ways come last.
+[[again]]
+command = "bun install --frozen-lockfile"
+file = "bun.lock"
+source = "https://bun.com/docs/pm/cli/install"
+verified = "pending"
+
+# The lockfile of Bun before 1.2.
+[[again]]
+command = "bun install --frozen-lockfile"
+file = "bun.lockb"
+source = "https://bun.com/blog/bun-v1.2"
+verified = "pending"

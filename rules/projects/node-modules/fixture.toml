@@ -1,0 +1,41 @@
+# Paths below a made-up home, with one project for each way to install.
+#
+# What stays: `letters` has no `package.json`. `moved` has the lockfile of npm, but another tool
+# installed what is there. The lockfile of `npm-shop` does not speak for the package inside it.
+must_go = [
+    "code/npm-shop/node_modules/.package-lock.json",
+    "code/npm-shop/node_modules/left-pad/index.js",
+    "code/npm-library/node_modules/.package-lock.json",
+    "code/npm-library/node_modules/@types/node/index.d.ts",
+    "code/pnpm-shop/node_modules/.modules.yaml",
+    "code/pnpm-shop/node_modules/.pnpm/left-pad@1.3.0/node_modules/left-pad/index.js",
+    "code/yarn-one-shop/node_modules/.yarn-integrity",
+    "code/yarn-one-shop/node_modules/left-pad/index.js",
+    "code/yarn-shop/node_modules/.yarn-state.yml",
+    "code/yarn-shop/node_modules/left-pad/index.js",
+    "code/bun-shop/node_modules/left-pad/index.js",
+    "code/old-bun-shop/node_modules/left-pad/index.js",
+]
+must_stay = [
+    "code/npm-shop/package.json",
+    "code/npm-shop/package-lock.json",
+    "code/npm-shop/index.js",
+    "code/npm-shop/packages/cart/package.json",
+    "code/npm-shop/packages/cart/node_modules/left-pad/index.js",
+    "code/npm-library/package.json",
+    "code/npm-library/npm-shrinkwrap.json",
+    "code/pnpm-shop/package.json",
+    "code/pnpm-shop/pnpm-lock.yaml",
+    "code/yarn-one-shop/package.json",
+    "code/yarn-one-shop/yarn.lock",
+    "code/yarn-shop/package.json",
+    "code/yarn-shop/yarn.lock",
+    "code/bun-shop/package.json",
+    "code/bun-shop/bun.lock",
+    "code/old-bun-shop/package.json",
+    "code/old-bun-shop/bun.lockb",
+    "code/moved/package.json",
+    "code/moved/package-lock.json",
+    "code/moved/node_modules/.yarn-integrity",
+    "code/letters/node_modules/to-a-friend.txt",
+]
