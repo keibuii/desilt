@@ -17,7 +17,10 @@ use super::port_error;
 
 // What `libc` lacks, from `<sys/attr.h>`; see `man 2 getattrlist`.
 const ATTR_CMN_ERROR: u32 = 0x2000_0000;
+const ATTR_CMNEXT_EXT_FLAGS: u32 = 0x0000_0200;
 const ATTR_CMNEXT_CLONE_REFCNT: u32 = 0x0000_1000;
+/// EF_MAY_SHARE_BLOCKS and EF_SHARES_ALL_BLOCKS of `<sys/stat.h>`.
+const MAY_SHARE_BLOCKS: u64 = 0x01 | 0x40;
 // `enum vtype` of `<sys/vnode.h>`.
 const REGULAR_TYPE: u32 = 1; // VREG
 const FOLDER_TYPE: u32 = 2; // VDIR
@@ -40,6 +43,18 @@ pub struct Entry {
     /// When what it holds was last changed, of a link itself and not of what it leads to.
     /// `None` when the system did not say.
     pub modified: Option<SystemTime>,
+    /// Its private size was not asked for, and may be less than what it has allocated.
+    pub needs_private_size: bool,
+}
+
+/// What a listing asks each file about data that it shares with others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    /// How much is its own. In a folder of many small files this takes longer than all the rest.
+    PrivateSize,
+    /// Whether it may share any. One that shares none is taken to have all of its own, which is
+    /// true on a volume without snapshots.
+    WhetherShared,
 }
 
 /// What an entry is.
@@ -58,6 +73,7 @@ pub enum EntryKind {
 /// `buffer` is scratch space, reused between calls, that grows as needed.
 pub fn read_folder(
     folder: &File,
+    ask: Ask,
     buffer: &mut Vec<u8>,
     entries: &mut Vec<Entry>,
 ) -> Result<(), PortError> {
@@ -66,7 +82,7 @@ pub fn read_folder(
     }
     entries.clear();
     loop {
-        match read_some(folder, buffer) {
+        match read_some(folder, ask, buffer) {
             Ok(0) => return Ok(()),
             Ok(count) => parse(buffer, count, entries)?,
             Err(error) if error.raw_os_error() == Some(libc::ERANGE) => {
@@ -97,7 +113,11 @@ fn start_over(mut folder: &File, entries: &mut Vec<Entry>) -> Result<(), PortErr
 }
 
 /// Fills `buffer` with the next records and returns how many there are, zero at the end.
-fn read_some(folder: &File, buffer: &mut [u8]) -> io::Result<usize> {
+fn read_some(folder: &File, ask: Ask, buffer: &mut [u8]) -> io::Result<usize> {
+    let about_sharing = match ask {
+        Ask::PrivateSize => libc::ATTR_CMNEXT_PRIVATESIZE,
+        Ask::WhetherShared => ATTR_CMNEXT_EXT_FLAGS,
+    };
     let mut wanted = libc::attrlist {
         bitmapcount: libc::ATTR_BIT_MAP_COUNT,
         reserved: 0,
@@ -112,9 +132,7 @@ fn read_some(folder: &File, buffer: &mut [u8]) -> io::Result<usize> {
         volattr: 0,
         dirattr: 0,
         fileattr: libc::ATTR_FILE_LINKCOUNT | libc::ATTR_FILE_ALLOCSIZE,
-        forkattr: libc::ATTR_CMNEXT_PRIVATESIZE
-            | libc::ATTR_CMNEXT_CLONEID
-            | ATTR_CMNEXT_CLONE_REFCNT,
+        forkattr: about_sharing | libc::ATTR_CMNEXT_CLONEID | ATTR_CMNEXT_CLONE_REFCNT,
     };
     // SAFETY: the descriptor is open while `folder` is borrowed, `wanted` is a whole
     // `attrlist` that outlives the call, and the system writes no more than the length of
@@ -274,29 +292,34 @@ fn parse_record(record: &[u8]) -> Result<Entry, PortError> {
             device: 0,
             record: None,
             modified: None,
+            needs_private_size: false,
         });
     }
     let name = name.ok_or_else(|| broken("gave no name"))?;
     let device = fields.optional(common, libc::ATTR_CMN_DEVID, Fields::i32)?;
     let vtype = fields.optional(common, libc::ATTR_CMN_OBJTYPE, Fields::u32)?;
     let modified = fields.optional(common, libc::ATTR_CMN_MODTIME, Fields::time)?;
-    let (kind, record) = read_contents(&mut fields, &returned, vtype)?;
+    let (kind, contents) = read_contents(&mut fields, &returned, vtype)?;
     Ok(Entry {
         name,
         kind,
         // As `std` widens `st_dev`.
         device: device.map_or(0, |device| device as u64),
-        record,
+        record: contents.map(|(record, _)| record),
         modified: modified.flatten(),
+        needs_private_size: contents.is_some_and(|(_, needs_private_size)| needs_private_size),
     })
 }
+
+/// What is known about a file, and whether its private size is yet to be asked for.
+type Contents = (FileRecord, bool);
 
 /// What the entry is, going by its type, and its record if it has one.
 fn read_contents(
     fields: &mut Fields<'_>,
     returned: &Returned,
     vtype: Option<u32>,
-) -> Result<(EntryKind, Option<FileRecord>), PortError> {
+) -> Result<(EntryKind, Option<Contents>), PortError> {
     match vtype {
         Some(FOLDER_TYPE) => Ok((EntryKind::Folder, None)),
         Some(REGULAR_TYPE) => Ok(match file_record(fields, returned)? {
@@ -316,7 +339,7 @@ fn read_contents(
 fn file_record(
     fields: &mut Fields<'_>,
     returned: &Returned,
-) -> Result<Option<FileRecord>, PortError> {
+) -> Result<Option<Contents>, PortError> {
     let (file, extended) = (returned.file, returned.extended);
     let flags = fields.optional(returned.common, libc::ATTR_CMN_FLAGS, Fields::u32)?;
     let is_compressed = flags.is_some_and(|flags| flags & libc::UF_COMPRESSED != 0);
@@ -325,28 +348,39 @@ fn file_record(
     let allocated = fields.optional(file, libc::ATTR_FILE_ALLOCSIZE, Fields::size)?;
     let private = fields.optional(extended, libc::ATTR_CMNEXT_PRIVATESIZE, Fields::size)?;
     let id = fields.optional(extended, libc::ATTR_CMNEXT_CLONEID, Fields::u64)?;
+    let sharing = fields.optional(extended, ATTR_CMNEXT_EXT_FLAGS, Fields::u64)?;
     let copies = fields.optional(extended, ATTR_CMNEXT_CLONE_REFCNT, Fields::u32)?;
     // Every file on APFS has a clone id; only one that is shared matters.
     let clone = id
         .zip(copies)
         .filter(|&(_, copies)| copies > 1)
         .map(|(id, copies)| CloneInfo { id, copies });
+    let shares_nothing = sharing.is_some_and(|flags| flags & MAY_SHARE_BLOCKS == 0);
+    let private = match private {
+        Some(private) => private,
+        None => allocated.flatten().filter(|_| shares_nothing),
+    };
     let known = inode.zip(links).zip(allocated.flatten());
-    Ok(known.map(|((inode, links), allocated)| FileRecord {
+    let record = known.map(|((inode, links), allocated)| FileRecord {
         inode,
         links,
         allocated,
         // The system reports 0 for a compressed file, though removing it frees space.
-        private: private.flatten().filter(|_| !is_compressed),
+        private: private.filter(|_| !is_compressed),
         clone,
-    }))
+    });
+    let was_asked = extended & libc::ATTR_CMNEXT_PRIVATESIZE != 0;
+    let needs_private_size = !was_asked && !shares_nothing && !is_compressed;
+    Ok(record.map(|record| (record, needs_private_size)))
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
+    use std::ffi::CString;
     use std::fs;
-    use std::os::unix::fs::{MetadataExt, symlink};
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::{FileExt, MetadataExt, symlink};
     use std::path::Path;
     use std::time::{Duration, UNIX_EPOCH};
 
@@ -359,7 +393,16 @@ mod tests {
         let folder = File::open(folder).unwrap();
         // Left over from the folder before, and to be dropped.
         let mut entries = vec![unreadable("stale")];
-        read_folder(&folder, buffer, &mut entries).unwrap();
+        read_folder(&folder, Ask::PrivateSize, buffer, &mut entries).unwrap();
+        entries
+    }
+
+    /// Sorted by name.
+    fn read_asking(folder: &Path, ask: Ask) -> Vec<Entry> {
+        let mut entries = Vec::new();
+        let folder = File::open(folder).unwrap();
+        read_folder(&folder, ask, &mut Vec::new(), &mut entries).unwrap();
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
         entries
     }
 
@@ -374,6 +417,7 @@ mod tests {
             device: 0,
             record: None,
             modified: None,
+            needs_private_size: false,
         }
     }
 
@@ -503,6 +547,73 @@ mod tests {
         assert_eq!(clones[0].copies, 2);
     }
 
+    // It is what lets a scan leave out the slow question.
+    #[test]
+    fn a_file_that_shares_nothing_has_all_that_it_has_allocated() {
+        let temp = TempDir::new().unwrap();
+        let file = |name: &str| temp.path().join(name);
+        fs::write(file("empty"), "").unwrap();
+        fs::write(file("small"), "x").unwrap();
+        fs::write(file("large"), vec![1; 3 << 20]).unwrap();
+        fs::hard_link(file("large"), file("linked")).unwrap();
+        symlink("large", file("symlink")).unwrap();
+        let hole = File::create(file("hole")).unwrap();
+        hole.set_len(5 << 20).unwrap();
+        hole.write_all_at(&[1; 9000], 2 << 20).unwrap();
+        for original in ["cloned", "edited"] {
+            fs::write(file(original), vec![1; 1 << 20]).unwrap();
+            fs::copy(file(original), file(&format!("{original}-copy"))).unwrap();
+        }
+        let edited = File::options().write(true).open(file("edited")).unwrap();
+        edited.write_all_at(&[2; 5000], 0).unwrap();
+        fs::create_dir(file("folder")).unwrap();
+        fs::write(file("folder/inside"), "x").unwrap();
+        clone_folder(&file("folder"), &file("folder-copy"));
+
+        let asked = read_asking(temp.path(), Ask::PrivateSize);
+        let told = read_asking(temp.path(), Ask::WhetherShared);
+
+        let mut shared = Vec::new();
+        for (asked, told) in asked.into_iter().zip(told) {
+            assert!(!asked.needs_private_size);
+            if told.needs_private_size {
+                assert_eq!(told.record.unwrap().private, None);
+                shared.push(told.name);
+            } else {
+                assert_eq!(told, asked);
+            }
+        }
+        let clones = ["cloned", "cloned-copy", "edited", "edited-copy"];
+        assert_eq!(shared, clones);
+        for folder in ["folder", "folder-copy"] {
+            let inside = read_asking(&file(folder), Ask::WhetherShared);
+            assert!(inside[0].needs_private_size, "{folder}");
+        }
+    }
+
+    /// Clones a folder in one call, as Finder does when it copies one.
+    fn clone_folder(from: &Path, to: &Path) {
+        let [from, to] = [from, to].map(|path| CString::new(path.as_os_str().as_bytes()).unwrap());
+        // SAFETY: both paths end in a zero and outlive the call.
+        let cloned = unsafe { libc::clonefile(from.as_ptr(), to.as_ptr(), 0) };
+        assert_eq!(cloned, 0, "{}", io::Error::last_os_error());
+    }
+
+    /// The private size of such a file leaves out its resource fork, which goes with it: see
+    /// `a_resource_fork` in `tests/reclaim.rs`.
+    #[test]
+    fn a_resource_fork_that_is_not_shared_counts_as_its_own() {
+        let temp = TempDir::new().unwrap();
+        fs::write(temp.path().join("f"), "x").unwrap();
+        fs::write(temp.path().join("f/..namedfork/rsrc"), vec![1; 100_000]).unwrap();
+
+        let told = read_asking(temp.path(), Ask::WhetherShared);
+
+        let record = told[0].record.unwrap();
+        assert!(record.allocated > Bytes(100_000));
+        assert_eq!(record.private, Some(record.allocated));
+    }
+
     // Hand-made records, for what a healthy disk does not produce.
 
     const RETURNED: u32 = libc::ATTR_CMN_RETURNED_ATTRS;
@@ -518,6 +629,7 @@ mod tests {
     const PRIVATE: u32 = libc::ATTR_CMNEXT_PRIVATESIZE;
     const CLONEID: u32 = libc::ATTR_CMNEXT_CLONEID;
     const REFCNT: u32 = ATTR_CMNEXT_CLONE_REFCNT;
+    const SHARING: u32 = ATTR_CMNEXT_EXT_FLAGS;
     const ALL_COMMON: u32 = RETURNED | NAME | DEVID | OBJTYPE | FLAGS | FILEID;
 
     /// One record: the returned set, then `fields`, then the name it refers to.
@@ -605,6 +717,7 @@ mod tests {
                 clone: Some(CloneInfo { id: 9, copies: 2 }),
             }),
             modified: None,
+            needs_private_size: false,
         };
         assert_eq!(entries, Ok(vec![expected]));
     }
@@ -617,6 +730,33 @@ mod tests {
         for extended in [PRIVATE | CLONEID, PRIVATE | REFCNT, PRIVATE] {
             assert_eq!(only_record(LINKS | ALLOC, extended).unwrap().clone, None);
         }
+    }
+
+    #[test]
+    fn goes_by_the_flags_only_when_the_private_size_was_not_asked_for() {
+        let read = |flags: u32, extended: u32, sharing: u64| {
+            let mut fields = file_fields(flags, LINKS | ALLOC, extended & !SHARING);
+            if extended & SHARING != 0 {
+                fields.extend(sharing.to_ne_bytes());
+            }
+            let sets = [ALL_COMMON, LINKS | ALLOC, extended];
+            let entry = parsed(&record(sets, &[], &fields, b"f"), 1)
+                .unwrap()
+                .remove(0);
+            (entry.record.unwrap().private, entry.needs_private_size)
+        };
+
+        let all_of_it = Some(Bytes(8192));
+        assert_eq!(read(0, SHARING, 0), (all_of_it, false));
+        // EF_NO_XATTRS, which says nothing about data.
+        assert_eq!(read(0, SHARING, 0x02), (all_of_it, false));
+        assert_eq!(read(0, SHARING, 0x01), (None, true));
+        assert_eq!(read(0, SHARING, 0x40), (None, true));
+        assert_eq!(read(0, PRIVATE | SHARING, 0), (Some(Bytes(4096)), false));
+        // Neither was said.
+        assert_eq!(read(0, 0, 0), (None, true));
+        assert_eq!(read(libc::UF_COMPRESSED, SHARING, 0), (None, false));
+        assert_eq!(read(libc::UF_COMPRESSED, SHARING, 0x01), (None, false));
     }
 
     #[test]

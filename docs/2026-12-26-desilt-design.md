@@ -167,7 +167,7 @@ Nằm trong code, chạy sau khi luật đã khớp. Luật không thể vượt
 
 Tính trên **tập đang được chọn**, vì hai mục có thể dùng chung dữ liệu. Mỗi mục có hai con số:
 
-- **At least (con số chính):** tổng `ATTR_CMNEXT_PRIVATESIZE` của các file. File có hard link chỉ tính khi mọi link đều nằm trong tập chọn, và tính một lần. Dòng "Selected" chỉ cộng con số này.
+- **At least (con số chính):** tổng `ATTR_CMNEXT_PRIVATESIZE` của các file. Hỏi con số này rất chậm, nên file mà macOS nói là không chia sẻ dữ liệu (`EF_MAY_SHARE_BLOCKS`) được tính bằng dung lượng đã cấp, nếu ổ đĩa không có snapshot nào. Không chắc thì vẫn hỏi. File có hard link chỉ tính khi mọi link đều nằm trong tập chọn, và tính một lần. Dòng "Selected" chỉ cộng con số này.
 - **Likely (chỉ hiện khi cao hơn đáng kể):** cộng thêm các nhóm clone nằm trọn trong tập chọn, tức số bản cùng `ATTR_CMNEXT_CLONEID` bằng `ATTR_CMNEXT_CLONE_REFCNT`, mỗi nhóm tính một lần. Con số này có thể sai theo cả hai chiều khi có bản clone đã bị sửa, xem bảng ở mục 1.
 
 Trường hợp đặc biệt:

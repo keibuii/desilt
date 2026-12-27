@@ -1,7 +1,7 @@
 //! Adds up what a folder holds, reading its folders in parallel.
 
 use std::fs::{File, OpenOptions};
-use std::io;
+use std::io::{self, Seek};
 use std::num::NonZeroUsize;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -10,9 +10,9 @@ use std::thread;
 use desilt_core::guard::ApprovedPath;
 use desilt_core::ports::{DisplaySize, Measurement, Measuring, PortError, UsageMeter};
 
-use super::bulk::{Entry, EntryKind, read_folder};
+use super::bulk::{Ask, Entry, EntryKind, read_folder};
 use super::crawl::crawl;
-use super::port_error;
+use super::{port_error, snapshots};
 use crate::ahead::Ahead;
 
 /// More threads than this gain little, as they all wait for the same disk.
@@ -34,7 +34,7 @@ impl Default for MacMeter {
 
 impl UsageMeter for MacMeter {
     fn measure(&self, target: &ApprovedPath) -> Result<Measurement, PortError> {
-        walk(target.as_path(), self.threads)
+        walk(target.as_path(), self.threads, PrivateSizes::Needed)
     }
 
     /// A folder that holds everything in one place keeps one thread busy while the others wait,
@@ -42,7 +42,7 @@ impl UsageMeter for MacMeter {
     fn measure_together<'a>(&'a self, targets: Vec<ApprovedPath>) -> Box<dyn Measuring + 'a> {
         let threads = self.threads;
         let folders = targets.iter().map(|target| target.as_path().to_owned());
-        let work = move |folder: &PathBuf| walk(folder, threads);
+        let work = move |folder: &PathBuf| walk(folder, threads, PrivateSizes::Needed);
         Box::new(UnderWay {
             meter: self,
             ahead: Ahead::start(folders.collect(), threads, work),
@@ -50,7 +50,7 @@ impl UsageMeter for MacMeter {
     }
 
     fn size_for_display(&self, dir: &Path) -> Result<DisplaySize, PortError> {
-        walk(dir, self.threads).map(|found| DisplaySize {
+        walk(dir, self.threads, PrivateSizes::LeftOut).map(|found| DisplaySize {
             size: found.usage.allocated(),
             unreadable: found.unreadable,
         })
@@ -69,22 +69,87 @@ impl Measuring for UnderWay<'_> {
     }
 }
 
+/// What becomes of the private sizes of files, which take long to ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PrivateSizes {
+    /// Every one is known in the end. One is asked for only where it may differ from what the
+    /// file has allocated.
+    Needed,
+    /// Only what is allocated matters.
+    LeftOut,
+}
+
+/// Which folders are asked for private sizes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AskedFor {
+    All,
+    /// Those with a file that may share data with another.
+    WithSharedData,
+    None,
+}
+
 /// What one thread needs to read folders, and what it has found so far.
 #[derive(Default)]
 struct Scanner {
     buffer: Vec<u8>,
     entries: Vec<Entry>,
     found: Measurement,
+    /// The last folder held clones, so the next one is likely to hold some as well.
+    met_clones: bool,
+}
+
+impl Scanner {
+    fn read(&mut self, folder: &File, private_sizes: AskedFor) -> Result<(), PortError> {
+        let asks_at_once = match private_sizes {
+            AskedFor::All => true,
+            AskedFor::WithSharedData => self.met_clones,
+            AskedFor::None => false,
+        };
+        if !asks_at_once {
+            self.read_asking(folder, Ask::WhetherShared)?;
+            let is_enough = !self.entries.iter().any(|entry| entry.needs_private_size);
+            if is_enough || private_sizes == AskedFor::None {
+                return Ok(());
+            }
+            let mut folder = folder;
+            folder.rewind().map_err(port_error)?;
+        }
+        self.read_asking(folder, Ask::PrivateSize)?;
+        let mut records = self.entries.iter().filter_map(|entry| entry.record);
+        self.met_clones = records.any(|record| record.clone.is_some());
+        Ok(())
+    }
+
+    fn read_asking(&mut self, folder: &File, ask: Ask) -> Result<(), PortError> {
+        read_folder(folder, ask, &mut self.buffer, &mut self.entries)
+    }
+}
+
+/// The volume to stay on, and how files on it are asked.
+#[derive(Clone, Copy)]
+struct Volume {
+    device: u64,
+    private_sizes: AskedFor,
 }
 
 /// Looks at everything below `target`, staying on its volume and following no links.
-fn walk(target: &Path, threads: usize) -> Result<Measurement, PortError> {
-    let device = open_folder(target)
-        .and_then(|folder| folder.metadata())
-        .map_err(port_error)?
-        .dev();
+fn walk(
+    target: &Path,
+    threads: usize,
+    private_sizes: PrivateSizes,
+) -> Result<Measurement, PortError> {
+    let folder = open_folder(target).map_err(port_error)?;
+    let volume = Volume {
+        device: folder.metadata().map_err(port_error)?.dev(),
+        private_sizes: match private_sizes {
+            PrivateSizes::LeftOut => AskedFor::None,
+            // A snapshot can hold the data of any file, and only the private size tells.
+            PrivateSizes::Needed if snapshots::has_none(&folder) => AskedFor::WithSharedData,
+            PrivateSizes::Needed => AskedFor::All,
+        },
+    };
     let visit = |folder: &Path, scanner: &mut Scanner, subfolders: &mut Vec<PathBuf>| {
-        scan(folder, device, scanner, subfolders);
+        scan(folder, volume, scanner, subfolders);
     };
     let scanners = crawl(target.to_path_buf(), threads, visit)?;
     let mut total = Measurement {
@@ -111,8 +176,8 @@ fn open_folder(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-fn scan(folder: &Path, device: u64, scanner: &mut Scanner, subfolders: &mut Vec<PathBuf>) {
-    match list(folder, device, scanner) {
+fn scan(folder: &Path, volume: Volume, scanner: &mut Scanner, subfolders: &mut Vec<PathBuf>) {
+    match list(folder, volume, scanner) {
         Ok(()) => take_in(folder, scanner, subfolders),
         // It vanished since its name was read, so there is nothing left to count.
         Err(PortError::NotFound) if !reads_as_resource_fork(folder) => {}
@@ -128,17 +193,17 @@ pub(super) fn reads_as_resource_fork(path: &Path) -> bool {
         .any(|part| is_named(part.as_os_str(), "..namedfork"))
 }
 
-fn list(path: &Path, device: u64, scanner: &mut Scanner) -> Result<(), PortError> {
+fn list(path: &Path, volume: Volume, scanner: &mut Scanner) -> Result<(), PortError> {
     let folder = open_folder(path).map_err(port_error)?;
     // The opened folder tells the truth: the entry of a mount point has the device below it.
     let metadata = folder.metadata().map_err(port_error)?;
-    if metadata.dev() != device {
+    if metadata.dev() != volume.device {
         return Err(PortError::Other("on another volume".to_owned()));
     }
     // Its own time, which counts even if what is in it cannot be read.
     let changed = metadata.modified().ok();
     scanner.found.last_changed = scanner.found.last_changed.max(changed);
-    read_folder(&folder, &mut scanner.buffer, &mut scanner.entries)
+    scanner.read(&folder, volume.private_sizes)
 }
 
 fn take_in(folder: &Path, scanner: &mut Scanner, subfolders: &mut Vec<PathBuf>) {
@@ -420,6 +485,42 @@ mod tests {
         assert_eq!(found.unreadable, 0);
     }
 
+    // Folders with clones and without take turns, as what one held decides how the next is read.
+    #[test]
+    fn finds_the_same_whichever_folders_are_asked_for_private_sizes() {
+        let fixture = Fixture::new();
+        for number in 0..6 {
+            let plain = fixture.file(&format!("{number}/plain/file"));
+            let copy = fixture.folder(&format!("{number}/clones")).join("copy");
+            fs::copy(&plain, &copy).unwrap();
+            fixture.file(&format!("{number}/clones/beside"));
+            fixture.file(&format!("{number}/later/file"));
+        }
+        let device = fs::metadata(&fixture.cache).unwrap().dev();
+        let read_all = |private_sizes: AskedFor| {
+            let volume = Volume {
+                device,
+                private_sizes,
+            };
+            let mut scanner = Scanner::default();
+            let mut folders = vec![fixture.cache.clone()];
+            while let Some(folder) = folders.pop() {
+                scan(&folder, volume, &mut scanner, &mut folders);
+            }
+            let usage = scanner.found.usage;
+            (usage.reclaimable(), usage.allocated())
+        };
+
+        let all = read_all(AskedFor::All);
+
+        // Without the 6 MiB that each pair of clones shares.
+        assert_eq!(all.0.at_least, Bytes(12 * MIB));
+        assert_eq!(read_all(AskedFor::WithSharedData), all);
+        let left_out = read_all(AskedFor::None);
+        assert_eq!(left_out.1, all.1);
+        assert_ne!(left_out.0, all.0);
+    }
+
     #[test]
     fn measures_several_folders_as_it_measures_each_alone() {
         let fixtures = [1, 2, 3].map(|files| {
@@ -561,7 +662,12 @@ mod tests {
         for name in [".git", ".svn", ".hg", ".jj"] {
             let folder = fixture.folder(name);
 
-            assert!(walk(&folder, 1).unwrap().contains_repository, "{name}");
+            assert!(
+                walk(&folder, 1, PrivateSizes::Needed)
+                    .unwrap()
+                    .contains_repository,
+                "{name}"
+            );
         }
     }
 

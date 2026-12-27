@@ -205,6 +205,17 @@ mod tests {
 
     #[test]
     #[ignore = "makes an APFS disk image, which has left a hung formatter on a Mac; CI runs it"]
+    fn a_resource_fork() {
+        let volume = Volume::new("dc-resource-fork");
+        let file = volume.selected.join("a");
+        fs::write(&file, "x").unwrap();
+        write(&file.join("..namedfork/rsrc"));
+
+        volume.check((100, 100), 100);
+    }
+
+    #[test]
+    #[ignore = "makes an APFS disk image, which has left a hung formatter on a Mac; CI runs it"]
     fn a_hard_link_kept() {
         let volume = Volume::new("dc-hard-link");
         let original = volume.selected.join("a");

@@ -10,7 +10,7 @@ use desilt_core::evidence::{holds_a_mark, is_candidate};
 use desilt_core::ports::{FoundFolders, Named, NamedKind, PortError, ProjectFinder};
 use desilt_core::rule::FolderSigns;
 
-use super::bulk::{Entry, EntryKind, read_folder};
+use super::bulk::{Ask, Entry, EntryKind, read_folder};
 use super::crawl::crawl;
 use super::meter::{MacMeter, reads_as_resource_fork};
 use super::port_error;
@@ -76,7 +76,13 @@ impl Reader {
     /// What is directly in `folder`, which must not have been read from yet. A listing with a
     /// gap is an error, as what is missing from it could be the very thing that counts.
     fn list(&mut self, folder: &File) -> Result<Vec<Named>, PortError> {
-        read_folder(folder, &mut self.buffer, &mut self.entries)?;
+        // Sizes do not matter here, so this asks for what is told sooner.
+        read_folder(
+            folder,
+            Ask::WhetherShared,
+            &mut self.buffer,
+            &mut self.entries,
+        )?;
         self.entries.drain(..).map(named).collect()
     }
 }
