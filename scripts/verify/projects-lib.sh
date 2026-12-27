@@ -48,9 +48,11 @@ copy_to() {
 
 # What a scan says of one build folder. Nothing when it does not find it. `jq` is told the path,
 # and desilt takes a program that was for one that uses the folder: so one runs after the other.
+# In `$(...)` bash goes on after a command that failed, so a scan that did has to be told. One that
+# printed nothing at all is an error of `input`.
 build_folder() {
-  "$DESILT" scan --projects "$CODE" --json > "$WORK/scan.json"
-  jq -c --arg path "$1" '.projects[] | select(.path == $path)' "$WORK/scan.json"
+  "$DESILT" scan --projects "$CODE" --json > "$WORK/scan.json" || return
+  jq -cn --arg path "$1" 'input.projects[] | select(.path == $path)' "$WORK/scan.json"
 }
 
 # Notes the build folders of a project in FOLDERS. They lie in it as those of APP do.
@@ -102,16 +104,18 @@ is_held_in() {
 # the folder, and proves what a scan says of it. Leaves in FOUND all that the scan says.
 shows() {
   local said
-  echo "FIRST LEVEL of ${2#"$CODE/"}: $(first_level "$2")"
+  tell_first_level "$2"
   FOUND=$(build_folder "$2")
   echo "scan: ${FOUND:-does not find it}"
   said=$(jq -r '.hold.reason // "offered"' <<< "$FOUND")
   [ "${said:-not_found}" = "$1" ] || fail "a scan says ${said:-not_found} and not $1"
 }
 
-# A `/` follows the name of a folder.
-first_level() {
-  /bin/ls -Ap "$1" | tr '\n' ' '
+# A `/` follows the name of a folder. Fails when there is no such folder.
+tell_first_level() {
+  local names
+  names=$(/bin/ls -Ap "$1" | tr '\n' ' ')
+  echo "FIRST LEVEL of ${1#"$CODE/"}: $names"
 }
 
 # --- The removal ---

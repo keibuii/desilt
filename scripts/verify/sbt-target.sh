@@ -102,8 +102,8 @@ kind() {
 # The rule knows a folder with the name of a version by what is in it.
 show_versioned() {
   local folder
-  for folder in target/scala-* project/target/scala-*; do
-    echo "FIRST LEVEL of $folder: $(first_level "$folder")"
+  for folder in "$PWD"/target/scala-* "$PWD"/project/target/scala-*; do
+    tell_first_level "$folder"
   done
   find . -type d -name target -prune
 }

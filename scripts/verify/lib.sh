@@ -59,6 +59,8 @@ version_in() {
 # begin <tool and version> <rule>...: unlocks the rules in this copy, and builds the program.
 # A pending rule cannot be cleaned. One that has a trial already is tried as it is.
 begin() {
+  # One that could not be read would leave only the name of the tool.
+  [[ $1 == *[0-9]* ]] || fail "no version of the tool: $1"
   TRIAL="$1, macOS $(sw_vers -productVersion), $(date +%F)"
   shift
   local id file
@@ -179,9 +181,10 @@ is_emptied() {
   [ -z "$left" ] || fail "still there: $left"
 }
 
+# The three below are called in `$(...)`, where bash goes on after a command that failed.
 free_space() {
   local blocks
-  blocks=$(/bin/df -k "$HOME" | awk 'NR == 2 { print $4 }')
+  blocks=$(/bin/df -k "$HOME" | awk 'NR == 2 { print $4 }') || return
   echo $((blocks * 1024))
 }
 
@@ -189,11 +192,11 @@ free_space() {
 settled_free_space() {
   local first now moved same=0 looks=0
   /bin/sync
-  first=$(free_space)
+  first=$(free_space) || return
   while [ "$same" -lt 10 ]; do
     [ "$looks" -lt 240 ] || fail "the free space did not settle"
     sleep 0.5
-    now=$(free_space)
+    now=$(free_space) || return
     moved=$((now - first))
     looks=$((looks + 1))
     same=$((same + 1))
@@ -206,7 +209,7 @@ settled_free_space() {
 highest_free_space() {
   local most=0 now
   for _ in {1..20}; do
-    now=$(free_space)
+    now=$(free_space) || return
     [ "$now" -le "$most" ] || most=$now
     sleep 0.5
   done
