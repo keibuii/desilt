@@ -31,12 +31,16 @@ impl<'a> CommandLine<'a> {
         entries.filter_map(|entry| entry.strip_prefix(LAUNCHER))
     }
 
+    /// The paths it was run by: its own, and that of a framework python.
+    fn run_paths(&self) -> impl Iterator<Item = &'a [u8]> {
+        iter::once(self.path).chain(self.launchers())
+    }
+
     /// Whether where it leads depends on the current folder of the program.
     pub fn has_relative_paths(&self) -> bool {
         let given = self.arguments.iter().flat_map(|one| paths_in(one));
-        iter::once(self.path)
-            .chain(given)
-            .any(|path| !path.starts_with(b"/"))
+        let mut paths = self.run_paths().chain(given);
+        paths.any(|path| !path.starts_with(b"/"))
     }
 
     /// Whether the path it was run by leads into one of `folders`, from the folder `current`.
@@ -44,7 +48,7 @@ impl<'a> CommandLine<'a> {
     /// A link in the folder that leads out of it shows here, whatever the arguments became.
     /// Test: sees_a_program_by_the_path_it_was_run_from.
     pub fn was_run_from(&self, folders: &[PathBuf], current: &Path) -> bool {
-        iter::once(self.path).chain(self.launchers()).any(|path| {
+        self.run_paths().any(|path| {
             folders::lies_in(Path::new(OsStr::from_bytes(path)), folders)
                 || folders::lies_in(&folders::seen_from(current, path), folders)
         })

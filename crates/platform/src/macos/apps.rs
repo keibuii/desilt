@@ -1505,6 +1505,18 @@ mod tests {
     }
 
     #[test]
+    fn follows_a_relative_launcher_from_the_current_folder() {
+        let launched_in = |folder| Fake {
+            folder,
+            ..launched(&["/y/Python"], "__PYVENV_LAUNCHER__=uv/bin/python")
+        };
+        assert_eq!(inside(launched_in(Ok("/x")), "/x/uv"), Ok(true));
+        assert_eq!(inside(launched_in(Ok("/z")), "/x/uv"), Ok(false));
+        let unknown = inside(launched_in(Err(libc::EIO)), "/x/uv");
+        assert!(matches!(unknown, Err(PortError::Other(_))), "{unknown:?}");
+    }
+
+    #[test]
     fn matches_the_launcher_variable_and_no_other() {
         for environment in [
             "__PYVENV_LAUNCHER__=/x/uv-old/bin/python",
