@@ -240,8 +240,7 @@ pub(super) fn pick<'a, T>(
 ) -> Result<Option<Vec<&'a T>>, AppError> {
     let entries: Vec<Entry> = offered.iter().map(|&one| entry(one)).collect();
     console.out.flush()?;
-    let answer = console.prompt.choose(&entries);
-    let picked = answer.map_err(AppError::Prompt)?.unwrap_or_default();
+    let picked = console.prompt.choose(&entries)?.unwrap_or_default();
     let chosen = picked.iter().filter_map(|&at| offered.get(at).copied());
     let chosen: Vec<&T> = chosen.collect();
     Ok((!chosen.is_empty()).then_some(chosen))

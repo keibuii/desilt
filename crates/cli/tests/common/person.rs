@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use clap::Parser;
 use desilt::args::Args;
-use desilt::prompt::{Entry, Prompt};
+use desilt::prompt::{Entry, Prompt, Unanswered};
 use desilt::{App, AppError, Console};
 
 pub type Answer<T> = io::Result<Option<T>>;
@@ -61,9 +61,9 @@ impl<'a> Script<'a> {
 }
 
 impl Prompt for Script<'_> {
-    fn choose(&mut self, entries: &[Entry]) -> Answer<Vec<usize>> {
+    fn choose(&mut self, entries: &[Entry]) -> Result<Option<Vec<usize>>, Unanswered> {
         let choose = self.choose.as_mut().expect("not to be asked to choose");
-        choose(entries)
+        Ok(choose(entries)?)
     }
 
     fn confirm(&mut self, question: &str) -> Answer<bool> {

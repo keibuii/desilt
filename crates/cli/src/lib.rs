@@ -16,7 +16,7 @@ use desilt_platform::MacPlatform;
 
 use crate::args::{Args, Command, ScanArgs};
 use crate::commands::{clean, explain, scan};
-use crate::prompt::Prompt;
+use crate::prompt::{Prompt, Unanswered};
 
 /// What every command works with.
 pub struct App {
@@ -44,6 +44,8 @@ pub enum AppError {
     Unshown(io::Error),
     /// No answer could be read, so nothing was removed.
     Prompt(io::Error),
+    /// The list to choose from does not fit the terminal, so nothing was asked or removed.
+    TooSmall,
     /// The tool that would clean cannot be named, so nothing was removed.
     Tool(PortError),
     /// The right to remove was not given, so nothing was removed.
@@ -54,6 +56,15 @@ pub enum AppError {
 impl From<io::Error> for AppError {
     fn from(error: io::Error) -> Self {
         AppError::Output(error)
+    }
+}
+
+impl From<Unanswered> for AppError {
+    fn from(why: Unanswered) -> Self {
+        match why {
+            Unanswered::TooSmall => AppError::TooSmall,
+            Unanswered::Unread(error) => AppError::Prompt(error),
+        }
     }
 }
 

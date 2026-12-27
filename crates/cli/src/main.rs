@@ -79,6 +79,7 @@ mod macos {
             AppError::Platform(_)
             | AppError::Unshown(_)
             | AppError::Prompt(_)
+            | AppError::TooSmall
             | AppError::Tool(_)
             | AppError::Writers(_)
             | AppError::Output(_) => 1,

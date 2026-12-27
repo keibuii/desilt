@@ -15,10 +15,24 @@ pub struct Entry {
     pub checked: bool,
 }
 
+/// Why nobody chose from the list.
+#[derive(Debug)]
+pub enum Unanswered {
+    /// It was not shown, as not even one entry would fit.
+    TooSmall,
+    Unread(io::Error),
+}
+
+impl From<io::Error> for Unanswered {
+    fn from(error: io::Error) -> Self {
+        Unanswered::Unread(error)
+    }
+}
+
 /// Who answers. `None` is a cancel.
 pub trait Prompt {
     /// The positions of the entries that were chosen.
-    fn choose(&mut self, entries: &[Entry]) -> io::Result<Option<Vec<usize>>>;
+    fn choose(&mut self, entries: &[Entry]) -> Result<Option<Vec<usize>>, Unanswered>;
     /// Whether to go on. Only `Some(true)` is a yes.
     fn confirm(&mut self, question: &str) -> io::Result<Option<bool>>;
 }
@@ -32,13 +46,11 @@ impl Prompt for Terminal {
     // Ctrl-C reaches the list as a byte, for which `console` raises the signal itself: with
     // the signal ignored, the list ends with `Interrupted`. It is ignored only until the
     // list is over, as a tool that is started later would inherit it.
-    fn choose(&mut self, entries: &[Entry]) -> io::Result<Option<Vec<usize>>> {
+    fn choose(&mut self, entries: &[Entry]) -> Result<Option<Vec<usize>>, Unanswered> {
         let term = Term::stdout();
         let (rows, columns) = term.size();
         let sheet = Sheet::new(entries, rows.into(), columns.into());
-        let sheet = sheet.ok_or_else(|| {
-            io::Error::other("the terminal is too small for the list; make the window larger")
-        })?;
+        let sheet = sheet.ok_or(Unanswered::TooSmall)?;
         let checked = entries.iter().map(|entry| entry.checked);
         let list = MultiSelect::new()
             .with_prompt(sheet.prompt)
@@ -51,7 +63,7 @@ impl Prompt for Terminal {
             let _ignored = InterruptIgnored::new()?;
             list.interact_on_opt(&term)
         };
-        answer.or_else(|error| cancel_or_fail(&term, error.into()))
+        Ok(answer.or_else(|error| cancel_or_fail(&term, error.into()))?)
     }
 
     // A line in the terminal's normal mode, so that it can be corrected before Enter, and

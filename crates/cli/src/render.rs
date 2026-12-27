@@ -316,6 +316,10 @@ pub fn error(out: &mut dyn Write, error: &AppError) -> io::Result<()> {
         AppError::Prompt(error) => {
             format!("could not read your answer, nothing was removed: {error}")
         }
+        AppError::TooSmall => {
+            "the terminal is too small for the list, nothing was removed: make the window larger"
+                .to_owned()
+        }
         AppError::Tool(error) => format!("cannot run the tool, nothing was removed: {error}"),
         AppError::Writers(error) => format!("cannot start cleaning, nothing was removed: {error}"),
     };
@@ -368,4 +372,20 @@ fn printable(text: &str) -> String {
         false => c.to_string(),
     };
     text.chars().map(escape).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_of_a_small_terminal_what_to_do_and_nothing_about_an_answer() {
+        let mut out = Vec::new();
+
+        error(&mut out, &AppError::TooSmall).unwrap();
+
+        let expected = "desilt: the terminal is too small for the list, nothing was removed: \
+                        make the window larger\n";
+        assert_eq!(String::from_utf8(out).unwrap(), expected);
+    }
 }

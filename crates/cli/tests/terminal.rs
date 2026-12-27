@@ -663,8 +663,8 @@ mod tests {
 
             let result = session.ends();
 
-            assert!(result.contains("Prompt("), "{size:?}: {result}");
-            assert!(result.contains("the terminal is too small"), "{result}");
+            // Nothing was asked, so there is no answer that could not be read.
+            assert!(result.contains("Err(TooSmall)"), "{size:?}: {result}");
             let kept = ["00", "01"].map(|number| {
                 let project = format!("code/{}/project-{number}", case.parent);
                 let built = session.fake.home.join(project).join("target/CACHEDIR.TAG");
