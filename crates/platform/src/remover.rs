@@ -179,7 +179,8 @@ fn remove_whole(
     };
     remove_on(target.identity().device, target.as_path(), remove).map_err(|stuck| {
         let left = if stuck.partly {
-            "the folder is not removed, and part of it may already be gone"
+            // All of it, when another program was removing it too.
+            "removing the folder stopped midway, and part or all of it may already be gone"
         } else {
             "nothing was removed"
         };

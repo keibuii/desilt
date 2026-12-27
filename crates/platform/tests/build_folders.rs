@@ -213,7 +213,7 @@ verified = "Tool 1, macOS 27.3, 2026-12-27"
     fn assert_nothing_was_removed(status: Status) {
         let message = message(status);
         assert!(message.starts_with("nothing was removed"), "{message}");
-        assert!(!message.contains("part of"), "{message}");
+        assert!(!message.contains("may already be"), "{message}");
     }
 
     #[test]
@@ -314,7 +314,8 @@ verified = "Tool 1, macOS 27.3, 2026-12-27"
         // Given back first, so that the temporary folder can be removed.
         permit(locked, 0o700);
         let message = message(status);
-        assert!(message.contains("part of it may already be"), "{message}");
+        let part = "part or all of it may already be gone";
+        assert!(message.contains(part), "{message}");
         assert!(message.contains("Permission denied"), "{message}");
         assert!(!message.contains("nothing was removed"), "{message}");
         assert_is_file(&kept, "kept");
