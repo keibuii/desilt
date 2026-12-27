@@ -3,13 +3,13 @@ id = "python-venv"
 # Python itself puts `pyvenv.cfg` into each environment, so nothing has to be beside it.
 #
 # `src` is not known: it may hold clones that somebody works in. Nor are `share`, `etc` and `man`,
-# which packages fill, but people as well.
+# which packages fill, but people as well. virtualenv may make a link called `.Python`, and a link
+# is never known.
 [folder]
 names = [".venv", "venv"]
 marks = ["pyvenv.cfg"]
 known = [
-    "bin/", "lib/", "include/", "pyvenv.cfg", ".gitignore", "CACHEDIR.TAG", ".lock", ".Python",
-    ".project",
+    "bin/", "lib/", "include/", "pyvenv.cfg", ".gitignore", "CACHEDIR.TAG", ".lock", ".project",
 ]
 
 # The Python of a framework runs as `Python`, which only `python` stands for.
@@ -20,7 +20,7 @@ running = ["python", "python3", "uv"]
 name = "Python environment"
 made_by = "Python or uv"
 recreated_by = "uv, pip, Poetry or Pipenv installs what the file beside it lists again"
-cost = "The project does not run until its packages are installed again, which takes a network connection. Packages that were added by hand and are written down in no file are gone. A `requirements.txt` may name no versions, and then other ones may be installed"
+cost = "The project does not run until its packages are installed again, which takes a network connection. Packages that were added by hand and are written down in no file are gone. A package that its server no longer has, or that needs a login, may not install again. A `requirements.txt` may name no versions, and then other ones may be installed. `uv sync` and `poetry install` leave out the extras of a project. The new environment may use another version of Python"
 
 [[again]]
 command = "uv sync"
@@ -43,14 +43,19 @@ folder = "venv"
 source = "https://pip.pypa.io/en/stable/user_guide/"
 verified = "pending"
 
+# Unless told so, Poetry and Pipenv make a new environment elsewhere. Their pages about it:
+# https://python-poetry.org/docs/configuration/
+# https://pipenv.pypa.io/en/latest/configuration.html
 [[again]]
-command = "poetry install"
+command = "POETRY_VIRTUALENVS_IN_PROJECT=true poetry install"
 file = "poetry.lock"
+folder = ".venv"
 source = "https://python-poetry.org/docs/cli/"
 verified = "pending"
 
 [[again]]
-command = "pipenv sync"
+command = "PIPENV_VENV_IN_PROJECT=1 pipenv sync"
 file = "Pipfile.lock"
+folder = ".venv"
 source = "https://pipenv.pypa.io/en/latest/commands.html"
 verified = "pending"
