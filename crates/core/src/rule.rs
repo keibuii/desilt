@@ -119,7 +119,7 @@ mod tests {
 
     // The last name is there for a pattern that takes every name.
     #[test]
-    fn no_project_rule_knows_a_name_that_people_give_to_their_own_folders() {
+    fn no_project_rule_takes_a_name_that_people_give_to_their_own_folders() {
         let own = [
             "src",
             "share",
@@ -133,8 +133,8 @@ mod tests {
 
         for rule in embedded_projects() {
             let known = rule.folder.known.iter();
-            let signs = known.flat_map(|known| known.entries.iter().chain(&known.folders_with));
-            for sign in signs {
+            let known = known.flat_map(|known| known.entries.iter().chain(&known.folders_with));
+            for sign in known.chain(&rule.folder.marks) {
                 let is_taken = |name: &&str| level_matches(&sign.pattern, OsStr::new(name));
                 let taken = own.iter().copied().find(is_taken);
                 assert_eq!(taken, None, "{}: {sign:?}", rule.id.0);
