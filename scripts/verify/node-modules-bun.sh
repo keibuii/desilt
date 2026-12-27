@@ -20,7 +20,7 @@ keep_in_git node_modules/
 copy_to "$BESIDE"
 
 # Bun clones each package from its store.
-is_removed_and_made_again little
+is_removed_and_made_again nothing
 
 is_held_by_git
 is_held_without bun.lock

@@ -238,9 +238,10 @@ put_back() {
   done < "$WORK/trash.new"
 }
 
-# for_good [little]: removes the build folders for good, and proves that they gave what was promised
-# and that nothing else is gone or changed. `little` is for a tool that shares its files with other
-# projects, so that desilt promises next to nothing on purpose.
+# for_good [little|nothing]: removes the build folders for good, and proves that they gave what was
+# promised and that nothing else is gone or changed. `little` is for a tool that shares its files
+# with other projects, so that desilt promises next to nothing on purpose, and `nothing` for one that
+# shares all of them.
 for_good() {
   say "clean --only $RULE --yes --permanent"
   around > "$WORK/around.before"
@@ -274,7 +275,7 @@ made_again() {
   is_offered_in "$APP"
 }
 
-# is_removed_and_made_again [little]: all that a trial proves of a way in APP.
+# is_removed_and_made_again [little|nothing]: all that a trial proves of a way in APP.
 is_removed_and_made_again() {
   through_the_trash
   echo "SIZES of ${CACHE[0]#"$CODE/"}: promised $PROMISED, du $(taken)"
@@ -297,10 +298,21 @@ taken() {
   echo $((kilobytes * 1024))
 }
 
-# For for_good, where the tool clones each file from its store. Removing the clone gives next to
-# nothing back, however large it looks, and desilt has to say so. How much became free is too coarse
-# to show that it was no more, so the file system is asked what each file has for itself.
+# For for_good, as `little` and `nothing` say.
 promises_little() {
+  promises_what_is_private
+  [ "$PROMISED" -gt 0 ] || fail "nothing is promised, though the tool also makes files of its own"
+}
+
+promises_nothing() {
+  promises_what_is_private
+  [ "$PROMISED" -eq 0 ] || fail "$PROMISED bytes are promised, though every file is shared"
+}
+
+# Where the tool clones each file from its store, removing the clone gives next to nothing back,
+# however large it looks, and desilt has to say so. How much became free is too coarse to show that
+# it was no more, so the file system is asked what each file has for itself.
+promises_what_is_private() {
   local taken private
   taken=$(taken)
   private=$(private_size "${CACHE[@]}")
@@ -309,7 +321,7 @@ promises_little() {
   [ "$(private_size "$WORK/own")" -ge 1000000 ] || fail "what a file has for itself is not read"
   [ "$private" -lt $((TOLERANCE / 4)) ] || fail "$private bytes would come back"
   [ "$taken" -gt $((5 * TOLERANCE)) ] || fail "$taken bytes are too few to prove anything"
-  [ "$PROMISED" -lt $((TOLERANCE / 4)) ] || fail "$PROMISED bytes are promised of a shared folder"
+  [ "$PROMISED" -eq "$private" ] || fail "$PROMISED bytes are promised, and $private would come back"
 }
 
 # private_size <path>...: ATTR_CMNEXT_PRIVATESIZE of all files, the bytes that no clone shares.

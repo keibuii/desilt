@@ -246,14 +246,15 @@ told_by_desilt() {
     END { exit !enough }' "$WORK/cleaned"
 }
 
-# kept_promise <rule> [little]: proves that the last cleaning freed what was PROMISED, as measured
-# here and as desilt says. Only of `little`, which is within the tolerance, desilt may tell no
-# growth. A trial that is short because others wrote to the disk has to be started again.
+# kept_promise <rule> [little|nothing]: proves that the last cleaning freed what was PROMISED, as
+# measured here and as desilt says. Only of `little` and `nothing`, which are within the tolerance,
+# desilt may tell no growth. A trial that is short because others wrote to the disk has to be started again.
 kept_promise() {
   local needed=$((PROMISED - TOLERANCE))
   echo "SPACE $1: free before $BEFORE, highest after $AFTER, freed $((AFTER - BEFORE)), promised $PROMISED"
   if [ $((AFTER - BEFORE)) -ge "$needed" ]; then
-    if [ "${2:-}" = little ] || told_by_desilt "$needed"; then return; fi
+    case ${2:-} in little | nothing) return ;; esac
+    if told_by_desilt "$needed"; then return; fi
   fi
   made_by_macos
   fail "less was freed than promised"
