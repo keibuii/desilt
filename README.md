@@ -96,6 +96,17 @@ In the list, the arrow keys move, Space turns a line on or off, `a` turns all on
 | uv unused cache entries | `uv-cache-unused` | REBUILD | `uv cache prune` | The next run of a `uvx` tool or script takes longer. Packages added by hand to an environment in the cache are gone |
 | Xcode derived data | `xcode-derived-data` | REBUILD | Trash | The next build takes much longer. Logs and test results of past runs do not come back |
 
+With `--projects <FOLDER>`, `desilt` also looks for these build folders in your projects, but none of them can be cleaned yet, because removing them has not been tried.
+
+| Item | Id | Folder | Can be cleaned | What it costs you |
+|---|---|---|---|---|
+| Cargo build folder | `cargo-target` | `target` | Not yet | The next build takes much longer. Programs you built are in it too |
+| Maven build folder | `maven-target` | `target` | Not yet | The next build takes longer. The reports of earlier test runs do not come back |
+| Next.js build folder | `next-build` | `.next` | Not yet | The application has to be built again. Pages and data that it stored while it ran do not come back as they were |
+| Installed packages | `node-modules` | `node_modules` | Not yet | Packages have to be installed again. Changes made by hand in a package, and packages that were linked or not saved, are gone |
+| Python environment | `python-venv` | `.venv`, `venv` | Not yet | Packages have to be installed again. Packages added by hand that no file lists are gone |
+| sbt build folder | `sbt-target` | `target` | Not yet | The next build takes longer. The reports of earlier test runs and the history of typed commands do not come back |
+
 ## What protects your files
 
 - Only known cache folders can be cleaned. Documents, Desktop, Downloads, Pictures, iCloud Drive, Mail, Messages, keychains, `.ssh` and `Library/Application Support`, where browsers keep bookmarks and passwords, are refused whatever a rule says.
