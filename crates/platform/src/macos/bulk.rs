@@ -54,7 +54,8 @@ pub enum Ask {
     PrivateSize,
     /// Whether it may share any. One that shares none is taken to have all of its own, which is
     /// true on a volume without snapshots. The private size says the same once the data is on
-    /// the disk, and may be zero before.
+    /// the disk, and may be zero before. A file with a resource fork is never taken to have all
+    /// of its own: macOS does not say when only the fork is shared.
     WhetherShared,
 }
 
@@ -115,9 +116,9 @@ fn start_over(mut folder: &File, entries: &mut Vec<Entry>) -> Result<(), PortErr
 
 /// Fills `buffer` with the next records and returns how many there are, zero at the end.
 fn read_some(folder: &File, ask: Ask, buffer: &mut [u8]) -> io::Result<usize> {
-    let about_sharing = match ask {
-        Ask::PrivateSize => libc::ATTR_CMNEXT_PRIVATESIZE,
-        Ask::WhetherShared => ATTR_CMNEXT_EXT_FLAGS,
+    let (about_fork, about_sharing) = match ask {
+        Ask::PrivateSize => (0, libc::ATTR_CMNEXT_PRIVATESIZE),
+        Ask::WhetherShared => (libc::ATTR_FILE_RSRCALLOCSIZE, ATTR_CMNEXT_EXT_FLAGS),
     };
     let mut wanted = libc::attrlist {
         bitmapcount: libc::ATTR_BIT_MAP_COUNT,
@@ -132,7 +133,7 @@ fn read_some(folder: &File, ask: Ask, buffer: &mut [u8]) -> io::Result<usize> {
             | libc::ATTR_CMN_FILEID,
         volattr: 0,
         dirattr: 0,
-        fileattr: libc::ATTR_FILE_LINKCOUNT | libc::ATTR_FILE_ALLOCSIZE,
+        fileattr: libc::ATTR_FILE_LINKCOUNT | libc::ATTR_FILE_ALLOCSIZE | about_fork,
         forkattr: about_sharing | libc::ATTR_CMNEXT_CLONEID | ATTR_CMNEXT_CLONE_REFCNT,
     };
     // SAFETY: the descriptor is open while `folder` is borrowed, `wanted` is a whole
@@ -347,6 +348,7 @@ fn file_record(
     let inode = fields.optional(returned.common, libc::ATTR_CMN_FILEID, Fields::u64)?;
     let links = fields.optional(file, libc::ATTR_FILE_LINKCOUNT, Fields::u32)?;
     let allocated = fields.optional(file, libc::ATTR_FILE_ALLOCSIZE, Fields::size)?;
+    let fork = fields.optional(file, libc::ATTR_FILE_RSRCALLOCSIZE, Fields::size)?;
     let private = fields.optional(extended, libc::ATTR_CMNEXT_PRIVATESIZE, Fields::size)?;
     let id = fields.optional(extended, libc::ATTR_CMNEXT_CLONEID, Fields::u64)?;
     let sharing = fields.optional(extended, ATTR_CMNEXT_EXT_FLAGS, Fields::u64)?;
@@ -356,7 +358,8 @@ fn file_record(
         .zip(copies)
         .filter(|&(_, copies)| copies > 1)
         .map(|(id, copies)| CloneInfo { id, copies });
-    let shares_nothing = sharing.is_some_and(|flags| flags & MAY_SHARE_BLOCKS == 0);
+    let shares_nothing = sharing.is_some_and(|flags| flags & MAY_SHARE_BLOCKS == 0)
+        && fork.flatten() == Some(Bytes(0));
     let private = match private {
         Some(private) => private,
         None => allocated.flatten().filter(|_| shares_nothing),
@@ -611,19 +614,25 @@ mod tests {
         assert_eq!(cloned, 0, "{}", io::Error::last_os_error());
     }
 
-    /// The private size of such a file leaves out its resource fork, which goes with it: see
-    /// `a_resource_fork` in `tests/reclaim.rs`.
+    // The clones share the fork, and macOS sets no flag for it.
     #[test]
-    fn a_resource_fork_that_is_not_shared_counts_as_its_own() {
+    fn a_file_with_a_resource_fork_has_to_be_asked() {
         let temp = TempDir::new().unwrap();
-        fs::write(temp.path().join("f"), "x").unwrap();
-        fs::write(temp.path().join("f/..namedfork/rsrc"), vec![1; 100_000]).unwrap();
+        let file = |name: &str| temp.path().join(name);
+        for (name, data) in [("both", "x"), ("only-fork", "")] {
+            fs::write(file(name), data).unwrap();
+            fs::write(file(name).join("..namedfork/rsrc"), vec![1; 100_000]).unwrap();
+        }
+        fs::copy(file("only-fork"), file("only-fork-copy")).unwrap();
 
         let told = read_asking(temp.path(), Ask::WhetherShared);
 
-        let record = told[0].record.unwrap();
-        assert!(record.allocated > Bytes(100_000));
-        assert_eq!(record.private, Some(record.allocated));
+        assert_eq!(told.len(), 3);
+        for entry in told {
+            let record = entry.record.unwrap();
+            assert!(record.allocated > Bytes(100_000));
+            assert_eq!((record.private, entry.needs_private_size), (None, true));
+        }
     }
 
     // Hand-made records, for what a healthy disk does not produce.
@@ -642,6 +651,7 @@ mod tests {
     const CLONEID: u32 = libc::ATTR_CMNEXT_CLONEID;
     const REFCNT: u32 = ATTR_CMNEXT_CLONE_REFCNT;
     const SHARING: u32 = ATTR_CMNEXT_EXT_FLAGS;
+    const FORK: u32 = libc::ATTR_FILE_RSRCALLOCSIZE;
     const ALL_COMMON: u32 = RETURNED | NAME | DEVID | OBJTYPE | FLAGS | FILEID;
 
     /// One record: the returned set, then `fields`, then the name it refers to.
@@ -746,17 +756,25 @@ mod tests {
 
     #[test]
     fn goes_by_the_flags_only_when_the_private_size_was_not_asked_for() {
-        let read = |flags: u32, extended: u32, sharing: u64| {
-            let mut fields = file_fields(flags, LINKS | ALLOC, extended & !SHARING);
+        let read_with_fork = |flags: u32, extended: u32, sharing: u64, fork: Option<i64>| {
+            let file = LINKS | ALLOC;
+            let mut fields = file_fields(flags, file, 0);
+            fields.extend(fork.iter().flat_map(|size| size.to_ne_bytes()));
+            if extended & PRIVATE != 0 {
+                fields.extend(4096_i64.to_ne_bytes());
+            }
             if extended & SHARING != 0 {
                 fields.extend(sharing.to_ne_bytes());
             }
-            let sets = [ALL_COMMON, LINKS | ALLOC, extended];
+            let file = file | fork.map_or(0, |_| FORK);
+            let sets = [ALL_COMMON, file, extended];
             let entry = parsed(&record(sets, &[], &fields, b"f"), 1)
                 .unwrap()
                 .remove(0);
             (entry.record.unwrap().private, entry.needs_private_size)
         };
+
+        let read = |flags, extended, sharing| read_with_fork(flags, extended, sharing, Some(0));
 
         let all_of_it = Some(Bytes(8192));
         assert_eq!(read(0, SHARING, 0), (all_of_it, false));
@@ -767,6 +785,10 @@ mod tests {
         assert_eq!(read(0, PRIVATE | SHARING, 0), (Some(Bytes(4096)), false));
         // Neither was said.
         assert_eq!(read(0, 0, 0), (None, true));
+        // A resource fork, one of a size that cannot be, and nothing said about one.
+        for fork in [Some(4096), Some(-1), None] {
+            assert_eq!(read_with_fork(0, SHARING, 0, fork), (None, true));
+        }
         assert_eq!(read(libc::UF_COMPRESSED, SHARING, 0), (None, false));
         assert_eq!(read(libc::UF_COMPRESSED, SHARING, 0x01), (None, false));
     }

@@ -125,11 +125,19 @@ impl Git for MacGit {
     fn sees_any_of_each(&self, questions: &[InRepository]) -> Vec<Result<bool, PortError>> {
         let git = self.clone();
         let ask = move |asked: &InRepository| git.sees_any(&asked.repository, &asked.folders);
-        let mut ahead = Ahead::start(questions.to_vec(), MacMeter::default().threads, ask);
-        let lost = || Err(PortError::Other("a thread that asks Git failed".to_owned()));
-        let answers = questions.iter().map(|asked| ahead.take(asked));
-        answers.map(|answer| answer.unwrap_or_else(lost)).collect()
+        let threads = MacMeter::default().threads;
+        answers(questions, Ahead::start(questions.to_vec(), threads, ask))
     }
+}
+
+/// One for each of `questions`. Where a thread failed, it is an error.
+fn answers(
+    questions: &[InRepository],
+    mut ahead: Ahead<InRepository, Result<bool, PortError>>,
+) -> Vec<Result<bool, PortError>> {
+    let lost = || Err(PortError::Other("a thread that asks Git failed".to_owned()));
+    let answers = questions.iter().map(|asked| ahead.take(asked));
+    answers.map(|answer| answer.unwrap_or_else(lost)).collect()
 }
 
 /// Git, asked about one repository. Each question fails when Git has anything to say on stderr:
@@ -336,6 +344,19 @@ mod tests {
         let (repository, target) = with_target(&fixture);
 
         assert!(!fixture.sees(&repository, &[target]));
+    }
+
+    #[test]
+    fn a_question_that_no_thread_asked_is_an_error() {
+        let question = InRepository {
+            repository: "/r".into(),
+            folders: vec!["/r/target".into()],
+        };
+        let questions = [question];
+
+        let nobody = Ahead::start(questions.to_vec(), 0, |_| Ok(false));
+
+        assert!(matches!(answers(&questions, nobody)[..], [Err(_)]));
     }
 
     #[test]

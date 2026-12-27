@@ -211,7 +211,20 @@ mod tests {
         fs::write(&file, "x").unwrap();
         write(&file.join("..namedfork/rsrc"));
 
-        volume.check((100, 100), 100);
+        // Too little is promised, as macOS leaves the fork out of the private size.
+        volume.check((0, 0), 100);
+    }
+
+    #[test]
+    #[ignore = "makes an APFS disk image, which has left a hung formatter on a Mac; CI runs it"]
+    fn a_resource_fork_shared_with_a_clone_kept() {
+        let volume = Volume::new("dc-shared-fork");
+        let file = volume.selected.join("a");
+        fs::write(&file, "").unwrap();
+        write(&file.join("..namedfork/rsrc"));
+        clone(&file, &volume.kept.join("a"));
+
+        volume.check((0, 0), 0);
     }
 
     #[test]

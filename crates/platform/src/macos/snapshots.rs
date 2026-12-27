@@ -6,6 +6,7 @@ use std::fs::File;
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStringExt;
+use std::os::unix::fs::MetadataExt;
 
 unsafe extern "C" {
     // From `<sys/snapshot.h>`; `libc` lacks it.
@@ -21,9 +22,17 @@ unsafe extern "C" {
 /// Whether the volume that `folder` is on has no snapshot, whoever made it. `false` also when
 /// the system does not say.
 pub(super) fn has_none(folder: &File) -> bool {
-    let top = mounted_at(folder).and_then(File::open);
-    top.and_then(|top| count_some(&top))
-        .is_ok_and(|count| count == 0)
+    let count = top_of_volume(folder).and_then(|top| count_some(&top));
+    count.is_ok_and(|count| count == 0)
+}
+
+fn top_of_volume(folder: &File) -> io::Result<File> {
+    let top = File::open(mounted_at(folder)?)?;
+    // Another volume may be mounted over it.
+    if top.metadata()?.dev() != folder.metadata()?.dev() {
+        return Err(io::Error::other("its volume cannot be reached"));
+    }
+    Ok(top)
 }
 
 /// The folder at the top of the volume that `folder` is on.
@@ -92,7 +101,6 @@ mod tests {
         let folder = File::open(temp.path()).unwrap();
         // The folder itself is not the top of a volume, for which the system has no answer.
         assert!(count_some(&folder).is_err());
-        let top = File::open(mounted_at(&folder).unwrap()).unwrap();
-        assert!(count_some(&top).is_ok());
+        assert!(count_some(&top_of_volume(&folder).unwrap()).is_ok());
     }
 }

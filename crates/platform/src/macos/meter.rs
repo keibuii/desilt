@@ -13,8 +13,10 @@ use super::crawl::crawl;
 use super::{port_error, snapshots};
 use crate::ahead::Ahead;
 
-/// Whatever the number of cores, as a thread mostly waits for the system: with 3 cores, 6 threads
-/// took a quarter less time than 3, and with 8 cores 12 were no better than 6.
+/// How many read one folder. A thread mostly waits for the system, so the number of cores does
+/// not matter much: with 3 cores, 6 threads took a quarter less time than 3, and with 8 cores 12
+/// were no better than 6. As many folders are measured at the same time, each with its own
+/// threads; those that find nothing to read only wait.
 const THREADS: usize = 6;
 
 /// Measures with this many threads.
@@ -135,15 +137,29 @@ fn walk(
     private_sizes: PrivateSizes,
 ) -> Result<Measurement, PortError> {
     let folder = open_folder(target).map_err(port_error)?;
-    let volume = Volume {
-        device: folder.metadata().map_err(port_error)?.dev(),
-        private_sizes: match private_sizes {
-            PrivateSizes::LeftOut => AskedFor::None,
-            // A snapshot can hold the data of any file, and only the private size tells.
-            PrivateSizes::Needed if snapshots::has_none(&folder) => AskedFor::WithSharedData,
-            PrivateSizes::Needed => AskedFor::All,
-        },
+    let device = folder.metadata().map_err(port_error)?.dev();
+    let walk_asking = |private_sizes: AskedFor| {
+        let volume = Volume {
+            device,
+            private_sizes,
+        };
+        walk_on(volume, target, threads)
     };
+    if private_sizes == PrivateSizes::LeftOut {
+        return walk_asking(AskedFor::None);
+    }
+    // A snapshot can hold the data of any file, and only the private size tells.
+    if snapshots::has_none(&folder) {
+        let found = walk_asking(AskedFor::WithSharedData);
+        // Unless one was made meanwhile.
+        if snapshots::has_none(&folder) {
+            return found;
+        }
+    }
+    walk_asking(AskedFor::All)
+}
+
+fn walk_on(volume: Volume, target: &Path, threads: usize) -> Result<Measurement, PortError> {
     let visit = |folder: &Path, scanner: &mut Scanner, subfolders: &mut Vec<PathBuf>| {
         scan(folder, volume, scanner, subfolders);
     };
@@ -481,6 +497,22 @@ mod tests {
         assert_eq!(found.unreadable, 0);
     }
 
+    // macOS runs from a snapshot, which holds all that is in this folder. It is only looked at.
+    #[test]
+    fn promises_nothing_that_a_snapshot_holds() {
+        let fonts = Path::new("/System/Library/Fonts");
+        let volume = Volume {
+            device: fs::metadata(fonts).unwrap().dev(),
+            private_sizes: AskedFor::WithSharedData,
+        };
+        let hasty = walk_on(volume, fonts, 2).unwrap().usage.reclaimable();
+        assert!(hasty.at_least > Bytes(0), "this folder shows nothing");
+
+        let found = walk(fonts, 2, PrivateSizes::Needed).unwrap();
+
+        assert_eq!(found.usage.reclaimable().at_least, Bytes(0));
+    }
+
     // Folders with clones and without take turns, as what one held decides how the next is read.
     #[test]
     fn finds_the_same_whichever_folders_are_asked_for_private_sizes() {
@@ -491,8 +523,10 @@ mod tests {
             fs::copy(&plain, &copy).unwrap();
             let beside = fixture.file(&format!("{number}/clones/beside"));
             let later = fixture.file(&format!("{number}/later/file"));
+            let forked = fixture.file(&format!("{number}/forked/file"));
+            fs::write(forked.join("..namedfork/rsrc"), vec![5; 9000]).unwrap();
             // Until its data is on the disk, a file may have a private size of zero.
-            for file in [plain, copy, beside, later] {
+            for file in [plain, copy, beside, later, forked] {
                 File::open(file).unwrap().sync_all().unwrap();
             }
         }
@@ -514,7 +548,7 @@ mod tests {
         let all = read_all(AskedFor::All);
 
         // Without the 6 MiB that each pair of clones shares.
-        assert_eq!(all.0.at_least, Bytes(12 * MIB));
+        assert_eq!(all.0.at_least, Bytes(18 * MIB));
         assert_eq!(read_all(AskedFor::WithSharedData), all);
         let left_out = read_all(AskedFor::None);
         assert_eq!(left_out.1, all.1);

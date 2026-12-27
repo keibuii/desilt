@@ -16,8 +16,10 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::{Duration, SystemTime};
 
-    use desilt_core::ports::{FoundFolders, Named, NamedKind, PortError};
-    use desilt_core::projects::{BuildFolder, Repository, RootProblem};
+    use desilt_core::ports::{
+        FoundFolders, Git, InRepository, Named, NamedKind, PortError, ReadPorts,
+    };
+    use desilt_core::projects::{BuildFolder, Repository, RootProblem, survey};
     use desilt_core::rule::{ProjectRule, Verified, embedded_projects, find_project};
     use desilt_core::survey::Hold;
     use desilt_core::usage::Bytes;
@@ -1001,6 +1003,37 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
             (code("mono"), builds(&["mono/b"])),
         ];
         assert_eq!(asked_git(&site), expected);
+    }
+
+    /// Git that forgets some of the questions it is asked together.
+    struct Forgets<'a>(&'a dyn Git);
+
+    impl Git for Forgets<'_> {
+        fn repository_of(&self, folder: &Path) -> Result<Option<PathBuf>, PortError> {
+            self.0.repository_of(folder)
+        }
+
+        fn sees_any(&self, repository: &Path, folders: &[PathBuf]) -> Result<bool, PortError> {
+            self.0.sees_any(repository, folders)
+        }
+
+        fn sees_any_of_each(&self, questions: &[InRepository]) -> Vec<Result<bool, PortError>> {
+            questions.iter().skip(1).map(|_| Ok(false)).collect()
+        }
+    }
+
+    #[test]
+    fn holds_a_folder_whose_answer_from_git_is_missing() {
+        let site = Site::ready();
+        let read = site.fakes.read();
+        let git = Forgets(read.git);
+        let read = ReadPorts { git: &git, ..read };
+
+        let folders = survey(&site.rules, &site.policy, &read).unwrap().folders;
+
+        assert_eq!(folders.len(), 1);
+        let hold = &folders[0].hold;
+        assert!(matches!(hold, Some(Hold::GitUnknown(_))), "{hold:?}");
     }
 
     #[test]

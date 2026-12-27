@@ -11,6 +11,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -233,7 +234,7 @@ impl Tools {
             let text = "the folder was replaced after it was checked, so nothing was cleaned";
             return Err(PortError::Other(text.to_owned()));
         }
-        tool.spawn().map_err(|error| failure(program, error))
+        spawn(&mut tool).map_err(|error| failure(program, error))
     }
 }
 
@@ -298,15 +299,14 @@ fn leads_to_any(file: &Path, programs: &[&str]) -> bool {
 /// What `xcode_select` prints when it says in time that they are installed.
 #[expect(clippy::disallowed_methods, reason = "this is platform::tools")]
 fn developer_tools(xcode_select: &Path) -> Option<Vec<u8>> {
-    let asked = Command::new(xcode_select)
-        .arg("-p")
+    let mut ask = Command::new(xcode_select);
+    ask.arg("-p")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .process_group(0)
-        .spawn();
+        .process_group(0);
     let (status, printed) = finish(
-        asked.ok()?,
+        spawn(&mut ask).ok()?,
         "xcode-select",
         XCODE_SELECT_LIMIT,
         OUTPUT_LIMIT,
@@ -317,11 +317,16 @@ fn developer_tools(xcode_select: &Path) -> Option<Vec<u8>> {
 
 /// Starts what [`Tools::sandboxed`] made, as the leader of its own process group.
 fn start_asked(mut run: Command, program: &str, stderr: Stdio) -> Result<Child, PortError> {
-    run.stdout(Stdio::piped())
-        .stderr(stderr)
-        .process_group(0)
-        .spawn()
-        .map_err(|error| failure(program, format!("its sandbox did not start: {error}")))
+    run.stdout(Stdio::piped()).stderr(stderr).process_group(0);
+    spawn(&mut run).map_err(|error| failure(program, format!("its sandbox did not start: {error}")))
+}
+
+/// Starts one program at a time. On macOS a program that another thread starts meanwhile can
+/// inherit the pipes of this one, and then they stay open until it ends as well.
+fn spawn(program: &mut Command) -> io::Result<Child> {
+    static STARTING: Mutex<()> = Mutex::new(());
+    let _alone = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
+    program.spawn()
 }
 
 /// Waits at most `limit` for `child`, which must lead a process group of its own, and returns how

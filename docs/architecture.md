@@ -51,6 +51,7 @@ desilt/
 │   │   ├── tools.rs            nơi duy nhất được chạy chương trình khác
 │   │   ├── tools/              hỏi một chương trình, đọc lỗi của nó
 │   │   ├── journal.rs          ghi log
+│   │   ├── ahead.rs            làm nhiều việc cùng lúc, trước khi được hỏi tới từng việc
 │   │   ├── macos/              getattrlistbulk, Trash, chương trình đang chạy, tìm thư mục build, hỏi Git
 │   │   └── windows/            thêm ở bước 4 của bản thiết kế
 │   └── cli/src/

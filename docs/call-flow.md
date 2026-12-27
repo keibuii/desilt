@@ -232,10 +232,12 @@ Chỉ `main` đổi lỗi thành mã thoát: `0` là xong, `1` là cả lệnh t
 
 ```rust
 // Good: reads like a list of steps
-fn approve_and_measure(facts: PathFacts, policy: &Policy, read: &ReadPorts<'_>) -> Result<Target, Hold> {
-    let path = guard::approve(facts, policy).map_err(Hold::Refused)?;
-    let usage = read.meter.measure(&path).map_err(Hold::Unreadable)?;
-    Ok(Target { path, usage })
+fn hold_by_programs(inspected: &mut [Inspected], read: &ReadPorts<'_>) {
+    hold_each(unheld(inspected).collect(), &|paths| use_hold(paths, read));
+    for folder in unheld(inspected) {
+        let project = project_of(&folder.rule, &folder.path, folder.repository.path());
+        folder.hold = project_hold(&folder.rule.running, project, read);
+    }
 }
 ```
 
