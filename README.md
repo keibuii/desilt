@@ -4,7 +4,7 @@ Finds caches on your Mac, and build folders in your projects, tells you how much
 
 [Tiếng Việt](README.vi.md)
 
-> **Not released yet.** There is no package to install, only the source code. Each rule about caches was tried for real on a throwaway Mac of GitHub (macOS 26.7.3, Apple silicon), and `desilt explain <id>` shows the version that was tried. The rules for [build folders in projects](#build-folders-in-your-projects) have not been tried yet. Works on macOS only; Windows is planned.
+> **Not released yet.** There is no package to install, only the source code. Each rule was tried for real on a throwaway Mac of GitHub (macOS 26.7.3, Apple silicon), and `desilt explain <id>` shows the version that was tried. For [build folders in projects](#build-folders-in-your-projects) that was done for each way to make them again, and a folder is held when its way was not tried. Works on macOS only; Windows is planned.
 
 ```
 $ desilt scan
@@ -105,9 +105,9 @@ In the list, the arrow keys move, Space turns a line on or off, `a` turns all on
 
 A developer often has more in the build folders of the projects than in caches: `target`, `node_modules`, `.venv` and `.next`. `desilt` looks for them only below a folder that you name with `--projects`, and then it looks at no cache.
 
-> **Still locked.** Removing a build folder has not been tried for real, so no rule for build folders is unlocked. `scan --projects` lists what is there, and a folder that passes the first two checks below says `shown only: removing it has not been tested yet`. Nothing in your projects can be removed.
+`scan --projects` only looks. `clean --projects` lets you choose, shows the plan and asks, and then moves what you chose to the Trash. **It really removes folders from your projects**, and it was [tried on small ones only](#limits), so read the plan before you answer `y`.
 
-This is what it prints for the made-up projects of the [demo](#try-it-without-risk), which treats the rules as unlocked:
+This is what a scan prints for the made-up projects of the [demo](#try-it-without-risk):
 
 ```
 $ desilt scan --projects ~/code
@@ -157,7 +157,7 @@ What it cannot do with build folders:
 - In a monorepo only a `node_modules` with a lockfile beside it can be selected, usually the one at the top. Those of the packages inside are held, and counted in one line.
 - Outside of a Git repository nothing says where a project ends, so `desilt` does not look for lockfiles in the folders above. A package that npm installed before it became a part of a pnpm workspace is then still shown with `npm ci`. The look into the folders above ends at the root of a repository, so a submodule or a repository inside another one is not covered either.
 - A uv or PDM project that also keeps a `requirements.txt` is held, as pip could have filled its `.venv` too, and `desilt` cannot tell which of them did.
-- What Deno, PDM, Poetry or Pipenv installed is recognised when the lockfile of that tool is beside it, but removing it has not been tested, so it is held.
+- What Deno, PDM, Poetry or Pipenv installed is recognised when the lockfile of that tool is beside it, and so is what Bun installed with its older `bun.lockb`. Removing these has not been tried, so they are held.
 - A Python environment is held when a package put a folder of its own right in it, such as `share` or `etc`, as people keep files there too. This was seen with matplotlib, JupyterLab and PyTorch. Pipenv puts a `src` there, so what it made is held for that as well.
 - A foreign file deeper than the first level is not seen, and neither is anything that you added inside `node_modules` or `.next`. This is a reason to leave the Trash on.
 - A build folder that you put somewhere else, or named otherwise (`CARGO_TARGET_DIR`, `distDir`), is not found.
@@ -181,8 +181,9 @@ What it cannot do with build folders:
 
 ## Limits
 
-- Removal of caches was tried only on macOS 26.7.3 with Apple silicon, and mostly with one version of each program. Reading was tried on macOS 27.3 too.
-- Moving to the Trash was tried only with the Cargo registry cache. The other rules that use the Trash were tried with `--permanent`; they all move files with the same code.
+- Removal was tried only on macOS 26.7.3 with Apple silicon, and mostly with one version of each program. Reading was tried on macOS 27.3 too.
+- Of the caches, only the Cargo registry cache was moved to the Trash. The other rules for caches that use the Trash were tried with `--permanent`; they all move files with the same code.
+- Build folders were tried on small projects made for that, once for each way to make them again: with Cargo, Maven, sbt 1, Next.js, npm, pnpm, Yarn 1 and 4, Bun, uv and pip. Each folder was moved to the Trash and put back, then deleted for good, then made again with the command that `desilt` shows, and the project worked again.
 - The browsers were tried without an account signed in to the browser itself, and without extensions that a user installed. What was checked is that the cleaning changed no file of the profile, and that the login cookie of a test website, the data it had stored and a bookmark were still there afterwards.
 - A cache that you moved to another place is shown, not cleaned.
 - It does not look for Docker images or duplicate files, and does not uninstall applications.

@@ -135,11 +135,11 @@ source = "https://doc.rust-lang.org/cargo/commands/cargo-clean.html"
 verified = "pending"
 ```
 
-- [ ] **Bước 1: Test đọc luật.** Trong `project_file.rs`: `reads_every_field`; `refuses_an_unknown_field`; `refuses_a_rule_without_a_way_to_make_it_again`; `refuses_an_empty_list_of_names`; `refuses_a_name_with_a_slash_or_a_star` (chỉ `names`); `refuses_a_parent_outside_of_beside` (`project/x` trong `marks`); `refuses_known_folders_with_without_known`; `refuses_two_recipes_for_the_same_file_and_mark`; `refuses_a_source_that_is_no_https_address`. Kiểu viết theo `rule/file.rs` (`samples`, `assert_refused`).
-- [ ] **Bước 2: Chạy, thấy thất bại.** `cargo test -p desilt-core project_file`
-- [ ] **Bước 3: Viết hai file.** Dùng lại `check_identity` (tách phần `os` ra, vì luật dự án không có trường đó), `check_source`, `read_verified`, `require_text`, `require_entries` của `check.rs`. Hai file mới cũng được `build.rs` biên dịch, nên chỉ dùng nhau qua `super`.
-- [ ] **Bước 4: Đóng gói.** `build.rs` ghi thêm bảng `PROJECT_TEXTS` từ `rules/projects/*`, với cùng cách báo lỗi. Hai thư mục không được có id trùng nhau: build thất bại, và `embedded_projects` có test `no_project_rule_shares_an_id_with_a_cache_rule`.
-- [ ] **Bước 5: Bộ kiểm tra, rồi commit** `feat(core): read rules for build folders in projects`
+- [x] **Bước 1: Test đọc luật.** Trong `project_file.rs`: `reads_every_field`; `refuses_an_unknown_field`; `refuses_a_rule_without_a_way_to_make_it_again`; `refuses_an_empty_list_of_names`; `refuses_a_name_with_a_slash_or_a_star` (chỉ `names`); `refuses_a_parent_outside_of_beside` (`project/x` trong `marks`); `refuses_known_folders_with_without_known`; `refuses_two_recipes_for_the_same_file_and_mark`; `refuses_a_source_that_is_no_https_address`. Kiểu viết theo `rule/file.rs` (`samples`, `assert_refused`).
+- [x] **Bước 2: Chạy, thấy thất bại.** `cargo test -p desilt-core project_file`
+- [x] **Bước 3: Viết hai file.** Dùng lại `check_identity` (tách phần `os` ra, vì luật dự án không có trường đó), `check_source`, `read_verified`, `require_text`, `require_entries` của `check.rs`. Hai file mới cũng được `build.rs` biên dịch, nên chỉ dùng nhau qua `super`.
+- [x] **Bước 4: Đóng gói.** `build.rs` ghi thêm bảng `PROJECT_TEXTS` từ `rules/projects/*`, với cùng cách báo lỗi. Hai thư mục không được có id trùng nhau: build thất bại, và `embedded_projects` có test `no_project_rule_shares_an_id_with_a_cache_rule`.
+- [x] **Bước 5: Bộ kiểm tra, rồi commit** `feat(core): read rules for build folders in projects`
 
 ### Task 2: Đi tìm, và đọc tên ở cạnh, ở trong
 
@@ -170,12 +170,12 @@ pub trait ProjectFinder {
 pub fn is_candidate(signs: &FolderSigns, name: &OsStr, parent: &Path, beside: &[Named]) -> bool;
 ```
 
-- [ ] **Bước 1: Test cho `is_candidate`** (thuần, không ổ đĩa): tên đúng nhưng thiếu file ở cạnh → `false`; mỗi nhóm trong `beside` đều phải có; `package.json` là symlink hoặc là thư mục → `false`; `app/` là file → `false`; `project/build.properties` chỉ tính khi thư mục cha tên `project`; so tên phân biệt hoa thường.
-- [ ] **Bước 2: Viết `is_candidate`,** so tên bằng `rule::level_matches`.
-- [ ] **Bước 3: Chuyển `crawl`, `Queue`, `State`, `Job` sang `macos/crawl.rs`,** không đổi hành vi. Commit riêng: `refactor(platform): move the parallel walk to a file of its own`
-- [ ] **Bước 4: Test cho `find`** trong thư mục tạm: thấy `a/target` cạnh `Cargo.toml`; không thấy `target` không có gì ở cạnh, nhưng vẫn đi vào trong nó và thấy dự án nằm ở đó; không đi vào thư mục đã nhận ra (`node_modules/x/node_modules` không hiện); không vào `.git`; không theo symlink, dù nó tên `node_modules`; thư mục không đọc được thì đếm vào `unreadable` và vẫn tìm tiếp; tên có dấu, dấu cách, xuống dòng vẫn tìm thấy; `root` không có → `PortError::NotFound`. Test `stays_on_the_volume` tạo ổ ảo thì gắn `#[ignore]` như các test cùng loại.
-- [ ] **Bước 5: Viết `macos/projects.rs`** với `pub struct MacProjects { pub threads: usize }`. Mỗi thư mục liệt kê một lần bằng `fs::read_dir` và `file_type`, so `dev` với thư mục gốc trước khi đọc. Không đọc nội dung file nào.
-- [ ] **Bước 6: Nối vào `MacPlatform::read_ports`,** thêm vào `Fakes` của `core` (gọi chưa chuẩn bị trước thì panic, như các cổng khác). Bộ kiểm tra, commit `feat(platform): find build folders below a folder`
+- [x] **Bước 1: Test cho `is_candidate`** (thuần, không ổ đĩa): tên đúng nhưng thiếu file ở cạnh → `false`; mỗi nhóm trong `beside` đều phải có; `package.json` là symlink hoặc là thư mục → `false`; `app/` là file → `false`; `project/build.properties` chỉ tính khi thư mục cha tên `project`; so tên phân biệt hoa thường.
+- [x] **Bước 2: Viết `is_candidate`,** so tên bằng `rule::level_matches`.
+- [x] **Bước 3: Chuyển `crawl`, `Queue`, `State`, `Job` sang `macos/crawl.rs`,** không đổi hành vi. Commit riêng: `refactor(platform): move the parallel walk to a file of its own`
+- [x] **Bước 4: Test cho `find`** trong thư mục tạm: thấy `a/target` cạnh `Cargo.toml`; không thấy `target` không có gì ở cạnh, nhưng vẫn đi vào trong nó và thấy dự án nằm ở đó; không đi vào thư mục đã nhận ra (`node_modules/x/node_modules` không hiện); không vào `.git`; không theo symlink, dù nó tên `node_modules`; thư mục không đọc được thì đếm vào `unreadable` và vẫn tìm tiếp; tên có dấu, dấu cách, xuống dòng vẫn tìm thấy; `root` không có → `PortError::NotFound`. Test `stays_on_the_volume` tạo ổ ảo thì gắn `#[ignore]` như các test cùng loại.
+- [x] **Bước 5: Viết `macos/projects.rs`** với `pub struct MacProjects { pub threads: usize }`. Mỗi thư mục liệt kê một lần bằng `fs::read_dir` và `file_type`, so `dev` với thư mục gốc trước khi đọc. Không đọc nội dung file nào.
+- [x] **Bước 6: Nối vào `MacPlatform::read_ports`,** thêm vào `Fakes` của `core` (gọi chưa chuẩn bị trước thì panic, như các cổng khác). Bộ kiểm tra, commit `feat(platform): find build folders below a folder`
 
 ### Task 3: Hỏi Git, và ai đang làm việc trong dự án
 
@@ -197,12 +197,12 @@ pub trait Git {
 // ReadPorts gains `pub git: &'a dyn Git`
 ```
 
-- [ ] **Bước 1: Test với `git` thật** trong repo tạm, mỗi ca một test: bị bỏ qua hoàn toàn → `false`; không bị bỏ qua → `true`; một file đã commit bằng `add -f` trong thư mục bị bỏ qua → `true`; `.gitignore` nằm bên trong môi trường (như `venv` của Python 3.13) → `false`; thư mục rỗng → `false`; tên có dấu cách, `*`, `[a]`, `:(top)`, xuống dòng → hỏi đúng thư mục đó, và một thư mục khác khớp mẫu không ảnh hưởng; hai thư mục, một bị thấy → `true`; đã commit hơn 64 KiB tên file → `true` chứ không phải lỗi; `.git` là file (worktree và submodule) → `repository_of` trả về đúng thư mục đó; repo ở home giả, dự án không có repo riêng → trả về home giả; `GIT_DIR`, `GIT_INDEX_FILE` trong môi trường trỏ đi nơi khác → không ảnh hưởng.
-- [ ] **Bước 2: Test không chạy chương trình của repo lạ.** Repo có `core.fsmonitor` trỏ tới một script `sleep 30`: câu trả lời đến trong 5 giây. Ghi trong báo cáo rằng bỏ `-c core.fsmonitor=false` thì test này thất bại.
-- [ ] **Bước 3: Viết phần gọi Git.** Các câu lệnh đúng như mục 4.3 của thiết kế, thêm `-C <repository>`, chạy trong sandbox `PROFILE` đang có, giới hạn 10 giây, bỏ mọi biến môi trường bắt đầu bằng `GIT_`, đặt `GIT_OPTIONAL_LOCKS=0`. Với câu 2, có chữ in ra thì là `true`, dù chương trình thoát thế nào; không in gì mà mã thoát khác 0 thì là lỗi. Danh sách của câu 3 phải đọc được trọn vẹn, không thì là lỗi. `/usr/bin/git` thêm vào `FORWARDERS`. `tools.rs` đang có 385 dòng code: phần riêng của Git nằm trong `git.rs`, `tools.rs` chỉ thêm một hàm chung (chạy một câu hỏi, cho biết có in gì không).
-- [ ] **Bước 4: Test cho `any_working_in`** với bảng tiến trình giả và một tiến trình thật do test tạo: có tên và thư mục hiện hành nằm trong dự án → `true`; đúng tên ở dự án khác → `false`; `zsh` ở trong dự án → `false`; `python` khớp `python3.13` và `Python`; không đọc được thư mục hiện hành của tiến trình cùng người dùng → lỗi; tiến trình đã kết thúc hoặc của người khác → bỏ qua; chính desilt → bỏ qua.
-- [ ] **Bước 5: Viết `process::current_folder(pid) -> io::Result<PathBuf>`** bằng `PROC_PIDVNODEPATHINFO` và `any_working_in`. Tên khớp như `is_called` hiện nay, cộng với đuôi là số phiên bản. Không đổi cách khớp của hai hàm đang có.
-- [ ] **Bước 6: Bộ kiểm tra, hai commit:** `feat(platform): ask Git whether it sees a folder`, `feat(platform): see which programs work in a project`
+- [x] **Bước 1: Test với `git` thật** trong repo tạm, mỗi ca một test: bị bỏ qua hoàn toàn → `false`; không bị bỏ qua → `true`; một file đã commit bằng `add -f` trong thư mục bị bỏ qua → `true`; `.gitignore` nằm bên trong môi trường (như `venv` của Python 3.13) → `false`; thư mục rỗng → `false`; tên có dấu cách, `*`, `[a]`, `:(top)`, xuống dòng → hỏi đúng thư mục đó, và một thư mục khác khớp mẫu không ảnh hưởng; hai thư mục, một bị thấy → `true`; đã commit hơn 64 KiB tên file → `true` chứ không phải lỗi; `.git` là file (worktree và submodule) → `repository_of` trả về đúng thư mục đó; repo ở home giả, dự án không có repo riêng → trả về home giả; `GIT_DIR`, `GIT_INDEX_FILE` trong môi trường trỏ đi nơi khác → không ảnh hưởng.
+- [x] **Bước 2: Test không chạy chương trình của repo lạ.** Repo có `core.fsmonitor` trỏ tới một script `sleep 30`: câu trả lời đến trong 5 giây. Ghi trong báo cáo rằng bỏ `-c core.fsmonitor=false` thì test này thất bại.
+- [x] **Bước 3: Viết phần gọi Git.** Các câu lệnh đúng như mục 4.3 của thiết kế, thêm `-C <repository>`, chạy trong sandbox `PROFILE` đang có, giới hạn 10 giây, bỏ mọi biến môi trường bắt đầu bằng `GIT_`, đặt `GIT_OPTIONAL_LOCKS=0`. Với câu 2, có chữ in ra thì là `true`, dù chương trình thoát thế nào; không in gì mà mã thoát khác 0 thì là lỗi. Danh sách của câu 3 phải đọc được trọn vẹn, không thì là lỗi. `/usr/bin/git` thêm vào `FORWARDERS`. `tools.rs` đang có 385 dòng code: phần riêng của Git nằm trong `git.rs`, `tools.rs` chỉ thêm một hàm chung (chạy một câu hỏi, cho biết có in gì không).
+- [x] **Bước 4: Test cho `any_working_in`** với bảng tiến trình giả và một tiến trình thật do test tạo: có tên và thư mục hiện hành nằm trong dự án → `true`; đúng tên ở dự án khác → `false`; `zsh` ở trong dự án → `false`; `python` khớp `python3.13` và `Python`; không đọc được thư mục hiện hành của tiến trình cùng người dùng → lỗi; tiến trình đã kết thúc hoặc của người khác → bỏ qua; chính desilt → bỏ qua.
+- [x] **Bước 5: Viết `process::current_folder(pid) -> io::Result<PathBuf>`** bằng `PROC_PIDVNODEPATHINFO` và `any_working_in`. Tên khớp như `is_called` hiện nay, cộng với đuôi là số phiên bản. Không đổi cách khớp của hai hàm đang có.
+- [x] **Bước 6: Bộ kiểm tra, hai commit:** `feat(platform): ask Git whether it sees a folder`, `feat(platform): see which programs work in a project`
 
 ### Task 4: Lần sửa gần nhất
 
@@ -210,10 +210,10 @@ pub trait Git {
 
 **Interfaces — Produces:** `Measurement` thêm `pub last_changed: Option<SystemTime>`: lần sửa mới nhất của file và thư mục ở trong, kể cả chính nó. Tính cả thư mục, vì pnpm và uv chép file kèm thời gian cũ từ kho, nên chỉ thư mục mới cho biết lần cài.
 
-- [ ] **Bước 1: Test:** ba file có thời gian đặt trước và một thư mục mới hơn → lấy cái mới nhất; file trong thư mục con sâu vẫn tính; thời gian ở tương lai trả về nguyên như đã đọc.
-- [ ] **Bước 2: Xin thêm `ATTR_CMN_MODTIME`** trong `getattrlistbulk`, đọc đúng thứ tự bit của `man 2 getattrlist`, kiểm tra độ dài trước khi đọc.
-- [ ] **Bước 3: Đo.** Một cây khoảng 100.000 file trong scratchpad, trước và sau, mỗi bên 10 lần xen kẽ, bản release. Chậm hơn quá 3% thì báo lại thay vì commit.
-- [ ] **Bước 4: Bộ kiểm tra, commit** `feat(platform): tell when a folder last changed`
+- [x] **Bước 1: Test:** ba file có thời gian đặt trước và một thư mục mới hơn → lấy cái mới nhất; file trong thư mục con sâu vẫn tính; thời gian ở tương lai trả về nguyên như đã đọc.
+- [x] **Bước 2: Xin thêm `ATTR_CMN_MODTIME`** trong `getattrlistbulk`, đọc đúng thứ tự bit của `man 2 getattrlist`, kiểm tra độ dài trước khi đọc.
+- [x] **Bước 3: Đo.** Một cây khoảng 100.000 file trong scratchpad, trước và sau, mỗi bên 10 lần xen kẽ, bản release. Chậm hơn quá 3% thì báo lại thay vì commit.
+- [x] **Bước 4: Bộ kiểm tra, commit** `feat(platform): tell when a folder last changed`
 
 ### Task 5: Xét bằng chứng
 
@@ -262,10 +262,10 @@ pub fn survey(rules: &[ProjectRule], policy: &Policy, read: &ReadPorts<'_>) -> R
 - **Dự án** để hỏi `any_working_in` là `repository`, không có thì là thư mục cha.
 - **Thư mục gốc:** bỏ cái trùng và cái nằm trong cái khác. Nếu chính nó, hoặc một thư mục quanh nó bên dưới home, là thư mục build theo `is_candidate` thì là `InBuildFolder`.
 
-- [ ] **Bước 1: Test cho chốt chặn.** `check_project_root`: chính home, ngoài home, trong hoặc quanh một thư mục được bảo vệ (`~/Library`), qua symlink, ổ khác, người khác sở hữu: đều bị từ chối. `approve_build_folder`: ở ngoài mọi `project_roots`, và chính `project_root` → `OutsideProjects`; thư mục cache → `OutsideProjects`; `project_roots` rỗng → từ chối mọi thứ. `approve` không chấp nhận thư mục chỉ nằm trong `project_roots`. Mở rộng property test đang có.
-- [ ] **Bước 2: Test cho `judge` và `survey` bằng cổng giả.** Một test bảng `one_missing_piece_is_enough_to_hold`: bắt đầu từ một dự án đủ mọi thứ (không bị giữ), bỏ đi đúng một bằng chứng mỗi lần, và so lý do. Thêm một test cho mỗi gạch đầu dòng ở trên, cho thứ tự lý do, và cho việc **không hỏi** Git hay tiến trình khi bước trước đã giữ.
-- [ ] **Bước 3: Viết phần còn thiếu.** `match` trên `Hold` và `Refusal` ở `platform/journal.rs` và `cli/render` phải đủ nhánh; câu chữ ở Task 7, tên trong JSON và nhật ký: `no_mark`, `foreign_entry`, `no_record`, `seen_by_git`, `git_unknown`, `project_in_use`.
-- [ ] **Bước 4: Bộ kiểm tra, hai commit:** `feat(core): let the guard approve folders in named projects`, `feat(core): hold a build folder unless all evidence is there`
+- [x] **Bước 1: Test cho chốt chặn.** `check_project_root`: chính home, ngoài home, trong hoặc quanh một thư mục được bảo vệ (`~/Library`), qua symlink, ổ khác, người khác sở hữu: đều bị từ chối. `approve_build_folder`: ở ngoài mọi `project_roots`, và chính `project_root` → `OutsideProjects`; thư mục cache → `OutsideProjects`; `project_roots` rỗng → từ chối mọi thứ. `approve` không chấp nhận thư mục chỉ nằm trong `project_roots`. Mở rộng property test đang có.
+- [x] **Bước 2: Test cho `judge` và `survey` bằng cổng giả.** Một test bảng `one_missing_piece_is_enough_to_hold`: bắt đầu từ một dự án đủ mọi thứ (không bị giữ), bỏ đi đúng một bằng chứng mỗi lần, và so lý do. Thêm một test cho mỗi gạch đầu dòng ở trên, cho thứ tự lý do, và cho việc **không hỏi** Git hay tiến trình khi bước trước đã giữ.
+- [x] **Bước 3: Viết phần còn thiếu.** `match` trên `Hold` và `Refusal` ở `platform/journal.rs` và `cli/render` phải đủ nhánh; câu chữ ở Task 7, tên trong JSON và nhật ký: `no_mark`, `foreign_entry`, `no_record`, `seen_by_git`, `git_unknown`, `project_in_use`.
+- [x] **Bước 4: Bộ kiểm tra, hai commit:** `feat(core): let the guard approve folders in named projects`, `feat(core): hold a build folder unless all evidence is there`
 
 ### Task 6: Lập kế hoạch và xoá cả thư mục
 
@@ -304,13 +304,13 @@ impl MacPlatform {
 
 **Thứ tự ngay trước khi xoá một thư mục build:** đo lại (repo Git khác hoặc phần không đọc được ở trong) → `any_running_from`, `any_working_in` → `prove` (tên, file ở cạnh, dấu, mục lạ, lockfile, `verified`, Git) → `journal.started` → `paths.facts` → `clear_build_folder` → xoá → `journal.finished`. Khác lúc quét ở bất kỳ đâu thì `Skipped`.
 
-- [ ] **Bước 1: Test biên dịch** cho `Proof`, `ClearedFolder` theo kiểu `compile_fail` của `ClearedPath`: không tự viết ra được, không dùng hai lần, và `trash_contents` không nhận `ClearedFolder`, `trash_folder` không nhận `ClearedPath`.
-- [ ] **Bước 2: Test cho `build_for_projects` và `execute`** bằng cổng giả: chỉ thư mục được chọn có bước, dù cùng luật với thư mục khác; mục bị giữ thì không; `expected` gộp `Usage` trước khi tính; so đúng thứ tự lời gọi ở trên; mỗi bằng chứng mất đi sau khi quét → `Skipped` với đúng lý do và không có lời gọi xoá; `Proof` của thư mục khác → `ChangedSinceScan`; không ghi được nhật ký → không xoá.
-- [ ] **Bước 3: Viết phần `core`.** Với một bước `Build`, `Operation::Delete` gọi `delete_folder`, còn lại gọi `trash_folder`: nhầm thì nhầm về phía lấy lại được.
-- [ ] **Bước 4: Test cho `remover`** trong thư mục tạm: `delete_folder` xoá cả thư mục và không đụng gì ở cạnh; symlink ở trong bị xoá mà đích còn nguyên; thư mục bị thay sau khi kiểm tra → không xoá gì; bản debug không đưa gì vào Trash của ổ chứa home. Test Trash thật (thành **một** mục) chạy trên ổ ảo, `#[ignore]`.
-- [ ] **Bước 5: Viết `trash_folder`, `delete_folder`** bằng `remove_entry` và `leads_to_cleared` đang có.
-- [ ] **Bước 6: Test cho `policy_with_projects`** (Review Focus 1): tương đối, `.`, `/` ở cuối, khác hoa thường, symlink tới nơi khác trong home → đường dẫn thật; symlink tới `Documents` → `Protected`; không tồn tại, hoặc là file → `Unreadable`.
-- [ ] **Bước 7: Bộ kiểm tra, commit** theo từng ý: `feat(core): plan and remove single build folders`, `feat(platform): remove a whole build folder`
+- [x] **Bước 1: Test biên dịch** cho `Proof`, `ClearedFolder` theo kiểu `compile_fail` của `ClearedPath`: không tự viết ra được, không dùng hai lần, và `trash_contents` không nhận `ClearedFolder`, `trash_folder` không nhận `ClearedPath`.
+- [x] **Bước 2: Test cho `build_for_projects` và `execute`** bằng cổng giả: chỉ thư mục được chọn có bước, dù cùng luật với thư mục khác; mục bị giữ thì không; `expected` gộp `Usage` trước khi tính; so đúng thứ tự lời gọi ở trên; mỗi bằng chứng mất đi sau khi quét → `Skipped` với đúng lý do và không có lời gọi xoá; `Proof` của thư mục khác → `ChangedSinceScan`; không ghi được nhật ký → không xoá.
+- [x] **Bước 3: Viết phần `core`.** Với một bước `Build`, `Operation::Delete` gọi `delete_folder`, còn lại gọi `trash_folder`: nhầm thì nhầm về phía lấy lại được.
+- [x] **Bước 4: Test cho `remover`** trong thư mục tạm: `delete_folder` xoá cả thư mục và không đụng gì ở cạnh; symlink ở trong bị xoá mà đích còn nguyên; thư mục bị thay sau khi kiểm tra → không xoá gì; bản debug không đưa gì vào Trash của ổ chứa home. Test Trash thật (thành **một** mục) chạy trên ổ ảo, `#[ignore]`.
+- [x] **Bước 5: Viết `trash_folder`, `delete_folder`** bằng `remove_entry` và `leads_to_cleared` đang có.
+- [x] **Bước 6: Test cho `policy_with_projects`** (Review Focus 1): tương đối, `.`, `/` ở cuối, khác hoa thường, symlink tới nơi khác trong home → đường dẫn thật; symlink tới `Documents` → `Protected`; không tồn tại, hoặc là file → `Unreadable`.
+- [x] **Bước 7: Bộ kiểm tra, commit** theo từng ý: `feat(core): plan and remove single build folders`, `feat(platform): remove a whole build folder`
 
 ### Task 7: `scan --projects` và `explain`
 
@@ -350,10 +350,10 @@ pub projects: Vec<PathBuf>,
 
 **Lỗi tham số, mã 2:** thư mục không có, bị từ chối, hoặc nằm trong thư mục build. Câu nói tên thư mục và lý do, ví dụ ``cannot look in `~/Documents/code`: Documents, Desktop, Downloads and other protected folders are never cleaned``.
 
-- [ ] **Bước 1: Test cả lệnh** trên home giả với `git` thật và một luật `verified` tự viết: danh sách đúng như ví dụ của thiết kế (sáu dòng, sáu trạng thái); JSON; tên có ký tự điều khiển được viết ra an toàn, ở cả hai dạng; `scan --projects` không đổi một byte hay thời gian nào trong home giả (`snapshot`), và không tạo thư mục nhật ký; `scan` không có `--projects` in ra y như trước; mỗi lỗi tham số có mã 2 và chưa quét gì.
-- [ ] **Bước 2: Viết phần còn thiếu.** Câu của `Hold` nằm trong một chỗ dùng chung với cache, không chép `match` thành hai bản.
-- [ ] **Bước 3: `explain cargo-target`** in tên thư mục, file ở cạnh, dấu, các mục quen thuộc, từng cách tạo lại với `Tested` và `Source` riêng. Id lạ thì liệt kê cả hai loại luật.
-- [ ] **Bước 4: Bộ kiểm tra, commit** `feat(cli): show build folders in named projects`
+- [x] **Bước 1: Test cả lệnh** trên home giả với `git` thật và một luật `verified` tự viết: danh sách đúng như ví dụ của thiết kế (sáu dòng, sáu trạng thái); JSON; tên có ký tự điều khiển được viết ra an toàn, ở cả hai dạng; `scan --projects` không đổi một byte hay thời gian nào trong home giả (`snapshot`), và không tạo thư mục nhật ký; `scan` không có `--projects` in ra y như trước; mỗi lỗi tham số có mã 2 và chưa quét gì.
+- [x] **Bước 2: Viết phần còn thiếu.** Câu của `Hold` nằm trong một chỗ dùng chung với cache, không chép `match` thành hai bản.
+- [x] **Bước 3: `explain cargo-target`** in tên thư mục, file ở cạnh, dấu, các mục quen thuộc, từng cách tạo lại với `Tested` và `Source` riêng. Id lạ thì liệt kê cả hai loại luật.
+- [x] **Bước 4: Bộ kiểm tra, commit** `feat(cli): show build folders in named projects`
 
 ### Task 8: `clean --projects`
 
@@ -369,10 +369,10 @@ pub projects: Vec<PathBuf>,
 | `--only` với id của luật cache | mã 2: `` `npm-cache` is not about projects. For projects: ... `` |
 | `--only` với id của luật dự án, không có `--projects` | mã 2: `` `cargo-target` needs --projects <FOLDER> `` |
 
-- [ ] **Bước 1: Test cả lệnh:** từng dòng của bảng; mục bị giữ không làm mã thành 3, còn mục đã chọn mà bị bỏ qua thì có; hai `target` cùng luật, chọn một, cái kia còn nguyên; kế hoạch nói đường dẫn đầy đủ, `Cost`, và `To get it back: run ... in the project`; bằng chứng mất đi giữa kế hoạch và câu trả lời → không xoá, mã 3; nhật ký có đủ hai dòng; mọi lần chạy có thể xoá đều dùng `--permanent` trên home giả.
-- [ ] **Bước 2: Viết phần còn thiếu,** dùng lại `carry_out`, câu hỏi và báo cáo đang có.
-- [ ] **Bước 3: Test trong terminal giả** (`terminal.rs`): không chọn gì rồi Enter là huỷ, không dọn gì.
-- [ ] **Bước 4: Bộ kiểm tra, commit** `feat(cli): remove chosen build folders`
+- [x] **Bước 1: Test cả lệnh:** từng dòng của bảng; mục bị giữ không làm mã thành 3, còn mục đã chọn mà bị bỏ qua thì có; hai `target` cùng luật, chọn một, cái kia còn nguyên; kế hoạch nói đường dẫn đầy đủ, `Cost`, và `To get it back: run ... in the project`; bằng chứng mất đi giữa kế hoạch và câu trả lời → không xoá, mã 3; nhật ký có đủ hai dòng; mọi lần chạy có thể xoá đều dùng `--permanent` trên home giả.
+- [x] **Bước 2: Viết phần còn thiếu,** dùng lại `carry_out`, câu hỏi và báo cáo đang có.
+- [x] **Bước 3: Test trong terminal giả** (`terminal.rs`): không chọn gì rồi Enter là huỷ, không dọn gì.
+- [x] **Bước 4: Bộ kiểm tra, commit** `feat(cli): remove chosen build folders`
 
 ### Task 9: Năm luật còn lại
 
@@ -416,17 +416,17 @@ Danh sách `known`:
 | `maven-target` | `classes/`, `test-classes/`, `generated-sources/`, `generated-test-sources/`, `maven-status/`, `maven-archiver/`, `surefire-reports/`, `failsafe-reports/`, `surefire/`. Không có `.jar` và `.war` |
 | `sbt-target` | thư mục có `zinc/` hoặc `sbt-1.0/` ở trong, `streams/`, `global-logging/`, `task-temp-directory/`, `config-classes/`, `test-reports/`, `bg-jobs/`, `.history3`, `active.json`. Không có `out/` |
 
-- [ ] **Bước 1: Test fixture** cho luật dự án, cùng kiểu với cache: `must_go`, `must_stay`, thêm `ignored` (nội dung `.gitignore`). Mỗi fixture có một thư mục **trùng tên nhưng không phải của công cụ**. Test: đúng những gì phải mất nằm trong thư mục chọn được; mọi lockfile của `again` đều có mặt trong một fixture; bỏ dấu hoặc file ở cạnh thì không còn chọn được; các luật dùng chung một tên thư mục đều có `known`; `target` của Cargo có thêm một mục lạ (`samples/x`) thì bị giữ.
-- [ ] **Bước 2: Viết năm luật,** mỗi luật một commit `rule(<id>): add ...`, thân commit nói nguồn. `cost` nói phần không quay lại đúng như mục 4.1.
-- [ ] **Bước 3: Bảng trong hai README,** ghi là chưa dọn được vì chưa thử. Bộ kiểm tra.
+- [x] **Bước 1: Test fixture** cho luật dự án, cùng kiểu với cache: `must_go`, `must_stay`, thêm `ignored` (nội dung `.gitignore`). Mỗi fixture có một thư mục **trùng tên nhưng không phải của công cụ**. Test: đúng những gì phải mất nằm trong thư mục chọn được; mọi lockfile của `again` đều có mặt trong một fixture; bỏ dấu hoặc file ở cạnh thì không còn chọn được; các luật dùng chung một tên thư mục đều có `known`; `target` của Cargo có thêm một mục lạ (`samples/x`) thì bị giữ.
+- [x] **Bước 2: Viết năm luật,** mỗi luật một commit `rule(<id>): add ...`, thân commit nói nguồn. `cost` nói phần không quay lại đúng như mục 4.1.
+- [x] **Bước 3: Bảng trong hai README,** ghi là chưa dọn được vì chưa thử. Bộ kiểm tra.
 
 ### Task 10: Tài liệu và bản dùng thử
 
 **Files:** Modify `README.md`, `README.vi.md`, `CLAUDE.md`, `docs/{architecture,call-flow,demo,code-conventions}.md`, `crates/cli/examples/demo.rs`.
 
-- [ ] README: `--projects` làm gì, bốn điều phải đúng trước khi một thư mục được chọn, không bao giờ chọn sẵn, giới hạn (Documents và Desktop, `node_modules` con trong monorepo, file lạ nằm sâu, thư mục build đặt chỗ khác). `call-flow.md` có sơ đồ cho luồng mới; `architecture.md` có cổng mới, `Proof`, `rules/projects`.
-- [ ] Bản dùng thử có `~/code` với đủ sáu trạng thái, `check` và `reset` tính cả phần đó, và chạy được `scripts/demo.sh clean --projects target/demo/home/code` (đường dẫn đúng như chỗ demo để home giả).
-- [ ] Commit `docs: explain build folders in projects`, `feat(cli): add projects to the demo`
+- [x] README: `--projects` làm gì, bốn điều phải đúng trước khi một thư mục được chọn, không bao giờ chọn sẵn, giới hạn (Documents và Desktop, `node_modules` con trong monorepo, file lạ nằm sâu, thư mục build đặt chỗ khác). `call-flow.md` có sơ đồ cho luồng mới; `architecture.md` có cổng mới, `Proof`, `rules/projects`.
+- [x] Bản dùng thử có `~/code` với đủ sáu trạng thái, `check` và `reset` tính cả phần đó, và chạy được `scripts/demo.sh clean --projects target/demo/home/code` (đường dẫn đúng như chỗ demo để home giả).
+- [x] Commit `docs: explain build folders in projects`, `feat(cli): add projects to the demo`
 
 ### Task 11: Thử xoá thật: Cargo, Maven, sbt
 
@@ -443,29 +443,29 @@ Danh sách `known`:
 7. Các ca phải bị giữ, mỗi ca so lý do rồi thử `clean --only --yes` và thấy không mất gì: file đã commit ở trong; bỏ `.gitignore`; thư mục lạ ở tầng đầu; công cụ đang làm việc trong dự án.
 8. Repo có `core.fsmonitor` trỏ tới một chương trình `sleep 60`: thư mục vẫn chọn được và câu trả lời đến ngay. Sandbox cấm ghi, nên một chương trình ghi dấu lại sẽ không chứng minh được gì.
 
-- [ ] Chỉ mở khoá đúng `again` đang thử trong bản sao của máy ảo. Dòng cuối: `VERIFIED <id> [<file>] = "<app> <version>, macOS <version>, <ngày>"`.
-- [ ] Mỗi script qua `bash -n`, shellcheck và `check-verify.sh` ở đây trước khi đẩy. Không chạy ở đây.
-- [ ] Danh sách `known` được bổ sung theo những gì công cụ thật tạo ra, kèm log của lần chạy làm bằng chứng. Thử cả build nhiều kiểu (Cargo: `--release`, `--target`, `doc`, `test`, profile tự đặt; Maven: `package`; sbt: `test`, `package`).
-- [ ] Commit `test: try the rules for Cargo, Maven and sbt for real`
+- [x] Chỉ mở khoá đúng `again` đang thử trong bản sao của máy ảo. Dòng cuối: `VERIFIED <id> [<file>] = "<app> <version>, macOS <version>, <ngày>"`.
+- [x] Mỗi script qua `bash -n`, shellcheck và `check-verify.sh` ở đây trước khi đẩy. Không chạy ở đây.
+- [x] Danh sách `known` được bổ sung theo những gì công cụ thật tạo ra, kèm log của lần chạy làm bằng chứng. Thử cả build nhiều kiểu (Cargo: `--release`, `--target`, `doc`, `test`, profile tự đặt; Maven: `package`; sbt: `test`, `package`).
+- [x] Commit `test: try the rules for Cargo, Maven and sbt for real`
 
 ### Task 12: Thử xoá thật: node_modules và Next.js
 
 **Files:** Create `scripts/verify/node-modules-{npm,pnpm,yarn-classic,yarn,bun}.sh`, `scripts/verify/next-build.sh`. Modify workflow.
 
-- [ ] Như Task 11 cho từng công cụ. `node-modules-npm` thử cả `package-lock.json` và `npm-shrinkwrap.json`. Có ít nhất một gói với phần chạy được trong `.bin`.
-- [ ] Thêm các ca: lockfile chỉ có ở thư mục cha; monorepo (gốc dọn được, con bị giữ và được gom); `next dev` đang chạy từ gốc monorepo giữ được `apps/shop/.next`; pnpm báo `at_least` nhỏ và đúng dù `du` lớn, và kho của pnpm không đổi một byte.
-- [ ] Commit `test: try the rules for node_modules and Next.js for real`
+- [x] Như Task 11 cho từng công cụ. `node-modules-npm` thử cả `package-lock.json` và `npm-shrinkwrap.json`. Có ít nhất một gói với phần chạy được trong `.bin`.
+- [x] Thêm các ca: lockfile chỉ có ở thư mục cha; monorepo (gốc dọn được, con bị giữ và được gom); `next dev` đang chạy từ gốc monorepo giữ được `apps/shop/.next`; pnpm báo `at_least` nhỏ và đúng dù `du` lớn, và kho của pnpm không đổi một byte.
+- [x] Commit `test: try the rules for node_modules and Next.js for real`
 
 ### Task 13: Thử xoá thật: môi trường Python
 
 **Files:** Create `scripts/verify/python-venv-{uv,pip}.sh`. Modify workflow.
 
-- [ ] Như Task 11 cho `uv.lock` và `requirements.txt`. Thêm: `pyproject.toml` không có lockfile → `no_record`; môi trường có gói cài kiểu `-e` từ một repo Git ở trong → bị giữ; `python` đang chạy từ môi trường → bị giữ; môi trường của `venv` tự có `.gitignore` ở trong mà dự án không bỏ qua nó → vẫn chọn được.
-- [ ] Commit `test: try the rules for Python environments for real`
+- [x] Như Task 11 cho `uv.lock` và `requirements.txt`. Thêm: `pyproject.toml` không có lockfile → `no_record`; môi trường có gói cài kiểu `-e` từ một repo Git ở trong → bị giữ; `python` đang chạy từ môi trường → bị giữ; môi trường của `venv` tự có `.gitignore` ở trong mà dự án không bỏ qua nó → vẫn chọn được.
+- [x] Commit `test: try the rules for Python environments for real`
 
 ### Task 14: Mở khoá
 
 - [ ] Mọi job của `verify-projects.yml` và `verify-rules.yml` xanh trên cùng một commit.
-- [ ] Mỗi `again` đã thử một dòng `verified`, đúng bằng dòng `VERIFIED` trong log. Mỗi luật một commit `rule(<id>): record verification`. `poetry.lock`, `Pipfile.lock`, `bun.lockb` vẫn `pending`.
-- [ ] Hai README: bảng luật và phần giới hạn theo đúng những gì đã thử. Thiết kế: trạng thái và mọi chỗ khác với bản đã làm.
+- [x] Mỗi `again` đã thử một dòng `verified`, đúng bằng dòng `VERIFIED` trong log. Mỗi luật một commit `rule(<id>): record verification`. `poetry.lock`, `Pipfile.lock`, `bun.lockb` vẫn `pending`.
+- [x] Hai README: bảng luật và phần giới hạn theo đúng những gì đã thử. Thiết kế: trạng thái và mọi chỗ khác với bản đã làm.
 - [ ] PR, CI xanh, review toàn nhánh, rồi gộp bằng cách đẩy đúng commit đã qua CI.

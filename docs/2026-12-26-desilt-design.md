@@ -38,7 +38,9 @@ Vì vậy chỉ mức "ít nhất" được dùng làm con số chính: nó có 
 
 **Bản 1 (macOS):** các lệnh `scan`, `clean`, `explain` và bộ luật ở mục 6.
 
-**Không làm trong bản 1:** giao diện đồ hoạ, gỡ ứng dụng, tìm file trùng, "tăng tốc máy", dọn registry, tiến trình chạy nền, thu thập dữ liệu người dùng, tự cập nhật, chạy bằng `sudo`, tìm `node_modules` hay `target` trong các dự án, Docker image.
+**Không làm trong bản 1:** giao diện đồ hoạ, gỡ ứng dụng, tìm file trùng, "tăng tốc máy", dọn registry, tiến trình chạy nền, thu thập dữ liệu người dùng, tự cập nhật, chạy bằng `sudo`, Docker image.
+
+**Thư mục build trong các dự án** (`node_modules`, `target`...) có [thiết kế riêng](2026-12-26-project-folders-design.md).
 
 **Coi là thất bại dù chạy được:**
 - Xoá mất một file người dùng cần.
@@ -231,7 +233,7 @@ Bản 1 đạt khi:
 2. **`clean`** với chốt chặn, Trash, lệnh chính chủ và log.
 3. **Phát hành trên GitHub:** README tiếng Anh và tiếng Việt, hướng dẫn viết luật, CI, bản cài qua Homebrew và `cargo install`.
 4. **Windows:** cùng lõi và định dạng luật, thêm luật riêng, Recycle Bin, không đi theo junction, hard link. Phần hệ thống chỉ dùng lệnh của Microsoft. Cần một máy Windows thật để thử trước khi phát hành. Có tài liệu thiết kế riêng.
-5. **Sau đó, cân nhắc từng mục:** chỉ quét lại chỗ thay đổi (FSEvents, USN Journal), rác trong dự án, Docker, giao diện đồ hoạ.
+5. **Sau đó, cân nhắc từng mục:** chỉ quét lại chỗ thay đổi (FSEvents, USN Journal), Docker, giao diện đồ hoạ.
 
 Kế hoạch triển khai kế tiếp chỉ gồm bước 1 đến 3.
 
@@ -241,7 +243,7 @@ Kế hoạch triển khai kế tiếp chỉ gồm bước 1 đến 3.
 - Giao diện CLI bằng **tiếng Anh**, vì phát hành trên GitHub. README có thêm bản tiếng Việt.
 - Mặc định **đưa vào Trash**. An toàn hơn, đổi lại phải dọn Trash mới có thêm dung lượng.
 - **Chưa làm quét lại nhanh** ở bản 1, vì chưa đo được lợi ích và dễ báo số cũ.
-- Bản 1 **chưa gồm** `node_modules` và Docker.
+- Bản 1 **chưa gồm** Docker.
 - Con số chính là **mức tối thiểu chắc chắn**, nên đôi khi thấp hơn thực tế.
 - **uv không được chọn sẵn**, dù đây có thể là mục lớn nhất trên máy lập trình viên.
 - Phát hành qua **Homebrew tap và `cargo install`**, chưa mua tài khoản Apple Developer để ký binary. Tải binary trực tiếp từ trình duyệt vì thế chưa được hỗ trợ.

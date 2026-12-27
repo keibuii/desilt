@@ -710,4 +710,5 @@ Giới hạn: không có tài khoản nào đăng nhập vào chính trình duy�
 ## Ngoài kế hoạch này
 
 - **Snapshot Time Machine chưa thử tự động được**, vì tạo snapshot trên ổ ảo cần quyền hệ thống. Code giấu "likely" khi có snapshot và có test đơn vị cho việc đó. Cần thử tay trên một máy có dùng Time Machine.
-- Windows, quét lại nhanh, `node_modules`, Docker, giao diện đồ hoạ: xem mục 8 của bản thiết kế.
+- Windows, quét lại nhanh, Docker, giao diện đồ hoạ: xem mục 8 của bản thiết kế.
+- Thư mục build trong các dự án: có [kế hoạch riêng](2026-12-27-project-folders-plan.md).

@@ -4,7 +4,7 @@ Tìm cache trên máy Mac, và thư mục build trong dự án của bạn, cho 
 
 [English](README.md)
 
-> **Chưa phát hành.** Chưa có gói cài sẵn, chỉ có mã nguồn. Từng luật cho cache đã được thử xoá thật trên máy Mac dùng một lần của GitHub (macOS 26.7.3, chip Apple), và `desilt explain <id>` cho biết phiên bản đã thử. Các luật cho [thư mục build trong dự án](#thư-mục-build-trong-dự-án) thì chưa được thử. Hiện chỉ có bản cho macOS, Windows sẽ làm sau.
+> **Chưa phát hành.** Chưa có gói cài sẵn, chỉ có mã nguồn. Từng luật đã được thử xoá thật trên máy Mac dùng một lần của GitHub (macOS 26.7.3, chip Apple), và `desilt explain <id>` cho biết phiên bản đã thử. Với [thư mục build trong dự án](#thư-mục-build-trong-dự-án) thì từng cách tạo lại được thử riêng, và thư mục có cách chưa được thử thì bị giữ lại. Hiện chỉ có bản cho macOS, Windows sẽ làm sau.
 
 ```
 $ desilt scan
@@ -105,9 +105,9 @@ Nhóm **SAFE** tự quay lại và được chọn sẵn. Nhóm **REBUILD** có 
 
 Với lập trình viên, thư mục build trong các dự án thường chiếm nhiều chỗ hơn cache: `target`, `node_modules`, `.venv` và `.next`. `desilt` chỉ tìm chúng bên dưới thư mục mà bạn chỉ định bằng `--projects`, và khi đó không xem cache nào.
 
-> **Còn đang khoá.** Việc xoá thư mục build chưa được thử thật, nên chưa luật nào cho thư mục build được mở khoá. `scan --projects` liệt kê những gì đang có, và thư mục qua được hai bước kiểm tra đầu bên dưới thì ghi `shown only: removing it has not been tested yet`. Chưa xoá được gì trong dự án của bạn.
+`scan --projects` chỉ xem. `clean --projects` cho bạn chọn, hiện kế hoạch và hỏi lại, rồi đưa những gì bạn chọn vào Thùng rác. **Nó thật sự xoá thư mục khỏi dự án của bạn**, và mới chỉ được [thử trên các dự án nhỏ](#giới-hạn), nên hãy đọc kế hoạch trước khi trả lời `y`.
 
-Đây là kết quả cho các dự án giả của [bản dùng thử](#thử-mà-không-sợ-mất-gì), nơi các luật được coi như đã mở khoá:
+Đây là kết quả quét các dự án giả của [bản dùng thử](#thử-mà-không-sợ-mất-gì):
 
 ```
 $ desilt scan --projects ~/code
@@ -157,7 +157,7 @@ Với thư mục build, những điều chưa làm được:
 - Trong monorepo chỉ `node_modules` có lockfile ở cạnh mới chọn được, thường là cái ở gốc. Cái của các gói con bị giữ lại, và được đếm chung trong một dòng.
 - Ngoài repo Git thì không có gì cho biết dự án kết thúc ở đâu, nên `desilt` không tìm lockfile ở các thư mục phía trên. Một gói con được npm cài trước khi trở thành một phần của workspace pnpm thì khi đó vẫn hiện với lệnh `npm ci`. Việc tìm ở các thư mục phía trên dừng ở gốc của repo, nên submodule hay một repo nằm trong repo khác cũng không được tính tới.
 - Dự án dùng uv hoặc PDM mà còn giữ `requirements.txt` thì bị giữ lại, vì pip cũng có thể đã cài vào `.venv` của nó, và `desilt` không biết được là công cụ nào.
-- Thứ do Deno, PDM, Poetry hay Pipenv cài thì nhận ra được khi lockfile của công cụ đó ở ngay cạnh, nhưng việc xoá nó chưa được thử, nên bị giữ lại.
+- Thứ do Deno, PDM, Poetry hay Pipenv cài thì nhận ra được khi lockfile của công cụ đó ở ngay cạnh, và thứ do Bun cài với `bun.lockb` kiểu cũ cũng vậy. Việc xoá chúng chưa được thử, nên chúng bị giữ lại.
 - Môi trường Python bị giữ lại khi một gói đặt thư mục riêng của nó ngay ở tầng đầu, như `share` hay `etc`, vì người dùng cũng để file riêng ở đó. Đã thấy với matplotlib, JupyterLab và PyTorch. Pipenv đặt `src` ở đó, nên môi trường do nó tạo ra còn bị giữ vì lý do này nữa.
 - File lạ nằm sâu hơn tầng đầu thì không thấy, và thứ bạn tự thêm vào trong `node_modules` hay `.next` cũng vậy. Đây là một lý do để giữ cách đưa vào Thùng rác.
 - Thư mục build bạn đặt chỗ khác hoặc đặt tên khác (`CARGO_TARGET_DIR`, `distDir`) thì không tìm thấy.
@@ -181,8 +181,9 @@ Với thư mục build, những điều chưa làm được:
 
 ## Giới hạn
 
-- Việc xoá cache mới chỉ được thử trên macOS 26.7.3, máy dùng chip Apple, và phần lớn chỉ với một phiên bản của mỗi chương trình. Việc đọc thì đã thử cả trên macOS 27.3.
-- Việc chuyển vào Thùng rác mới chỉ được thử với mục Gói Cargo đã tải. Các luật khác dùng Thùng rác thì được thử với `--permanent`; tất cả dùng chung một đoạn code để chuyển file.
+- Việc xoá mới chỉ được thử trên macOS 26.7.3, máy dùng chip Apple, và phần lớn chỉ với một phiên bản của mỗi chương trình. Việc đọc thì đã thử cả trên macOS 27.3.
+- Trong các cache, chỉ mục Gói Cargo đã tải là đã được thử chuyển vào Thùng rác. Các luật cache khác dùng Thùng rác thì được thử với `--permanent`; tất cả dùng chung một đoạn code để chuyển file.
+- Thư mục build được thử trên các dự án nhỏ tạo ra cho việc đó, mỗi cách tạo lại một lần: với Cargo, Maven, sbt 1, Next.js, npm, pnpm, Yarn 1 và 4, Bun, uv và pip. Mỗi thư mục được đưa vào Thùng rác rồi chuyển về chỗ cũ, sau đó xoá thẳng, rồi tạo lại bằng đúng lệnh mà `desilt` hiện ra, và dự án chạy lại được.
 - Các trình duyệt được thử khi chưa có tài khoản nào đăng nhập vào chính trình duyệt, và không có extension do người dùng cài. Điều đã kiểm tra là việc dọn không làm đổi file nào trong hồ sơ trình duyệt, và sau đó cookie đăng nhập của một trang web thử, dữ liệu mà trang đó đã lưu và một bookmark vẫn còn.
 - Cache mà bạn đã chuyển sang chỗ khác thì chỉ hiện lên, không dọn.
 - Không tìm Docker image hay file trùng, và không gỡ ứng dụng.

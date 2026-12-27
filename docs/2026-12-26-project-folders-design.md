@@ -1,10 +1,10 @@
 # Thiết kế: dọn thư mục build trong dự án
 
-Bổ sung cho [thiết kế desilt](2026-12-26-desilt-design.md). **Trạng thái:** đã duyệt ngày 2026-12-27. Cách làm: [kế hoạch](2026-12-27-project-folders-plan.md).
+Bổ sung cho [thiết kế desilt](2026-12-26-desilt-design.md). **Trạng thái:** đã làm xong ngày 2026-12-27. Cách làm: [kế hoạch](2026-12-27-project-folders-plan.md).
 
 ## 1. Làm gì và vì sao
 
-Các luật hiện có chỉ dọn cache dùng chung của máy. Với lập trình viên, phần lớn dung lượng thường nằm ở chỗ khác: `target` của Cargo, `node_modules`, `.venv` trong từng dự án, kể cả những dự án đã lâu không mở.
+Các luật về cache chỉ dọn phần dùng chung của máy. Với lập trình viên, phần lớn dung lượng thường nằm ở chỗ khác: `target` của Cargo, `node_modules`, `.venv` trong từng dự án, kể cả những dự án đã lâu không mở.
 
 Phần này tìm các thư mục đó trong **thư mục mà người dùng chỉ định**, cho biết thật sự lấy lại được bao nhiêu, và đưa những cái được chọn vào Thùng rác.
 
@@ -31,11 +31,11 @@ $ desilt scan --projects ~/code
 
 IN YOUR PROJECTS                 at least   last changed
   [ ] engine/target              4.1 GB     3 days ago
+  [ ] parser/target              1.2 GB     skipped: it also holds `samples`, which desilt does not know as something Cargo makes
   [ ] shop/node_modules          612 MB     8 months ago
+  [ ] old-tool/node_modules      310 MB     skipped: Git does not ignore everything in it
   [ ] shop/.next                 240 MB     8 months ago
   [ ] api/.venv                  95 MB      skipped: nothing here says which packages to install again
-  [ ] old-tool/node_modules      310 MB     skipped: Git does not ignore everything in it
-  [ ] parser/target              1.2 GB     skipped: it also holds `samples`, which desilt does not know as something Cargo makes
 
 Nothing is selected for you.     Next: desilt clean --projects ~/code
 ```
@@ -65,7 +65,7 @@ Một thư mục được đề nghị dọn khi qua **đủ** các bước sau.
 flowchart TD
     name["Tên đúng, và cạnh nó có file<br/>cấu hình của công cụ?"] -->|không| ignore["Không hiện"]
     name -->|có| mark["Bên trong có dấu của công cụ,<br/>và không có gì lạ?"]
-    mark -->|đúng| again["Có ghi lại cần cài gì<br/>để tạo lại?"]
+    mark -->|đúng| again["Có ghi lại cần cài gì để tạo lại,<br/>và chỉ một công cụ có thể đã cài?"]
     again -->|có| git["Git bỏ qua mọi thứ trong đó?<br/>(không dùng Git thì qua)"]
     git -->|đúng| use["Không có chương trình<br/>nào đang dùng?"]
     use -->|đúng| ok["Cho chọn"]
@@ -88,21 +88,21 @@ flowchart TD
 
 - **Vì sao lockfile phải ở ngay cạnh:** lockfile ở thư mục cha chưa chắc ghi cho thư mục con này. Một `package-lock.json` để quên ở `~/code` sẽ thành "bằng chứng" cho mọi dự án bên dưới. Hệ quả: trong monorepo chỉ `node_modules` ở gốc được dọn. Các `node_modules` con bị giữ lại, và được gom thành một dòng đếm để danh sách không dài.
 - **Lockfile phải của đúng công cụ đã cài.** Trong một dự án có thể còn lockfile cũ của công cụ khác. Vì vậy ngoài lockfile ở cạnh, bên trong `node_modules` phải có dấu của công cụ đó: `.package-lock.json` (npm từ bản 7), `.modules.yaml` (pnpm), `.yarn-integrity` (Yarn 1), `.yarn-state.yml` (Yarn bản mới), thư mục `.deno/` (Deno). Tài liệu của Bun chỉ nói tới một dấu, là [`.bun/`](https://bun.com/docs/pm/isolated-installs), và nó chỉ có khi cài theo kiểu tách riêng (isolated installs): kiểu này là mặc định cho workspace mới và có thể bật ở dự án khác, còn lại thì không có dấu nào. Vì vậy cách tạo lại bằng Bun không đòi dấu, nhưng chỉ tính khi bên trong **không có dấu của công cụ nào khác** và ở cạnh không có lockfile của công cụ nào khác. Có lockfile mà không có dấu hợp với nó thì thư mục bị giữ, với câu nói rõ điều đó.
-- **Nhiều công cụ cùng có thể đã cài thì giữ lại.** pnpm và Bun để nguyên dấu của công cụ dùng trước đó. Sau khi đổi từ npm sang pnpm, có thể có đủ hai lockfile và hai dấu, và khi đã thêm một gói thì `npm ci` chạy lỗi (đã thấy trên máy dùng một lần). Vì vậy, trong các cách có file ở cạnh và tạo ra đúng thư mục này, cách có dấu được coi là có thể khi dấu đó ở trong, cách không có dấu thì luôn luôn. Khi có một cách không có dấu thì mọi cách có file ở cạnh đều được tính, vì chẳng có gì ở trong nói cho nó: npm 6 chẳng hạn cũng không để lại dấu. Nếu các cách được tính có từ hai lệnh khác nhau trở lên thì thư mục bị giữ, kể cả khi có cách chưa được thử. Hai lockfile cùng một lệnh (`package-lock.json` với `npm-shrinkwrap.json`, `bun.lock` với `bun.lockb`) thì không sao. Điều này đúng với mọi luật có nhiều cách, nên `.venv` có cả `uv.lock` và `requirements.txt` ở cạnh cũng bị giữ. Với việc nghi ngờ này thì tên viết hoa viết thường khác đi, hay là thư mục hoặc liên kết, cũng được tính.
-- **Lockfile ở phía trên chỉ gây nghi ngờ, không bao giờ là bằng chứng.** Một gói từng dùng npm có thể đã trở thành một phần của workspace pnpm: lockfile và dấu của npm còn đó, còn pnpm chỉ đặt lockfile và dấu ở gốc. Vì vậy tool xem các thư mục từ trên dự án tới gốc của repo Git, kể cả gốc. Ở đó có file của một cách tạo ra đúng thư mục này bằng lệnh khác với lệnh sắp đề nghị thì thư mục bị giữ, không cần biết có dấu nào. Cùng một lệnh (npm trong workspace của npm) thì không sao. Không đọc được một thư mục phía trên thì cũng giữ. `yarn.lock` là file của cả hai cách dùng Yarn, nên một gói có `yarn.lock` riêng nằm dưới một `yarn.lock` khác bị giữ. Ngoài Git thì không có gì cho biết dự án kết thúc ở đâu, nên không tìm. Câu hỏi này được hỏi lúc quét và hỏi lại ngay trước khi xoá.
-- **Lệnh tạo lại phải tạo ra đúng thư mục đó.** `uv sync` tạo `.venv`, không tạo `venv`, nên `uv.lock` chỉ là bằng chứng cho `.venv`. `requirements.txt` không tự tạo môi trường, nên lệnh có hai bước và ghi rõ tên thư mục. Poetry và Pipenv theo mặc định đặt môi trường ở chỗ khác, nên lệnh của hai cách này phải kèm thiết lập đặt nó vào `.venv`, chỉ tính cho `.venv`, và còn khoá cho tới khi thử riêng. PDM thì theo mặc định tạo `.venv` ngay trong dự án.
+- **Nhiều công cụ cùng có thể đã cài thì giữ lại.** pnpm và Bun để nguyên dấu của công cụ dùng trước đó. Sau khi đổi từ npm sang pnpm, có thể có đủ hai lockfile và hai dấu, và khi đã thêm một gói thì `npm ci` chạy lỗi (đã thấy trên máy dùng một lần). Vì vậy, trong các cách có file ở cạnh và tạo ra đúng thư mục này, cách có dấu được coi là có thể khi dấu đó ở trong, cách không có dấu thì luôn luôn. Khi có một cách không có dấu thì mọi cách có file ở cạnh đều được tính, vì chẳng có gì ở trong nói cho nó: npm 6 chẳng hạn cũng không để lại dấu. Nếu các cách được tính có từ hai lệnh khác nhau trở lên thì thư mục bị giữ (`SeveralRecords`), kể cả khi có cách chưa được thử. Hai lockfile cùng một lệnh (`package-lock.json` với `npm-shrinkwrap.json`, `bun.lock` với `bun.lockb`) thì không sao. Điều này đúng với mọi luật có nhiều cách, nên `.venv` có cả `uv.lock` và `requirements.txt` ở cạnh cũng bị giữ. Với việc nghi ngờ này thì tên viết hoa viết thường khác đi, hay là thư mục hoặc liên kết, cũng được tính.
+- **Lockfile ở phía trên chỉ gây nghi ngờ, không bao giờ là bằng chứng.** Một gói từng dùng npm có thể đã trở thành một phần của workspace pnpm: lockfile và dấu của npm còn đó, còn pnpm chỉ đặt lockfile và dấu ở gốc. Vì vậy tool xem các thư mục từ trên dự án tới gốc của repo Git, kể cả gốc. Ở đó có file của một cách tạo ra đúng thư mục này bằng lệnh khác với lệnh sắp đề nghị thì thư mục cũng bị giữ với lý do `SeveralRecords`, không cần biết có dấu nào. Cùng một lệnh (npm trong workspace của npm) thì không sao. Không đọc được một thư mục phía trên thì cũng giữ. `yarn.lock` là file của cả hai cách dùng Yarn, nên một gói có `yarn.lock` riêng nằm dưới một `yarn.lock` khác bị giữ. Ngoài Git thì không có gì cho biết dự án kết thúc ở đâu, nên không tìm. Câu hỏi này được hỏi lúc quét và hỏi lại ngay trước khi xoá.
+- **Lệnh tạo lại phải tạo ra đúng thư mục đó.** `uv sync` tạo `.venv`, không tạo `venv`, nên `uv.lock` chỉ là bằng chứng cho `.venv`. `requirements.txt` không tự tạo môi trường, nên lệnh có hai bước và ghi rõ tên thư mục. Poetry và Pipenv theo mặc định đặt môi trường ở chỗ khác, nên lệnh của hai cách này phải kèm thiết lập đặt nó vào `.venv`, và chỉ tính cho `.venv`. PDM thì theo mặc định tạo `.venv` ngay trong dự án.
 - **Vì sao chỉ có `pyproject.toml` là chưa đủ:** file đó có thể chỉ chứa cấu hình của công cụ khác, không ghi gói nào. `requirements.txt` thì được chấp nhận, nhưng nó có thể không ghi phiên bản, nên `cost` nói rõ bản cài lại có thể khác.
 
 Tất cả thuộc nhóm REBUILD.
 
-**Thử riêng từng công cụ.** `node_modules` do npm, pnpm, Yarn, Bun hay Deno tạo ra là năm chuyện khác nhau, nên thử với npm không mở khoá cho Yarn. Mỗi cách tạo lại (mỗi loại lockfile) có `source` và `verified` riêng, và bắt đầu là `pending`. Lockfile chưa được thử thì mục đó bị giữ với câu "chưa được thử" như hiện nay. Đợt đầu thử npm, pnpm, Yarn (bản 1 và bản mới), Bun, `uv.lock` và `requirements.txt`. `deno.lock`, `poetry.lock`, `pdm.lock` và `Pipfile.lock` để `pending`: nhận ra được để không đề nghị nhầm lệnh của công cụ khác, nhưng chưa dọn.
+**Thử riêng từng công cụ.** `node_modules` do npm, pnpm, Yarn, Bun hay Deno tạo ra là năm chuyện khác nhau, nên thử với npm không mở khoá cho Yarn. Mỗi cách tạo lại (mỗi loại lockfile) có `source` và `verified` riêng, và bắt đầu là `pending`. Cách chưa được thử thì mục đó bị giữ với câu "chưa được thử". Đã thử: npm (`package-lock.json` và `npm-shrinkwrap.json`), pnpm, Yarn (bản 1 và bản 4), Bun (`bun.lock`), `uv.lock`, và `requirements.txt` cho cả `.venv` lẫn `venv`. Còn `pending`: `bun.lockb`, `deno.lock`, `poetry.lock`, `pdm.lock` và `Pipfile.lock`. Chúng được nhận ra để không đề nghị nhầm lệnh của công cụ khác, nhưng không dọn được.
 
 **Mỗi luật phải nói trước phần không quay lại:**
 
 - `cargo-target`: chương trình đã build nằm trong đó, ví dụ `target/release/<tên>`. Ai đang chạy nó từ đó thì phải build lại.
-- `node-modules`: sửa đổi làm bằng tay trong gói đã cài, và gói được nối vào (`npm link`) hoặc cài mà không ghi lại.
-- `next-build`: bản build đang dùng để chạy thử. Phải `next build` lại. Trang và dữ liệu mà ứng dụng tự lưu lại trong lúc chạy cũng ở đó ([Next.js](https://nextjs.org/docs/app/guides/self-hosting)), và không quay lại như cũ.
-- `python-venv`: gói cài thêm bằng tay mà không ghi vào file nào.
+- `node-modules`: sửa đổi làm bằng tay trong gói đã cài, gói được nối vào (`npm link`) hoặc cài mà không ghi lại, code mà một công cụ sinh thêm vào trong gói, và mọi thứ của riêng người dùng trong thư mục. `npm ci` còn cần đúng các cờ đã dùng khi tạo lockfile.
+- `next-build`: bản build đang dùng để chạy thử. Phải `next build` lại, sau khi đã cài các gói của dự án. Trang và dữ liệu mà ứng dụng tự lưu lại trong lúc chạy cũng ở đó ([Next.js](https://nextjs.org/docs/app/guides/self-hosting)), và không quay lại như cũ.
+- `python-venv`: gói cài thêm bằng tay mà không ghi vào file nào, gói chỉ ghi ở file khác, và các phần tuỳ chọn mà lệnh tạo lại không cài.
 - `maven-target`, `sbt-target`: báo cáo test và lịch sử gõ lệnh cũ.
 
 ### 4.2 Không có gì lạ bên trong
@@ -136,6 +136,8 @@ for-each-ref --include-root-refs --count=1
 
 Chỉ được dọn khi câu 1 trả lời đúng `true` và một dòng trống, câu 2 không in ra gì, danh sách của câu 3 không có gì nằm trong thư mục, và nếu danh sách đó trống thì câu 4 cũng không in ra gì. Còn lại thì giữ, vì có thể dự án cố ý để nó như vậy. Git không có trên máy, quá cũ, báo lỗi, hoặc không trả lời kịp thì cũng giữ lại.
 
+Mọi thư mục trong cùng một repo được hỏi chung một lần. Câu trả lời gộp không sạch thì hỏi lại từng thư mục, để chỉ giữ đúng thư mục có lỗi. Riêng khi Git không trả lời kịp thì không hỏi lại, và cả nhóm bị giữ.
+
 - **Câu 1:** cấu hình `core.worktree` có thể cho repo làm việc ở một thư mục khác. Khi đó đường dẫn trong câu 3 không tính từ thư mục của repo nữa.
 - **Câu 3, tool tự so đường dẫn:** Git so từng byte, còn ổ đĩa của Mac thì không. Dự án đổi tên `Apps` thành `apps` rồi người dùng `git pull`: trên đĩa vẫn là `Apps`, danh sách của Git ghi `apps`, và hỏi Git về `Apps/web/dist` thì nó trả lời là không có gì, dù trong đó có file đã commit đang sửa dở. Vì thế tool bỏ qua khác biệt hoa thường, và coi mọi tên có chữ ngoài ASCII là như nhau: nhầm thì nhầm về phía giữ lại.
 - **Mục nằm phía trên thư mục:** mục của submodule cũng tính là thấy, vì Git không nhìn vào bên trong. `--sparse` làm cho thư mục nằm ngoài sparse checkout hiện ra thành một mục như vậy.
@@ -150,12 +152,12 @@ Dự án không dùng Git thì vẫn được dọn, vì các bằng chứng kh�
 
 ### 4.4 Đang được dùng
 
-Giữ lại nếu có một trong hai điều:
+Giữ lại nếu có một trong hai điều, hoặc khi không xem được những chương trình nào đang chạy (`UseUnknown`):
 
-- Một chương trình chạy từ trong thư mục đó, hoặc có tham số trỏ vào đó. Đây là phép kiểm tra đang có, và đúng với mọi chương trình của người dùng này, không cần luật nêu tên. Đường dẫn tương đối, như trong `app/.venv/bin/python` hay `python3 -m http.server -d target/doc`, được tính từ thư mục hiện hành của chương trình.
-- Một chương trình mà luật nêu tên (`cargo`, `rustc`, `rust-analyzer`, `node`, `java`, `python3`...) đang làm việc trong dự án đó, tức là thư mục hiện hành của nó nằm trong dự án, hoặc một tham số của nó trỏ vào dự án: `node app/server.js` gọi từ thư mục bao quanh vẫn dùng `app/node_modules`. Terminal đang mở ở đó thì không tính. Đây là phép kiểm tra mới.
+- Một chương trình chạy từ trong thư mục đó, hoặc có tham số trỏ vào đó. Điều này đúng với mọi chương trình của người dùng này, không cần luật nêu tên. Đường dẫn tương đối, như trong `app/.venv/bin/python` hay `python3 -m http.server -d target/doc`, được tính từ thư mục hiện hành của chương trình.
+- Một chương trình mà luật nêu tên (`cargo`, `rustc`, `rust-analyzer`, `node`, `java`, `python3`...) đang làm việc trong dự án đó, tức là thư mục hiện hành của nó nằm trong dự án, hoặc một tham số của nó trỏ vào dự án: `node app/server.js` gọi từ thư mục bao quanh vẫn dùng `app/node_modules`. Terminal đang mở ở đó thì không tính.
 
-Hai phép kiểm tra hiểu tham số theo cùng một cách. Một tham số trỏ vào thư mục khi nó chứa đường dẫn đầy đủ của thư mục đó, hoặc khi một phần của nó dẫn tới đó từ thư mục hiện hành: cả tham số nếu nó không bắt đầu bằng `-`, phần sau dấu `=` đầu tiên, và từng đoạn giữa các dấu `:` như trong class path. Còn lại những trường hợp không thấy được: chương trình đã đổi thư mục hiện hành từ khi được gọi, đã ghi đè lên tham số của mình, hoặc chỉ mở một file trong thư mục đó.
+Hai phép kiểm tra hiểu tham số theo cùng một cách. Một tham số trỏ vào thư mục khi nó chứa đường dẫn đầy đủ của thư mục đó, hoặc khi một phần của nó dẫn tới đó từ thư mục hiện hành: cả tham số nếu nó không bắt đầu bằng `-`, phần sau dấu `=` đầu tiên, và từng đoạn giữa các dấu `:` như trong class path. Còn lại những trường hợp không thấy được: chương trình đã đổi thư mục hiện hành từ khi được gọi, đã ghi đè lên tham số của mình, có đường dẫn tương đối viết liền với một tuỳ chọn (`-dtarget/doc`), có đường dẫn đi qua liên kết, chỉ mở một file trong thư mục đó, hoặc chạy trong container hay máy ảo.
 
 **"Dự án" ở đây** là gốc của repo Git chứa thư mục đó. Không dùng Git thì là thư mục cha trực tiếp, riêng `project/target` của sbt thì là thư mục chứa `project`, vì sbt chạy ở đó. Nhờ vậy, dev server chạy từ gốc monorepo vẫn giữ được `apps/shop/.next`.
 
@@ -163,19 +165,20 @@ Khác với luật cache, chương trình đang chạy ở dự án **khác** kh
 
 ## 5. Cách hoạt động
 
-- **Tìm.** Đi từ thư mục được chỉ định, song song như phần quét hiện nay. Không đi theo liên kết, không sang ổ đĩa khác, không vào `.git`, và không đi sâu vào một thư mục đã nhận ra (`node_modules` nằm trong `node_modules` thuộc về cái ngoài cùng).
-- **Luật vẫn là dữ liệu.** File luật có thêm một dạng vị trí: tên thư mục, file ở cạnh, dấu ở trong, các tên quen thuộc ở tầng đầu, và các cách tạo lại. Build thất bại nếu thiếu trường. Luật không tự mở rộng được nơi tìm: nơi tìm chỉ đến từ dòng lệnh.
-- **Chốt chặn.** Thêm một loại nơi được dọn: thư mục nằm dưới nơi người dùng chỉ định **và** có đủ bằng chứng. Các điều kiện cũ giữ nguyên: trong home, không thuộc danh sách bảo vệ, không qua liên kết, cùng ổ đĩa, đúng chủ sở hữu, không chứa repo hay bản checkout nào khác (Git, Subversion, Mercurial, Jujutsu).
-- **Chọn theo thư mục, không theo luật.** Kế hoạch hiện nay nhận danh sách id của luật. Ở đây một luật có nhiều thư mục, nên lựa chọn phải là từng thư mục.
+- **Tìm.** Đi từ thư mục được chỉ định, song song như phần quét cache. Không đi theo liên kết, không sang ổ đĩa khác, không vào `.git`, và không đi sâu vào một thư mục đã nhận ra (`node_modules` nằm trong `node_modules` thuộc về cái ngoài cùng).
+- **Luật vẫn là dữ liệu.** File luật ghi: tên thư mục, file ở cạnh, dấu ở trong, các tên quen thuộc ở tầng đầu, và các cách tạo lại. Build thất bại nếu thiếu trường. Luật không tự mở rộng được nơi tìm: nơi tìm chỉ đến từ dòng lệnh.
+- **Chốt chặn.** Chỉ dọn thư mục nằm dưới nơi người dùng chỉ định **và** có đủ bằng chứng. Các điều kiện của cache cũng áp dụng: trong home, không thuộc danh sách bảo vệ, không qua liên kết, cùng ổ đĩa, đúng chủ sở hữu.
+- **Hệ quản lý phiên bản ở bên trong.** Bên trong có `.git`, một bare repo, hay một thư mục `.svn`, `.hg`, `.jj` thì giữ lại, vì đó là repo hay bản checkout của ai đó. Còn file nào của dự án đã commit thì chỉ hỏi Git: dự án dùng hệ khác được coi như không dùng Git.
+- **Chọn theo thư mục, không theo luật,** vì một luật có thể tìm thấy nhiều thư mục.
 - **Quyết định vẫn nằm trong `core`.** `platform` chỉ đọc bằng chứng và trả về, `core` xét. `scan` và `--dry-run` vẫn không có đường tới phần xoá.
-- **Đo.** Dùng đúng cách tính "at least" hiện nay. `node_modules` của pnpm có thể chỉ lấy lại được rất ít dù trông rất lớn, và con số phải nói đúng điều đó.
-- **Xoá.** Cả thư mục vào Thùng rác thành **một** mục, không phải từng file con như với cache, để kéo ngược ra được. Nhiều thư mục trùng tên nhau ở đó, nên nhật ký ghi mỗi cái nằm ở đâu. `--permanent` thì xoá thẳng. Không chạy lệnh nào của công cụ.
-- **Ngay trước khi xoá,** đọc lại toàn bộ bằng chứng: file ở cạnh, dấu, mục lạ, lockfile, Git, chương trình đang chạy, và thư mục vẫn là thư mục đã quét. Khác đi thì bỏ qua. Nhật ký ghi trước như hiện nay.
+- **Đo.** Dùng đúng cách tính "at least" của cache. `node_modules` của pnpm có thể chỉ lấy lại được rất ít dù trông rất lớn, và con số phải nói đúng điều đó.
+- **Xoá.** Cả thư mục vào Thùng rác thành **một** mục, không phải từng file con như với cache, để kéo ngược ra được. Nhiều thư mục trùng tên nhau ở đó, nên nhật ký ghi mỗi cái nằm ở đâu (`moved_to`), nếu macOS có nói. `--permanent` thì xoá thẳng. Không chạy lệnh nào của công cụ.
+- **Ngay trước khi xoá,** đọc lại toàn bộ bằng chứng: file ở cạnh, dấu, mục lạ, lockfile ở cạnh và ở phía trên, repo ở bên trong, Git, chương trình đang chạy, thư mục vẫn là thư mục đã quét, và lệnh tạo lại vẫn là lệnh mà kế hoạch đã hiện (`WayBackChanged`). Khác đi thì bỏ qua. Nhật ký ghi trước khi xoá.
 
 ## 6. Không làm trong đợt này
 
 - **`dist`, `build`, `out`:** không công cụ nào giữ riêng các tên này, và nhiều dự án commit chúng.
-- `__pycache__`, `.turbo`, `.gradle`, `Pods`, `vendor`: để sau khi sáu luật đầu đã qua thử thật.
+- `__pycache__`, `.turbo`, `.gradle`, `Pods`, `vendor`: để đợt sau.
 - Dọn một phần `target`, ví dụ chỉ `incremental`. Cargo nói cách sắp xếp bên trong là chuyện nội bộ và có thể đổi.
 - Tự chọn mục cũ, quét cả ổ đĩa, ghi nhớ thư mục dự án vào file cấu hình.
 - Thư mục build được chuyển chỗ khác bằng cấu hình (`CARGO_TARGET_DIR`, `distDir`).
@@ -188,14 +191,7 @@ Khác với luật cache, chương trình đang chạy ở dự án **khác** kh
 - Thử thêm các ca phải bị giữ: có file đã commit bên trong, Git không bỏ qua, có thư mục lạ trong `target`, lockfile chỉ có ở thư mục cha, đang chạy dev server, repo có `core.fsmonitor` trỏ tới một chương trình (chương trình đó không được chạy).
 - `node_modules` do pnpm tạo: dung lượng trống tăng không ít hơn "at least" quá 4 MB.
 
-## 8. Để người triển khai quyết định
-
-- Cách gom các câu hỏi cho Git để không chạy một lần cho mỗi thư mục.
-- Danh sách tên quen thuộc của từng luật, lấy từ tài liệu của công cụ và từ thư mục do công cụ thật tạo ra trên máy ảo.
-- Tên trường trong `rule.toml` và trong JSON, miễn theo kiểu đang có.
-- Câu chữ cho từng lý do giữ lại, theo giọng của các câu hiện nay.
-
-## 9. Rủi ro
+## 8. Rủi ro
 
 - **Lockfile có nhưng không đủ.** Gói có thể đã bị gỡ khỏi máy chủ, hoặc cần đăng nhập vào kho riêng. `cost` nói điều này, và Thùng rác cho phép lấy lại.
 - **Mã nguồn không còn đủ để build lại,** ví dụ một bản sao chỉ có `Cargo.toml` và `target`. Tool không kiểm tra được điều đó.
