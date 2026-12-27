@@ -21,21 +21,21 @@ command = "npm ci"
 file = "package-lock.json"
 mark = ".package-lock.json"
 source = "https://docs.npmjs.com/cli/v11/commands/npm-ci"
-verified = "pending"
+verified = "npm 11.21.3, macOS 26.7.3, 2026-12-27"
 
 [[again]]
 command = "npm ci"
 file = "npm-shrinkwrap.json"
 mark = ".package-lock.json"
 source = "https://docs.npmjs.com/cli/v11/commands/npm-ci"
-verified = "pending"
+verified = "npm 11.21.3, macOS 26.7.3, 2026-12-27"
 
 [[again]]
 command = "pnpm install --frozen-lockfile"
 file = "pnpm-lock.yaml"
 mark = ".modules.yaml"
 source = "https://pnpm.io/cli/install"
-verified = "pending"
+verified = "pnpm 12.31.0, macOS 26.7.3, 2026-12-27"
 
 # Yarn 1.
 [[again]]
@@ -43,7 +43,7 @@ command = "yarn install --frozen-lockfile"
 file = "yarn.lock"
 mark = ".yarn-integrity"
 source = "https://classic.yarnpkg.com/lang/en/docs/cli/install/"
-verified = "pending"
+verified = "Yarn 1.22.22, macOS 26.7.3, 2026-12-27"
 
 # Yarn 2 and later.
 [[again]]
@@ -51,7 +51,7 @@ command = "yarn install --immutable"
 file = "yarn.lock"
 mark = ".yarn-state.yml"
 source = "https://yarnpkg.com/cli/install"
-verified = "pending"
+verified = "Yarn 4.19.0, macOS 26.7.3, 2026-12-27"
 
 # Only with isolated installs does Bun leave something inside that its documentation speaks of:
 # `.bun/`, see https://bun.com/docs/pm/isolated-installs. They are the default for new workspaces,
@@ -61,7 +61,7 @@ verified = "pending"
 command = "bun install --frozen-lockfile"
 file = "bun.lock"
 source = "https://bun.com/docs/pm/cli/install"
-verified = "pending"
+verified = "Bun 1.5.0, macOS 26.7.3, 2026-12-27"
 
 # The lockfile of Bun before 1.2.
 [[again]]

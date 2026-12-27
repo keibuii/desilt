@@ -107,6 +107,22 @@ const UNLOCKED: &[[&str; 4]] = &[
     ["cargo-target", "", "", ""],
     ["maven-target", "", "", ""],
     ["next-build", "", "", ""],
+    ["node-modules", "bun.lock", "", ""],
+    [
+        "node-modules",
+        "npm-shrinkwrap.json",
+        "",
+        ".package-lock.json",
+    ],
+    [
+        "node-modules",
+        "package-lock.json",
+        "",
+        ".package-lock.json",
+    ],
+    ["node-modules", "pnpm-lock.yaml", "", ".modules.yaml"],
+    ["node-modules", "yarn.lock", "", ".yarn-integrity"],
+    ["node-modules", "yarn.lock", "", ".yarn-state.yml"],
     ["sbt-target", "", "", ""],
 ];
 
