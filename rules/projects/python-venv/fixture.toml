@@ -3,6 +3,7 @@
 # What stays: uv, Poetry, PDM and Pipenv never make a `venv`, so their lockfiles do not speak for
 # the one in `renamed`. Either uv or pip could have filled the one in `half-moved-app`, and either
 # PDM or pip the one in `exporting-app`. `src` in `edited` may be a clone that somebody works in.
+# Somebody may have added the kernel in `notebook-app`, and the notes in `reading-app`.
 # `meeting` has no environment at all.
 must_go = [
     "code/uv-app/.venv/pyvenv.cfg",
@@ -14,6 +15,9 @@ must_go = [
     "code/pip-app/.venv/pyvenv.cfg",
     "code/pip-app/.venv/bin/pip",
     "code/pip-app/.venv/include/python3.14/greenlet/greenlet.h",
+    "code/plotting-app/.venv/pyvenv.cfg",
+    "code/plotting-app/.venv/bin/ttx",
+    "code/plotting-app/.venv/share/man/man1/ttx.1",
     "code/old-pip-app/venv/pyvenv.cfg",
     "code/old-pip-app/venv/bin/pip",
     "code/poetry-app/.venv/pyvenv.cfg",
@@ -29,6 +33,7 @@ must_stay = [
     "code/uv-app/uv.lock",
     "code/uv-app/app.py",
     "code/pip-app/requirements.txt",
+    "code/plotting-app/requirements.txt",
     "code/old-pip-app/requirements.txt",
     "code/poetry-app/pyproject.toml",
     "code/poetry-app/poetry.lock",
@@ -53,6 +58,13 @@ must_stay = [
     "code/edited/requirements.txt",
     "code/edited/.venv/pyvenv.cfg",
     "code/edited/.venv/src/six/six.py",
+    "code/notebook-app/requirements.txt",
+    "code/notebook-app/.venv/pyvenv.cfg",
+    "code/notebook-app/.venv/share/man/man1/ipython.1",
+    "code/notebook-app/.venv/share/jupyter/kernels/mine/kernel.json",
+    "code/reading-app/requirements.txt",
+    "code/reading-app/.venv/pyvenv.cfg",
+    "code/reading-app/.venv/man/notes.txt",
     "code/unrecorded/pyproject.toml",
     "code/unrecorded/.venv/pyvenv.cfg",
     "code/meeting/requirements.txt",
@@ -62,6 +74,7 @@ must_stay = [
 [commands]
 uv-app = "uv sync"
 pip-app = "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"
+plotting-app = "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"
 old-pip-app = "python3 -m venv venv && venv/bin/pip install -r requirements.txt"
 poetry-app = "POETRY_VIRTUALENVS_IN_PROJECT=true poetry install"
 pdm-app = "pdm sync"

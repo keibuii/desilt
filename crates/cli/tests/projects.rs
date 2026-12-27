@@ -651,6 +651,18 @@ Source                https://example.com/modules
     }
 
     #[test]
+    fn explains_what_may_be_in_a_folder_that_people_use_as_well() {
+        let app = Fake::new().app(Vec::new(), rule::embedded_projects());
+
+        let printed = printed(&app, &["explain", "python-venv"]);
+
+        let end = "`.project`, `man/` in a folder called `share`, `.DS_Store`\n";
+        let mut lines = printed.split_inclusive('\n');
+        let line = lines.find(|line| line.starts_with("Nothing in it but"));
+        assert!(line.unwrap().ends_with(end), "{printed}");
+    }
+
+    #[test]
     fn an_unknown_id_gets_the_ids_of_both_kinds_of_rules() {
         let (printed, why) = refused(&Fake::new(), &["explain", "nothing"]);
 

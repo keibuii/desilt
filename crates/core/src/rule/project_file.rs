@@ -103,8 +103,7 @@ fn read_beside(groups: Vec<Vec<String>>) -> Result<Vec<Vec<Sign>>, RuleError> {
             let reason = "has an empty group, which nothing beside a folder could satisfy";
             return Err(refuse("folder.beside", reason));
         }
-        let signs = group.into_iter();
-        signs.map(|sign| read_sign("folder.beside", sign)).collect()
+        read_signs("folder.beside", group)
     };
     groups.into_iter().map(read_group).collect()
 }
@@ -128,18 +127,20 @@ fn check_not_itself(names: &[String], beside: &[Vec<Sign>]) -> Result<(), RuleEr
 
 /// Signs for what is inside the folder, where there is no parent to name.
 fn read_inside(field: &'static str, texts: Vec<String>) -> Result<Vec<Sign>, RuleError> {
-    let read = |text| {
-        let sign = read_sign(field, text)?;
-        if sign.within.is_some() {
-            let reason = "may not name a parent folder: only `beside` can";
-            return Err(refuse(field, reason));
-        }
-        Ok(sign)
-    };
-    texts.into_iter().map(read).collect()
+    let signs = read_signs(field, texts)?;
+    if signs.iter().any(|sign| sign.within.is_some()) {
+        let reason = "may not name a parent folder: only `beside` and `known` can";
+        return Err(refuse(field, reason));
+    }
+    Ok(signs)
 }
 
-/// `name` is a file, `name/` a folder, and `parent/name` is beside only in a folder so called.
+fn read_signs(field: &'static str, texts: Vec<String>) -> Result<Vec<Sign>, RuleError> {
+    let texts = texts.into_iter();
+    texts.map(|text| read_sign(field, text)).collect()
+}
+
+/// `name` is a file, `name/` a folder, and `parent/name` counts only in a folder so called.
 fn read_sign(field: &'static str, text: String) -> Result<Sign, RuleError> {
     let text = require_text(field, text)?;
     let (path, kind) = match text.strip_suffix('/') {
@@ -201,8 +202,11 @@ fn read_known(
             )),
         };
     };
+    let signs = read_signs("folder.known", entries)?.into_iter();
+    let (parts, entries) = signs.partition(|sign| sign.within.is_some());
     Ok(Some(Known {
-        entries: read_inside("folder.known", entries)?,
+        entries,
+        parts,
         folders_with: read_inside(
             "folder.known_folders_with",
             folders_with.unwrap_or_default(),
@@ -317,7 +321,7 @@ id = "cargo-target"
 names = ["target"]
 beside = [["Cargo.toml"], ["app/", "project/build.properties"]]
 marks = ["CACHEDIR.TAG"]
-known = ["debug/", "scala-*"]
+known = ["debug/", "scala-*", "share/man/"]
 known_folders_with = [".cargo-lock"]
 
 [safety]
@@ -397,6 +401,7 @@ mod tests {
         ];
         let known = Known {
             entries: vec![sign(None, "debug", SignKind::Folder), file("scala-*")],
+            parts: vec![sign(Some("share"), "man", SignKind::Folder)],
             folders_with: vec![file(".cargo-lock")],
         };
         let folder = FolderSigns {
@@ -445,7 +450,7 @@ mod tests {
 
     #[test]
     fn a_folder_without_known_may_hold_anything() {
-        let toml = changed("known = [\"debug/\", \"scala-*\"]\n", "");
+        let toml = changed("known = [\"debug/\", \"scala-*\", \"share/man/\"]\n", "");
         let toml = toml.replacen("known_folders_with = [\".cargo-lock\"]\n", "", 1);
 
         let rule = parse_project("cargo-target", &toml).unwrap();
@@ -495,10 +500,9 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_parent_outside_of_beside() {
+    fn refuses_a_parent_where_none_can_be_named() {
         for (from, field) in [
             ("\"CACHEDIR.TAG\"", "folder.marks"),
-            ("\"debug/\"", "folder.known"),
             ("\".cargo-lock\"", "folder.known_folders_with"),
         ] {
             assert_refused(field, &[(from, "\"project/x\"")]);
@@ -514,6 +518,22 @@ mod tests {
             assert_refused("folder.beside", &[("\"Cargo.toml\"", &to)]);
         }
         assert_refused("folder.beside", &[("[\"Cargo.toml\"]", "[]")]);
+    }
+
+    #[test]
+    fn refuses_a_part_of_a_folder_that_says_too_little() {
+        for part in [
+            "share/*",
+            "share/*/",
+            "*/man/",
+            "sha*/man/",
+            "a/b/c/",
+            "../man/",
+            "/man/",
+        ] {
+            let to = format!("\"{part}\"");
+            assert_refused("folder.known", &[("\"share/man/\"", &to)]);
+        }
     }
 
     #[test]
@@ -553,7 +573,7 @@ mod tests {
 
     #[test]
     fn refuses_known_folders_with_without_known() {
-        let known = "known = [\"debug/\", \"scala-*\"]\n";
+        let known = "known = [\"debug/\", \"scala-*\", \"share/man/\"]\n";
         assert_refused("folder.known_folders_with", &[(known, "")]);
     }
 

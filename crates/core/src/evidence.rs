@@ -236,33 +236,50 @@ fn find_foreign(
     };
     let mut foreign = Vec::new();
     for entry in inside.iter().filter(|entry| !is_known(known, entry)) {
-        if !is_known_by_content(known, folder, entry, read)? {
-            foreign.push(&entry.name);
-        }
+        foreign.extend(find_foreign_in(known, folder, entry, read)?);
     }
-    let first = foreign.into_iter().min();
-    Ok(first.map(|name| name.to_string_lossy().into_owned()))
+    Ok(foreign.into_iter().min())
 }
 
 fn is_known(known: &Known, entry: &Named) -> bool {
     is_file(entry, LEFT_BY_FINDER) || known.entries.iter().any(|sign| is_named_by(sign, entry))
 }
 
-/// Whether `entry` is a folder that directly holds something which only the tool puts there.
-fn is_known_by_content(
+/// What is foreign about `entry`, whose name alone does not say that the tool made it. `None` when
+/// it is a folder that directly holds something which only the tool puts there, or one that holds
+/// parts that are known of it and nothing else.
+fn find_foreign_in(
     known: &Known,
     folder: &Path,
     entry: &Named,
     read: &ReadPorts<'_>,
-) -> Result<bool, PortError> {
-    if entry.kind != NamedKind::Folder || known.folders_with.is_empty() {
-        return Ok(false);
+) -> Result<Option<String>, PortError> {
+    let name = entry.name.to_string_lossy();
+    let is_within = |within: &String| entry.name == **within;
+    let is_of_entry = |sign: &&Sign| sign.within.as_ref().is_some_and(is_within);
+    let parts: Vec<&Sign> = known.parts.iter().filter(is_of_entry).collect();
+    let says_nothing = parts.is_empty() && known.folders_with.is_empty();
+    if entry.kind != NamedKind::Folder || says_nothing {
+        return Ok(Some(name.into_owned()));
     }
     let inside = read.projects.entries(&folder.join(&entry.name))?;
-    Ok(known
-        .folders_with
+    let is_there = |sign: &Sign| is_among(sign, &inside);
+    if known.folders_with.iter().any(is_there) {
+        return Ok(None);
+    }
+    let is_part = |named: &&Named| parts.iter().any(|sign| is_named_by(sign, named));
+    let (made, others): (Vec<&Named>, Vec<&Named>) = inside
         .iter()
-        .any(|sign| is_among(sign, &inside)))
+        .filter(|named| !is_file(named, LEFT_BY_FINDER))
+        .partition(is_part);
+    if parts.is_empty() || (made.is_empty() && others.is_empty()) {
+        return Ok(Some(name.into_owned()));
+    }
+    let first = others
+        .iter()
+        .map(|named| named.name.to_string_lossy())
+        .min();
+    Ok(first.map(|other| format!("{name}/{other}")))
 }
 
 /// Looks for a way to make `folder` again. Only one that was tried counts, and none when another

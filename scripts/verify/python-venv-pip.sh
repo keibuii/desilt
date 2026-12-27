@@ -111,18 +111,25 @@ made_by_uv() {
   has idna || fail "the package is not there"
 }
 
-# is_held_with <package>: many people have it, and it puts more into an environment than the names
-# that the rule knows. People may keep files of their own in such a folder.
-is_held_with() {
+# make_project_with <package>: many people have it, and it puts a `share` into an environment.
+make_project_with() {
   say "an environment with $1"
   mkdir "$CODE/with-$1"
   cd "$CODE/with-$1"
   echo "$1" > requirements.txt
   python3 -m venv .venv
   .venv/bin/pip install --quiet -r requirements.txt
-  tell_first_level "$PWD/.venv/share"
+}
+
+# is_held_with_more_than_pages <package>: it puts more into `share` than manual pages, and people
+# may add to that. The `etc` of it is not all that holds the environment.
+is_held_with_more_than_pages() {
+  make_project_with "$1"
   shows foreign_entry "$PWD/.venv"
   removes_nothing "$PWD"
+  mv .venv/etc .venv/lib/etc
+  tell_first_level "$PWD/.venv/share"
+  is_held_for_a_folder_in_share
 }
 
 say "make a project with three packages"
@@ -160,8 +167,14 @@ held_in_while "$COPY" project_in_use Python python_waits python3
 runs_nothing_of_the_repository
 with_packages_from_folders
 with_a_clone_inside
-is_held_with jupyterlab
-is_held_with matplotlib
+is_held_with_more_than_pages jupyterlab
+make_project_with matplotlib
+brings_its_manual_pages_back matplotlib.pyplot
+# PyTorch has them from this one, and is five times as large as all of the others.
+make_project_with sympy
+brings_its_manual_pages_back sympy
+make_project_with ipython
+brings_its_manual_pages_back IPython
 brew_install uv
 every_kind_of_python
 made_by_uv

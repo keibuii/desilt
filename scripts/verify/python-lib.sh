@@ -74,7 +74,35 @@ loses_what_was_added_by_hand() {
   works
 }
 
+# brings_its_manual_pages_back <package>: the environment of the current project has a `share` with
+# `man` alone in it. It goes and comes back as any other, until somebody keeps something in `share`.
+brings_its_manual_pages_back() {
+  tell_first_level "$PWD/.venv/share"
+  [ "$(/bin/ls -A .venv/share)" = man ] || fail "there is not just \`man\` in it"
+  manual_pages > "$WORK/pages.before"
+  [ -s "$WORK/pages.before" ] || fail "there is no manual page"
+  comes_back "$PWD"
+  has "$1" || fail "the package is not there"
+  manual_pages > "$WORK/pages.after"
+  same "$WORK/pages.before" "$WORK/pages.after" "the manual pages"
+  mkdir .venv/share/a-folder-of-mine
+  echo mine > .venv/share/a-folder-of-mine/plan.txt
+  is_held_for_a_folder_in_share
+}
+
+# Those of the current project, with what is in them.
+manual_pages() {
+  (cd .venv/share/man && find . -type f -exec shasum -a 256 {} + | LC_ALL=C sort)
+}
+
 # --- What holds a folder ---
+
+# In the current project. The scan has to name something in `share`.
+is_held_for_a_folder_in_share() {
+  shows foreign_entry "$PWD/.venv"
+  [[ $(jq -r .hold.message <<< "$FOUND") == *'`share/'* ]] || fail "it does not name what is in \`share\`"
+  removes_nothing "$PWD"
+}
 
 # uv and Python put a `.gitignore` into each environment, which has Git ignore all of it whatever
 # the project says. So both have to be away before Git sees anything.

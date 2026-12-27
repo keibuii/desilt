@@ -2,14 +2,17 @@ id = "python-venv"
 
 # Python itself puts `pyvenv.cfg` into each environment, so nothing has to be beside it.
 #
-# `src` is not known: it may hold clones that somebody works in. Nor are `share`, `etc` and `man`,
-# which packages fill, but people as well. virtualenv may make a link called `.Python`, and a link
-# is never known.
+# `src` is not known: it may hold clones that somebody works in. Nor are `etc` and `man`, which
+# packages fill, but people as well. In `share` only the manual pages are known, which packages such
+# as fonttools (for matplotlib), sympy (for PyTorch) and IPython put there. With anything else in it,
+# such as the kernels in `share/jupyter`, which people add to, the folder is held. virtualenv may
+# make a link called `.Python`, and a link is never known.
 [folder]
 names = [".venv", "venv"]
 marks = ["pyvenv.cfg"]
 known = [
-    "bin/", "lib/", "include/", "pyvenv.cfg", ".gitignore", "CACHEDIR.TAG", ".lock", ".project",
+    "bin/", "lib/", "include/", "share/man/", "pyvenv.cfg", ".gitignore", "CACHEDIR.TAG", ".lock",
+    ".project",
 ]
 
 # The Python of a framework runs as `Python`, which only `python` stands for, or as `PythonT` when

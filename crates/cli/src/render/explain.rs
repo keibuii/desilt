@@ -63,7 +63,7 @@ fn project_facts(rule: &ProjectRule) -> Vec<(&'static str, String)> {
 }
 
 fn expected(known: &Known) -> String {
-    let mut entries: Vec<String> = known.entries.iter().map(sign).collect();
+    let mut entries: Vec<String> = known.entries.iter().chain(&known.parts).map(sign).collect();
     entries.push(format!("`{LEFT_BY_FINDER}`"));
     let entries = entries.join(", ");
     if known.folders_with.is_empty() {

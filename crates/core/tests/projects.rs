@@ -385,6 +385,42 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
         }
     }
 
+    /// The hold of `app/build` with this entry, which holds `inside` if it is a folder. The rule
+    /// knows a `share` that holds nothing but `man/`.
+    fn hold_with_filled(entry: Named, inside: &[Named]) -> Option<Hold> {
+        let mut site = Site::ready();
+        let path = build().join(&entry.name);
+        site.listing(&build()).push(entry);
+        let entries = &mut site.fakes.disk.entries;
+        entries.insert(path, Ok(inside.to_vec()));
+        site.only().hold
+    }
+
+    #[test]
+    fn knows_a_folder_that_holds_only_what_is_known_in_it() {
+        let hold = |inside: &[Named]| hold_with_filled(folder("share"), inside);
+        assert_eq!(hold(&[folder("man")]), None);
+        assert_eq!(hold(&[folder("man"), file(".DS_Store")]), None);
+        // Nothing in it says that a tool made it.
+        assert_eq!(hold(&[]), foreign("share"));
+        assert_eq!(hold(&[file(".DS_Store")]), foreign("share"));
+
+        let more = [folder("man"), folder("jupyter"), folder("icons")];
+        assert_eq!(hold(&more), foreign("share/icons"));
+        for entry in [folder("Man"), file("man"), link("man"), link(".DS_Store")] {
+            let name = format!("share/{}", entry.name.to_str().unwrap());
+            assert_eq!(hold(&[entry]), foreign(&name));
+        }
+    }
+
+    #[test]
+    fn takes_what_is_known_in_a_folder_only_there() {
+        for entry in [folder("man"), folder("Share"), link("share"), file("share")] {
+            let name = entry.name.to_str().unwrap().to_owned();
+            assert_eq!(hold_with_filled(entry, &[folder("man")]), foreign(&name));
+        }
+    }
+
     #[test]
     fn looks_only_into_folders_whose_name_it_does_not_know() {
         let mut site = with_custom(&[file(".lock")]);

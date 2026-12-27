@@ -141,4 +141,19 @@ mod tests {
             }
         }
     }
+
+    // People keep files of their own in `share`, so each part of it was decided on by itself.
+    #[test]
+    fn manual_pages_are_all_that_is_known_in_a_folder_that_people_use() {
+        let rules = embedded_projects().into_iter();
+        let known = rules.filter_map(|rule| Some((rule.id.0, rule.folder.known?.parts)));
+        let known: Vec<_> = known.filter(|(_, parts)| !parts.is_empty()).collect();
+
+        let pages = Sign {
+            within: Some("share".to_owned()),
+            pattern: "man".to_owned(),
+            kind: SignKind::Folder,
+        };
+        assert_eq!(known, [("python-venv".to_owned(), vec![pages])]);
+    }
 }

@@ -40,6 +40,9 @@ pub struct FolderSigns {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Known {
     pub entries: Vec<Sign>,
+    /// What may be in a folder that people use as well. That folder is known as long as it holds
+    /// one of these and nothing else. Each names it in [`Sign::within`].
+    pub parts: Vec<Sign>,
     /// A folder that directly holds one of these is known too, whatever its name.
     pub folders_with: Vec<Sign>,
 }

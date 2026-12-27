@@ -47,6 +47,15 @@ with_more_than_the_project_needs() {
   has_not six markupsafe humanize
 }
 
+with_manual_pages() {
+  say "a package that puts manual pages into the environment"
+  mkdir "$CODE/pages"
+  cd "$CODE/pages"
+  uv init --bare
+  uv add fonttools
+  brings_its_manual_pages_back fontTools
+}
+
 # is_known_but_not_tried <command that writes a requirements.txt>...: another tool has filled the
 # environment of the current project.
 is_known_but_not_tried() {
@@ -124,6 +133,7 @@ held_in_while "$COPY" project_in_use uv uv run --no-sync "$HOLD"
 runs_nothing_of_the_repository
 with_requirements_as_well
 with_more_than_the_project_needs
+with_manual_pages
 with_other_tools
 
 passed "$RULE uv.lock .venv"

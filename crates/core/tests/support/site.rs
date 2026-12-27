@@ -56,7 +56,7 @@ pub fn tool() -> ProjectRule {
 names = ["build"]
 beside = [["tool.toml"]]
 marks = [".tool"]
-known = [".tool", "state", "out/", "lib-*/"]
+known = [".tool", "state", "out/", "lib-*/", "share/man/"]
 known_folders_with = [".lock"]
 "#;
     let way = |command: &str, lockfile: &str| {
@@ -309,6 +309,12 @@ pub fn pieces_beside_and_inside() -> Vec<Piece> {
         }),
         missing(Hold::Foreign("samples".to_owned()), |site| {
             site.listing(&build()).push(file("samples"));
+        }),
+        missing(Hold::Foreign("share/notes".to_owned()), |site| {
+            site.listing(&build()).push(folder("share"));
+            let inside = vec![folder("man"), folder("notes")];
+            let entries = &mut site.fakes.disk.entries;
+            entries.insert(code("app/build/share"), Ok(inside));
         }),
         // Of the other tool too, which a later piece adds.
         missing(Hold::NoRecord, |site| {

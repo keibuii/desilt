@@ -413,6 +413,11 @@ fn with_one_name_less(rule: &ProjectRule) -> Vec<ProjectRule> {
         less.entries.remove(at);
         less
     });
+    let parts = (0..known.parts.len()).map(|at| {
+        let mut less = known.clone();
+        less.parts.remove(at);
+        less
+    });
     let folders_with = (0..known.folders_with.len()).map(|at| {
         let mut less = known.clone();
         less.folders_with.remove(at);
@@ -423,7 +428,7 @@ fn with_one_name_less(rule: &ProjectRule) -> Vec<ProjectRule> {
         one.folder.known = Some(less);
         one
     };
-    entries.chain(folders_with).map(with).collect()
+    entries.chain(parts).chain(folders_with).map(with).collect()
 }
 
 /// A sign that is in no fixture would never be looked at by the other tests, however wide or
