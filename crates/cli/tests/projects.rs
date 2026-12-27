@@ -568,7 +568,7 @@ IN YOUR PROJECTS: never selected for you
 
 Looks for             `node_modules` or `modules`
 Only beside           `package.json` or `conf/`
-Only beside           `.config/app-*`
+Only beside           `app-*` in a folder called `.config`
 Comes back            They are installed again
 Cost                  A download
 Skipped while         node is working in the project
@@ -587,6 +587,18 @@ Tested                not tested yet, so it is only shown
 Source                https://example.com/modules
 ";
         assert_eq!(printed(&app, &["explain", "node-modules"]), expected);
+    }
+
+    // The `project` here is the folder around `target`, not one in the project.
+    #[test]
+    fn explains_which_folder_around_a_build_folder_a_sign_speaks_of() {
+        let app = Fake::new().app(Vec::new(), rule::embedded_projects());
+
+        let printed = printed(&app, &["explain", "sbt-target"]);
+
+        let line = "Only beside           `build.sbt` or `build.properties` in a folder called \
+                    `project`\n";
+        assert!(printed.contains(line), "{printed}");
     }
 
     #[test]

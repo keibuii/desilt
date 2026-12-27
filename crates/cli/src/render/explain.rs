@@ -64,8 +64,8 @@ fn project_facts(rule: &ProjectRule) -> Vec<(&'static str, String)> {
 
 fn expected(known: &Known) -> String {
     let mut entries: Vec<String> = known.entries.iter().map(sign).collect();
-    entries.push(LEFT_BY_FINDER.to_owned());
-    let entries = listed(&entries, ", ");
+    entries.push(format!("`{LEFT_BY_FINDER}`"));
+    let entries = entries.join(", ");
     if known.folders_with.is_empty() {
         return entries;
     }
@@ -95,17 +95,19 @@ fn again(recipe: &Recipe) -> Vec<(&'static str, String)> {
 
 fn signs(signs: &[Sign], between: &str) -> String {
     let spelled: Vec<String> = signs.iter().map(sign).collect();
-    listed(&spelled, between)
+    spelled.join(between)
 }
 
-/// As the rule spells it: with the folder it has to be in, and a `/` after a folder.
+/// The name, with a `/` after a folder, and what the folder that holds it has to be called. That
+/// folder is named in words: after `project/`, one would look for it inside the project.
 fn sign(sign: &Sign) -> String {
-    let within = sign.within.as_ref().map(|within| format!("{within}/"));
     let end = match sign.kind {
         SignKind::File => "",
         SignKind::Folder => "/",
     };
-    format!("{}{}{end}", within.unwrap_or_default(), sign.pattern)
+    let within = sign.within.as_ref();
+    let within = within.map(|within| format!(" in a folder called `{within}`"));
+    format!("`{}{end}`{}", sign.pattern, within.unwrap_or_default())
 }
 
 fn listed(names: &[String], between: &str) -> String {
