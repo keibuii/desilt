@@ -7,6 +7,7 @@ mod clean;
 mod document;
 mod explain;
 mod lines;
+mod plan;
 mod projects;
 #[cfg(test)]
 mod samples;
@@ -25,13 +26,14 @@ use desilt_core::usage::Reclaimable;
 use crate::AppError;
 
 pub use clean::{
-    CHOOSE, Cleaned, PlanView, Report, about_named, cancelled, choice, cleaning, looking,
-    needs_a_terminal, needs_only, needs_projects, not_about_projects, nothing_to_clean, outcomes,
-    plan, question, unchanged,
+    CHOOSE, Cleaned, Report, about_named, cancelled, choice, cleaning, looking, needs_a_terminal,
+    needs_only, needs_projects, not_about_projects, nothing_to_clean, outcomes, question,
+    unchanged,
 };
 pub use document::{json, json_projects};
 pub use explain::{project_rule, rule};
 pub use lines::{item, survey};
+pub use plan::{PlanView, plan};
 pub use projects::{
     Search, about_named_kinds, build_folder_choice, build_folders, no_build_folder_to_clean,
     projects, root_error, root_problem, searching,
