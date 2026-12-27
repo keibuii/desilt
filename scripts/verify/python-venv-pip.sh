@@ -148,7 +148,7 @@ held_in_while "$APP" project_in_use Python python_waits "$PYTHON_ORG"
 held_in_while "$APP" project_in_use PythonT python_waits "$PYTHON_ORG_FREE"
 held_in_while "$APP" in_use Python python_waits "$APP/.venv/bin/python"
 # The Python of a framework keeps the whole path in its environment.
-is_started_from_the_folder_around in_use Python
+held_from "$CODE" "$APP" in_use Python python_waits app/.venv/bin/python
 held_in_while "$APP" in_use ruff until_released "$APP/.venv/bin/ruff" server
 offered_while_beside Python python_waits python3
 

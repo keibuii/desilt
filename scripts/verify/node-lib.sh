@@ -77,8 +77,9 @@ is_held_after_a_switch() {
   mv "$2" "$WORK/$2"
 }
 
+# program_waits [script]
 program_waits() {
-  WAIT=1 node index.js
+  WAIT=1 node "${1:-index.js}"
 }
 
 # Both kinds of Bun that people have. The one from npm runs under another name.

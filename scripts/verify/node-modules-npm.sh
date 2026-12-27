@@ -67,6 +67,8 @@ is_removed_and_made_again
 is_held_by_git
 is_held_without package-lock.json
 held_in_while "$APP" project_in_use node program_waits
+# The script takes its packages from its own project.
+held_from "$CODE" "$APP" project_in_use node program_waits app/index.js
 # This is `node` too, which has written `npm run hold` over its arguments.
 held_in_while "$APP" project_in_use npm npm run hold
 brew_install deno

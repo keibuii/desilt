@@ -94,12 +94,3 @@ is_held_by_git_without_its_gitignore() {
 python_waits() {
   "$1" -c 'import os, subprocess; subprocess.run([os.environ["HOLD"]])'
 }
-
-# is_started_from_the_folder_around <what a scan has to say> <name>: Python runs from the
-# environment by a relative path. It works outside of the project, so its name holds nothing.
-is_started_from_the_folder_around() {
-  say "$RULE while \`$2\` runs from the environment and works in the folder around the project"
-  start_in "$CODE" "$2" python_waits "${CACHE[0]#"$CODE/"}/bin/python"
-  shows "$1" "${CACHE[0]}"
-  release
-}

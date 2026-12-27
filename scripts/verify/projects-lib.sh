@@ -442,10 +442,16 @@ start_in() {
 
 # held_in_while <project> <reason> <name> <command>...
 held_in_while() {
-  local project=$1 reason=$2 name=$3
-  shift 3
-  say "$RULE while \`$name\` works in ${project##*/}"
-  start_in "$project" "$name" "$@"
+  held_from "$1" "$@"
+}
+
+# held_from <folder> <project> <reason> <name> <command>...: the command starts in that folder,
+# which can be the one around the project.
+held_from() {
+  local folder=$1 project=$2 reason=$3 name=$4
+  shift 4
+  say "$RULE of ${project##*/} while \`$name\` works in ${folder##*/}"
+  start_in "$folder" "$name" "$@"
   is_held_in "$project" "$reason"
   release
   is_offered_in "$project"

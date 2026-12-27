@@ -110,10 +110,9 @@ for name in 3.15t 3.15d pypy graalpy; do
   held_in_while "$APP" project_in_use "$(basename "$other")" python_waits "$other"
 done
 held_in_while "$APP" in_use "$(basename "$PYTHON")" python_waits "$APP/.venv/bin/python"
-held_in_while "$APP" project_in_use "$(basename "$PYTHON")" python_waits .venv/bin/python
-# A limit: desilt does not follow a relative path, and this Python leaves no other one that leads
-# into the environment. So nothing holds it, though it is in use.
-is_started_from_the_folder_around offered "$(basename "$PYTHON")"
+# This Python leaves no other path that leads into the environment than the one it was run by.
+held_from "$CODE" "$APP" in_use "$(basename "$PYTHON")" python_waits app/.venv/bin/python
+held_in_while "$APP" in_use "$(basename "$PYTHON")" python_waits .venv/bin/python
 held_in_while "$APP" in_use ruff until_released "$APP/.venv/bin/ruff" server
 offered_while_beside uv uv run --no-sync "$HOLD"
 
