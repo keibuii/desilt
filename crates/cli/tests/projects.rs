@@ -550,13 +550,27 @@ Next: desilt clean --projects ~/code/shop --projects ~/code/engine
     fn says_of_a_tilde_that_reaches_it_that_the_shell_left_it() {
         let fake = Fake::new();
         fake.folder("code");
-        for typed in ["~/code", "~", "~someone/code"] {
+        for typed in ["~/code", "~"] {
             let (printed, why) = refused(&fake, &["scan", &format!("--projects={typed}")]);
 
             let expected = format!(
                 "desilt: cannot look in `{typed}`: the shell did not replace the `~`. Write it \
                  after a space and not after `=`, and without quotes\n"
             );
+            assert_eq!(why, expected);
+            assert_eq!(printed, "");
+        }
+    }
+
+    // The home of another user, or a folder that is really called so. A space before it may well
+    // have been there.
+    #[test]
+    fn says_of_the_home_of_someone_else_only_that_it_is_not_there() {
+        for typed in ["~someone/code", "~someone", "~~", "code/~"] {
+            let named = format!("--projects={typed}");
+            let (printed, why) = refused(&Fake::new(), &["scan", &named]);
+
+            let expected = format!("desilt: cannot look in `{typed}`: there is no such folder\n");
             assert_eq!(why, expected);
             assert_eq!(printed, "");
         }

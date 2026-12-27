@@ -315,8 +315,9 @@ fn escaped(byte: u8) -> String {
 /// Why build folders cannot be looked for in a folder that the user named.
 pub fn root_error(error: &RootError, home: &Path) -> String {
     match error {
-        // Home may well have such a folder, which nobody has looked for there.
-        RootError::Unreadable(typed, PortError::NotFound) if starts_with_a_tilde(typed) => {
+        // Home may well have such a folder, which nobody has looked for there. `~someone` is
+        // not meant, as whole names are compared.
+        RootError::Unreadable(typed, PortError::NotFound) if typed.starts_with("~") => {
             let left = "the shell did not replace the `~`. Write it after a space and not after \
                         `=`, and without quotes";
             cannot_look(typed, left, home)
@@ -334,10 +335,6 @@ pub fn root_problem(typed: &Path, problem: &RootProblem, home: &Path) -> String 
             cannot_look(typed, "it is a build folder, or lies in one", home)
         }
     }
-}
-
-fn starts_with_a_tilde(typed: &Path) -> bool {
-    typed.as_os_str().as_bytes().starts_with(b"~")
 }
 
 fn cannot_look(typed: &Path, reason: &str, home: &Path) -> String {
