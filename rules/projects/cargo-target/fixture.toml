@@ -1,5 +1,9 @@
-# Paths below a made-up home. `code/archery/target` is only called that: Cargo did not make it.
-# `bench-fast` is a profile of the project's own, and the last one is for another platform.
+# Paths below a made-up home. `bench-fast` is a profile of the project's own, and the last one is
+# for another platform.
+#
+# What stays: `archery` is no project, and the `target` of `copied-engine` came without one. In
+# `empty-engine` nothing shows that Cargo was there. In `measured` somebody put samples beside what
+# Cargo made.
 must_go = [
     "code/engine/target/CACHEDIR.TAG",
     "code/engine/target/.rustc_info.json",
@@ -18,5 +22,11 @@ must_stay = [
     "code/engine/Cargo.toml",
     "code/engine/Cargo.lock",
     "code/engine/src/main.rs",
+    "code/copied-engine/target/CACHEDIR.TAG",
+    "code/empty-engine/Cargo.toml",
+    "code/empty-engine/target/debug/empty",
+    "code/measured/Cargo.toml",
+    "code/measured/target/CACHEDIR.TAG",
+    "code/measured/target/samples/x",
     "code/archery/target/score.txt",
 ]

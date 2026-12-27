@@ -1,7 +1,8 @@
 # Paths below a made-up home. `ledger` has the folder of the project and the one of its build.
 #
 # What stays: `core` in `ledger` has no `build.sbt` of its own. Beside the `target` of `bare` there
-# is none either. sbt 2 builds into `out`, a name that anybody may use. `archery` is no project.
+# is none either, and `settings` is not called `project`. In `empty-ledger` nothing shows that sbt
+# was there. sbt 2 builds into `out`, a name that anybody may use. `darts` is no project.
 must_go = [
     "code/ledger/target/scala-3.7.4/classes/Main.class",
     "code/ledger/target/streams/_global/_global/out",
@@ -21,8 +22,12 @@ must_stay = [
     "code/ledger/core/target/scala-3.7.4/classes/Core.class",
     "code/bare/project/build.properties",
     "code/bare/target/streams/_global/_global/out",
+    "code/settings/build.properties",
+    "code/settings/target/streams/_global/_global/out",
+    "code/empty-ledger/build.sbt",
+    "code/empty-ledger/target/test-reports/TEST-EmptySuite.xml",
     "code/new-ledger/build.sbt",
     "code/new-ledger/target/streams/_global/_global/out",
     "code/new-ledger/target/out/jvm/scala-3.7.4/ledger/classes/Main.class",
-    "code/archery/target/score.txt",
+    "code/darts/target/score.txt",
 ]

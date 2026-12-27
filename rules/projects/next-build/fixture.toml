@@ -1,8 +1,8 @@
 # Paths below a made-up home. `site` was built, `shop` was only run with `next dev`, and `blog` was
 # made by an older Next.js, which kept what it ran in the same folder.
 #
-# What stays: `letters` is no project. `drafts` is one, but Next.js made nothing there. `library`
-# has no folder that a Next.js application needs.
+# What stays: `postcards` and `copied-site` are no projects. `drafts` is one, but Next.js made
+# nothing there. `library` has no folder that a Next.js application needs.
 must_go = [
     "code/site/.next/BUILD_ID",
     "code/site/.next/server/app/index.html",
@@ -22,5 +22,7 @@ must_stay = [
     "code/drafts/.next/article.md",
     "code/library/package.json",
     "code/library/.next/BUILD_ID",
-    "code/letters/.next/to-a-friend.txt",
+    "code/copied-site/app/page.tsx",
+    "code/copied-site/.next/BUILD_ID",
+    "code/postcards/.next/to-a-friend.txt",
 ]

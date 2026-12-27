@@ -5,6 +5,7 @@
 //! folder is there too. No home is a Git repository: the questions for Git have tests of their
 //! own. As a rule that was never tried selects nothing, most tests take each as if it had been.
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -35,7 +36,21 @@ fn shipped() -> Vec<Case> {
         .collect();
     folders.sort();
     assert!(!folders.is_empty());
-    folders.iter().map(|name| read_case(name)).collect()
+    let cases: Vec<Case> = folders.iter().map(|name| read_case(name)).collect();
+    check_apart(&cases);
+    cases
+}
+
+/// On one home the projects of two fixtures would mix, and one could hide what the other shows.
+fn check_apart(cases: &[Case]) {
+    let mut taken = BTreeMap::new();
+    for (rule, fixture) in cases {
+        for path in fixture.paths() {
+            let project = path.split('/').nth(1).unwrap();
+            let first = taken.entry(project).or_insert(&rule.id);
+            assert_eq!(*first, &rule.id, "two fixtures have a project {project}");
+        }
+    }
 }
 
 fn read_case(name: &str) -> Case {

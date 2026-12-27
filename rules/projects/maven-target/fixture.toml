@@ -1,7 +1,8 @@
 # Paths below a made-up home.
 #
-# What stays: `packaged` has a `.jar`, and no name tells whether this project made it. In `empty`
-# nothing shows that Maven was there. `archery` is no project.
+# What stays: `packaged` has a `.jar`, and no name tells whether this project made it. In
+# `empty-service` nothing shows that Maven was there. `fencing` is no project, and the `target` of
+# `copied-service` came without one.
 must_go = [
     "code/service/target/classes/App.class",
     "code/service/target/test-classes/AppTest.class",
@@ -19,7 +20,8 @@ must_stay = [
     "code/packaged/pom.xml",
     "code/packaged/target/classes/App.class",
     "code/packaged/target/packaged-1.0.jar",
-    "code/empty/pom.xml",
-    "code/empty/target/surefire-reports/AppTest.txt",
-    "code/archery/target/score.txt",
+    "code/empty-service/pom.xml",
+    "code/empty-service/target/surefire-reports/AppTest.txt",
+    "code/copied-service/target/classes/App.class",
+    "code/fencing/target/score.txt",
 ]

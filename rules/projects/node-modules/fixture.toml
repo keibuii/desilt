@@ -1,7 +1,8 @@
 # Paths below a made-up home, with one project for each way to install.
 #
-# What stays: `letters` has no `package.json`. `moved` has the lockfile of npm, but another tool
-# installed what is there. The lockfile of `npm-shop` does not speak for the package inside it.
+# What stays: `letters` and `copied-shop` have no `package.json`. `moved` and `moved-back` have
+# lockfiles, but of other tools than the one that installed what is there. The lockfile of
+# `npm-shop` does not speak for the package inside it.
 must_go = [
     "code/npm-shop/node_modules/.package-lock.json",
     "code/npm-shop/node_modules/left-pad/index.js",
@@ -36,6 +37,14 @@ must_stay = [
     "code/old-bun-shop/bun.lockb",
     "code/moved/package.json",
     "code/moved/package-lock.json",
+    "code/moved/npm-shrinkwrap.json",
+    "code/moved/pnpm-lock.yaml",
     "code/moved/node_modules/.yarn-integrity",
+    "code/moved-back/package.json",
+    "code/moved-back/yarn.lock",
+    "code/moved-back/node_modules/.package-lock.json",
+    "code/copied-shop/index.js",
+    "code/copied-shop/package-lock.json",
+    "code/copied-shop/node_modules/.package-lock.json",
     "code/letters/node_modules/to-a-friend.txt",
 ]
