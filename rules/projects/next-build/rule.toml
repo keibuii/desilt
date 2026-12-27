@@ -1,0 +1,21 @@
+id = "next-build"
+
+# What is in it is not held against a list: Next.js deletes there itself.
+[folder]
+names = [".next"]
+beside = [["package.json"], ["app/", "pages/", "src/"]]
+marks = ["BUILD_ID", "cache/", "dev/"]
+
+[safety]
+running = ["node", "npm", "pnpm", "yarn", "bun", "deno"]
+
+[text]
+name = "Next.js build folder"
+made_by = "Next.js"
+recreated_by = "Next.js builds it again"
+cost = "The application has to be built again before `next start` can run it, and the next build takes longer. Pages and data that it stored while it ran do not come back as they were"
+
+[[again]]
+command = "next build"
+source = "https://nextjs.org/docs/app/api-reference/config/next-config-js/distDir"
+verified = "pending"
