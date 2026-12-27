@@ -159,6 +159,7 @@ fn refused(refusal: Refusal) -> &'static str {
         Refusal::Protected => "protected",
         Refusal::NotACacheFolder => "not_a_cache_folder",
         Refusal::OutsideProjects => "outside_projects",
+        Refusal::InACache => "in_a_cache",
         Refusal::Symlink => "symlink",
         Refusal::OtherVolume => "other_volume",
         Refusal::NotOwned => "not_owned",
@@ -320,8 +321,9 @@ mod tests {
     }
 
     /// The holds that only a build folder in a project has.
-    fn of_a_build_folder() -> [(Hold, &'static str); 6] {
+    fn of_a_build_folder() -> [(Hold, &'static str); 7] {
         [
+            (Hold::Refused(Refusal::InACache), "refused: in_a_cache"),
             (Hold::NoMark, "no_mark"),
             (
                 Hold::Foreign("samples".to_owned()),

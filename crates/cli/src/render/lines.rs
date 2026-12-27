@@ -442,6 +442,7 @@ verified = "pending"
                 Refusal::OutsideProjects,
                 "it is not in a folder that you named",
             ),
+            (Refusal::InACache, "it is in a cache and not in a project"),
             (Refusal::NotPlainPath, "its path is not a plain one"),
             (Refusal::ChangedSinceScan, "it changed since the scan"),
         ];

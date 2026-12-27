@@ -55,8 +55,10 @@ pub enum Refusal {
     OutsideHome,
     Protected,
     NotACacheFolder,
-    /// Not inside a folder that the user named for its projects, or in a cache there.
+    /// Not inside a folder that the user named for its projects.
     OutsideProjects,
+    /// Not a build folder, although the user named a folder around it: it is or lies in a cache.
+    InACache,
     Symlink,
     OtherVolume,
     NotOwned,
@@ -238,8 +240,11 @@ pub fn check_project_root(facts: &PathFacts, policy: &Policy) -> Result<(), Refu
 /// is approved as both, and [`clear`] refuses every one that is approved here.
 pub fn approve_build_folder(facts: PathFacts, policy: &Policy) -> Result<ApprovedPath, Refusal> {
     check_reach(&facts.path, policy)?;
-    if !is_in_project(&facts.path, policy) || is_in_cache(&facts.path, policy) {
+    if !is_in_project(&facts.path, policy) {
         return Err(Refusal::OutsideProjects);
+    }
+    if is_in_cache(&facts.path, policy) {
+        return Err(Refusal::InACache);
     }
     check_itself(&facts, policy)?;
     Ok(ApprovedPath {
@@ -765,7 +770,7 @@ mod tests {
             "/Users/u/.npm/_cacache/app/node_modules",
             "/Users/u/.cargo/registry/src/x/target",
         ] {
-            assert_eq!(refused(path), Some(Refusal::OutsideProjects), "{path}");
+            assert_eq!(refused(path), Some(Refusal::InACache), "{path}");
         }
         for path in ["/Users/u/.npm/app/node_modules", "/Users/u/.cargo/registry"] {
             assert_eq!(refused(path), None, "{path}");
@@ -815,7 +820,7 @@ mod tests {
         assert_eq!(clear(&build, beside, &around).err(), refused);
         let inside = facts("/Users/u/.npm/_cacache/node_modules");
         let refused = approve_build_folder(inside.clone(), &around).err();
-        assert_eq!(refused, Some(Refusal::OutsideProjects));
+        assert_eq!(refused, Some(Refusal::InACache));
         assert_eq!(approve(inside, &around).err(), None);
 
         // An odd one takes nothing away from a cache either.
@@ -888,7 +893,7 @@ mod tests {
         caching.cache_folders.push(around);
         let cases = [
             (protecting, Refusal::Protected),
-            (caching, Refusal::OutsideProjects),
+            (caching, Refusal::InACache),
             (with_project_roots(&[]), Refusal::OutsideProjects),
         ];
         for (policy, expected) in cases {
@@ -906,7 +911,7 @@ mod tests {
 
         let cleared = clear_build_folder(&approved, facts(cache), Proof::about(cache), &policy);
 
-        assert_eq!(cleared.err(), Some(Refusal::OutsideProjects));
+        assert_eq!(cleared.err(), Some(Refusal::InACache));
         Ok(())
     }
 

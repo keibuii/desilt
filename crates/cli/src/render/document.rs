@@ -190,6 +190,10 @@ verified = "pending"
                 "skipped: it is not in a folder that you named",
             ),
             (
+                Refusal::InACache,
+                "skipped: it is in a cache and not in a project",
+            ),
+            (
                 Refusal::NotPlainPath,
                 "skipped: its path is not a plain one",
             ),
