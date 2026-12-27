@@ -3,6 +3,7 @@
 pub mod account;
 pub mod apps;
 pub mod bulk;
+mod command_line;
 mod crawl;
 pub(crate) mod folders;
 pub mod git;

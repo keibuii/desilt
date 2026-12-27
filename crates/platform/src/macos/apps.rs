@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use desilt_core::ports::{PortError, RunningApps};
 
+use super::command_line::{self, CommandLine};
 use super::folders;
 use super::paths::effective_user;
 use super::process::{self, ProcessInfo};
@@ -24,12 +25,6 @@ const PAUSE: Duration = Duration::from_millis(2);
 /// Programs that run a script, so that their own name tells nothing. So does every name that
 /// begins with `python` or `pypy`. `brew` is a script of `bash` that runs one of `ruby`.
 const INTERPRETERS: [&str; 5] = ["node", "bun", "deno", "ruby", "bash"];
-/// The one variable of an environment that is read. The `python` of a framework build, as those
-/// of Homebrew, python.org and Apple are, starts `Python.app` in its own place with that path
-/// as argument 0, and only keeps in this variable how it was run: CPython, `Mac/Tools/pythonw.c`.
-/// So a python run from an environment in a cache shows the cache nowhere else.
-const LAUNCHER: &[u8] = b"__PYVENV_LAUNCHER__=";
-
 /// The processes of this Mac.
 ///
 /// A name ending in `.app` matches any part of the path of a running executable, or else the
@@ -371,7 +366,7 @@ impl Search<'_> {
         if read.is_none() {
             return Ok(None);
         }
-        let line = parse_arguments(buffer)
+        let line = command_line::parse(buffer)
             .ok_or_else(|| io::Error::other("its arguments make no sense"))?;
         Ok(Some(line))
     }
@@ -433,51 +428,6 @@ impl Search<'_> {
     }
 }
 
-/// What `KERN_PROCARGS2` tells about how a process was run.
-#[derive(Debug, PartialEq)]
-struct CommandLine<'a> {
-    /// The path of the executable as it was run, with its links not followed.
-    path: &'a [u8],
-    arguments: Vec<&'a [u8]>,
-    /// All that follows the path: the arguments and then the environment.
-    after_path: &'a [u8],
-}
-
-impl<'a> CommandLine<'a> {
-    /// The values of [`LAUNCHER`]. Looked for among the arguments too, as where they end is not
-    /// certain.
-    fn launchers(&self) -> impl Iterator<Item = &'a [u8]> {
-        let entries = self.after_path.split(|&byte| byte == 0);
-        entries.filter_map(|entry| entry.strip_prefix(LAUNCHER))
-    }
-}
-
-/// Reads what `KERN_PROCARGS2` returns: the count, the path of the executable,
-/// zeros up to the first argument, then each argument with a zero after it. The environment
-/// follows. `None` when the layout is not that.
-///
-/// A program may write over this area, as `node` does for `process.title`, so the count is only
-/// an upper limit.
-///
-/// Some of the environment can be counted as arguments, which only holds more caches. An empty
-/// first argument is taken for padding, so the count reaches one entry further. A title that
-/// fills the whole area has a single zero after it, and then the environment.
-fn parse_arguments(raw: &[u8]) -> Option<CommandLine<'_>> {
-    let (count, rest) = raw.split_first_chunk()?;
-    let count = usize::try_from(i32::from_ne_bytes(*count)).unwrap_or(0);
-    let path_end = rest.iter().position(|&byte| byte == 0)?;
-    let (path, rest) = rest.split_at(path_end);
-    let start = rest.iter().position(|&byte| byte != 0);
-    let arguments = start.map_or(&[][..], |start| &rest[start..]);
-    let each = arguments.split_inclusive(|&byte| byte == 0);
-    let without_zero = each.map(|one| one.strip_suffix(b"\0").unwrap_or(one));
-    Some(CommandLine {
-        path,
-        arguments: without_zero.take(count).collect(),
-        after_path: rest,
-    })
-}
-
 /// Whether the arguments of an interpreter say that it runs `name`: as the first word of a
 /// title it gave itself, as the module after `-m`, or as a script. Every argument that is no
 /// option counts as one, since options before the script may take values.
@@ -513,6 +463,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::macos::command_line::tests::laid_out;
 
     const ME: u32 = 501;
 
@@ -806,7 +757,7 @@ mod tests {
             let fake = self.of(pid);
             let arguments = fake.arguments.clone();
             let arguments = arguments.map_err(io::Error::from_raw_os_error)?;
-            *buffer = raw_run_as(fake.run_as, &arguments);
+            *buffer = laid_out(fake.run_as, &arguments);
             buffer.extend(fake.environment.as_bytes());
             buffer.push(0);
             Ok(())
@@ -816,23 +767,6 @@ mod tests {
             let folder = self.of(pid).folder.map(PathBuf::from);
             folder.map_err(io::Error::from_raw_os_error)
         }
-    }
-
-    /// Arguments as KERN_PROCARGS2 lays them out, with an environment after them.
-    fn raw(arguments: &[&str]) -> Vec<u8> {
-        raw_run_as(ELSEWHERE, arguments)
-    }
-
-    fn raw_run_as(path: &str, arguments: &[&str]) -> Vec<u8> {
-        let mut raw = (arguments.len() as i32).to_ne_bytes().to_vec();
-        raw.extend(path.as_bytes());
-        raw.extend(b"\0\0\0\0");
-        for argument in arguments {
-            raw.extend(argument.as_bytes());
-            raw.push(0);
-        }
-        raw.extend(b"npm=environment\0VIRTUAL_ENV=/env/only\0");
-        raw
     }
 
     fn seen(fakes: &[Fake], name: &str) -> Result<bool, PortError> {
@@ -932,25 +866,6 @@ mod tests {
         assert!(interpreted(&["node", "a.js", "b.js", "/x/npm"], "npm"));
         assert!(!interpreted(&["npm", "x"], "npm2"));
         assert!(!interpreted(&["node", "--npm"], "npm"));
-    }
-
-    #[test]
-    fn does_not_trust_the_argument_count() {
-        for count in [i32::MAX, -1, 0] {
-            let mut buffer = raw(&["node", "/x/npm"]);
-            buffer[..4].copy_from_slice(&count.to_ne_bytes());
-            let found = parse_arguments(&buffer).unwrap().arguments;
-            assert!(found.len() <= 6, "{count}: {found:?}");
-        }
-        for broken in [&b""[..], b"\x01\0\0", b"\x01\0\0\0no end"] {
-            assert_eq!(parse_arguments(broken), None);
-        }
-        let bare = CommandLine {
-            path: b"/bin/x",
-            arguments: Vec::new(),
-            after_path: b"\0\0",
-        };
-        assert_eq!(parse_arguments(b"\x05\0\0\0/bin/x\0\0"), Some(bare));
     }
 
     #[test]
@@ -1442,17 +1357,9 @@ mod tests {
         assert_eq!(inside(other, "/x/uv"), Ok(false));
     }
 
-    // Padding and an empty first argument look alike, so the count reaches one entry further.
-    #[test]
-    fn counts_an_entry_of_the_environment_after_an_empty_first_argument() {
-        let line = raw(&["", "x"]);
-        let found = parse_arguments(&line).unwrap().arguments;
-        assert_eq!(found, [&b"x"[..], b"npm=environment"]);
-    }
-
     #[test]
     fn does_not_match_the_environment() {
-        // What `raw` puts after the arguments.
+        // What `laid_out` puts after the arguments.
         assert_eq!(inside(given(&["cat"]), "/env/only"), Ok(false));
     }
 
