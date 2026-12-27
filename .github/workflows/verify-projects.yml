@@ -26,6 +26,12 @@ jobs:
         rule:
           - cargo-target
           - maven-target
+          - next-build
+          - node-modules-bun
+          - node-modules-npm
+          - node-modules-pnpm
+          - node-modules-yarn
+          - node-modules-yarn-classic
           - sbt-target
     steps:
       - uses: actions/checkout@v7

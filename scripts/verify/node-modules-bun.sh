@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Tries the way of Bun in the rule `node-modules`, with the lockfile that is text.
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 1
+source "$ROOT/scripts/verify/node-lib.sh"
+
+RULE=node-modules
+CACHE=("$APP/node_modules")
+STORE=$HOME/.bun/install/cache
+
+install_bun
+begin_way "Bun $(version_in "$(bun --version)")" bun.lock
+
+say "make a project with two packages"
+make_project "$APP"
+cd "$APP"
+bun install
+works
+keep_in_git node_modules/
+copy_to "$BESIDE"
+
+# Bun clones each package from its store.
+is_removed_and_made_again promises_little
+
+is_held_by_git
+is_held_without bun.lock
+held_in_while "$APP" project_in_use bun bun run hold
+held_in_while "$APP" project_in_use bun.exe "$BUN_OF_NPM" run hold
+held_in_while "$APP" project_in_use node program_waits
+held_in_while "$APP" in_use tsc until_released "$APP/node_modules/.bin/tsc" --watch --noEmit --allowJs index.js
+offered_while_beside bun bun run hold
+
+say "outside of Git"
+copy_to "$COPY"
+is_offered_in "$COPY"
+held_in_while "$COPY" project_in_use bun bun run hold
+
+runs_nothing_of_the_repository
+
+# Bun leaves no mark of its own, and that of npm where it is. So nothing shows who installed it.
+say "a project that npm installed before, without its lockfile"
+make_project "$CODE/switched"
+cd "$CODE/switched"
+npm install
+bun install
+rm package-lock.json
+shows record_of_another_tool "$PWD/node_modules"
+removes_nothing "$PWD"
+
+passed "$RULE bun.lock"
