@@ -537,6 +537,23 @@ Next: desilt clean --projects ~/code/shop --projects ~/code/engine
         }
     }
 
+    // A shell replaces it only at the start of a word, and the folder is there.
+    #[test]
+    fn says_of_a_tilde_that_reaches_it_that_the_shell_left_it() {
+        let fake = Fake::new();
+        fake.folder("code");
+        for typed in ["~/code", "~", "~someone/code"] {
+            let (printed, why) = refused(&fake, &["scan", &format!("--projects={typed}")]);
+
+            let expected = format!(
+                "desilt: cannot look in `{typed}`: the shell did not replace the `~`. Write it \
+                 after a space and not after `=`, and without quotes\n"
+            );
+            assert_eq!(why, expected);
+            assert_eq!(printed, "");
+        }
+    }
+
     #[test]
     fn refuses_a_folder_that_only_the_search_can_judge_before_it_searches() {
         let fake = Fake::new();
