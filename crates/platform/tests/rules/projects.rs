@@ -427,6 +427,57 @@ fn a_folder_with_something_unknown_in_it_is_held() {
     }
 }
 
+/// What Cargo, Maven and sbt make in a `target`. The rules are asked in this order.
+const MADE: [(&str, &str, [&str; 2]); 3] = [
+    ("cargo-target", "cargo build", ["CACHEDIR.TAG", "debug/app"]),
+    (
+        "maven-target",
+        "mvn compile",
+        ["classes/App.class", "maven-status/compile/created.lst"],
+    ),
+    (
+        "sbt-target",
+        "sbt compile",
+        ["streams/out", "scala-3.7.4/zinc/inc_compile_3.zip"],
+    ),
+];
+
+/// The only folder of a home with this in one `target`, beside the files of all three tools.
+fn shared_target(inside: &[&str]) -> BuildFolder {
+    let rules: Vec<ProjectRule> = tried().into_iter().map(|(rule, _)| rule).collect();
+    let home = Home::of(&[]);
+    for beside in ["Cargo.toml", "pom.xml", "build.sbt"] {
+        home.add(&format!("code/app/{beside}"));
+    }
+    for made in inside {
+        home.add(&format!("code/app/target/{made}"));
+    }
+    let mut found = home.surveyed(&rules);
+    assert_eq!(found.len(), 1, "{inside:?}");
+    found.remove(0)
+}
+
+#[test]
+fn a_target_beside_the_files_of_three_tools_goes_by_what_is_in_it() {
+    for (rule, command, made) in MADE {
+        let found = shared_target(&made);
+        assert_eq!(found.rule.id.0, rule);
+        assert_eq!(found.hold, None, "{rule}");
+        assert_eq!(found.recipe.unwrap().command, command);
+    }
+}
+
+#[test]
+fn a_target_that_two_tools_wrote_into_is_held() {
+    for (first, second) in [(0, 1), (0, 2), (1, 2)] {
+        let [(rule, _, one), (_, _, other)] = [MADE[first], MADE[second]];
+        let found = shared_target(&[one, other].concat());
+        assert_eq!(found.rule.id.0, rule);
+        let is_foreign = matches!(&found.hold, Some(Hold::Foreign(_)));
+        assert!(is_foreign, "{rule}: {:?}", found.hold);
+    }
+}
+
 /// Every fixture has a folder that is called like the one the tool makes, but is somebody's own.
 #[test]
 fn a_folder_that_is_only_called_so_is_not_taken_for_the_tool_s() {
