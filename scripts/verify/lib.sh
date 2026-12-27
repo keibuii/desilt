@@ -27,14 +27,15 @@ export HOLD=$WORK/hold
 START=$WORK/start
 # Where macOS removes files of its own at any time: the index of Spotlight, what Siri suggests, its
 # record of what is done on the Mac, the folders that its services name after Apple, for downloads,
-# logs and locks, the temporary folders of Apple's own programs, and the file that it writes before
-# it puts it in the place of the list of disks in Finder's sidebar.
+# logs and locks, the temporary folders of Apple's own programs, the file that it writes before it
+# puts it in the place of the list of disks in Finder's sidebar, and what its media services unpack.
 MACOS=("$HOME/Library/Metadata/CoreSpotlight" "$HOME/Library/Suggestions" "$HOME/Library/Biome"
   "$HOME/Library/Caches/com.apple.*" "$HOME/Library/Caches/CloudKit/com.apple.*"
   "$HOME/Library/Logs/com.apple.*"
   "$HOME/Library/Group Containers/group.com.apple.*"
   "$HOME/Library/Containers/com.apple.*/Data/tmp"
-  "$HOME/Library/Application Support/com.apple.sharedfilelist/*.sb-*")
+  "$HOME/Library/Application Support/com.apple.sharedfilelist/*.sb-*"
+  "$HOME/Library/AppleMediaServices/Engagement/*/output/app.bundle/JetPackResourceBundles")
 # How much less than promised may be freed, as other programs write to the disk meanwhile.
 TOLERANCE=4000000
 
