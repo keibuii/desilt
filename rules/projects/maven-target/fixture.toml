@@ -1,0 +1,25 @@
+# Paths below a made-up home.
+#
+# What stays: `packaged` has a `.jar`, and no name tells whether this project made it. In `empty`
+# nothing shows that Maven was there. `archery` is no project.
+must_go = [
+    "code/service/target/classes/App.class",
+    "code/service/target/test-classes/AppTest.class",
+    "code/service/target/generated-sources/annotations/Generated.java",
+    "code/service/target/generated-test-sources/test-annotations/Generated.java",
+    "code/service/target/maven-status/maven-compiler-plugin/compile/default-compile/createdFiles.lst",
+    "code/service/target/maven-archiver/pom.properties",
+    "code/service/target/surefire-reports/AppTest.txt",
+    "code/service/target/failsafe-reports/AppIT.txt",
+    "code/service/target/surefire/surefire1.tmp",
+]
+must_stay = [
+    "code/service/pom.xml",
+    "code/service/src/main/java/App.java",
+    "code/packaged/pom.xml",
+    "code/packaged/target/classes/App.class",
+    "code/packaged/target/packaged-1.0.jar",
+    "code/empty/pom.xml",
+    "code/empty/target/surefire-reports/AppTest.txt",
+    "code/archery/target/score.txt",
+]

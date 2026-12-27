@@ -1,0 +1,26 @@
+id = "maven-target"
+
+# No `.jar` and no `.war`: each project names its own, and one that somebody put there looks the
+# same. So a project that was packaged is left alone.
+[folder]
+names = ["target"]
+beside = [["pom.xml"]]
+marks = ["classes/", "test-classes/", "maven-status/", "maven-archiver/"]
+known = [
+    "classes/", "test-classes/", "generated-sources/", "generated-test-sources/", "maven-status/",
+    "maven-archiver/", "surefire-reports/", "failsafe-reports/", "surefire/",
+]
+
+[safety]
+running = ["java", "mvn", "mvnd"]
+
+[text]
+name = "Maven build folder"
+made_by = "Maven"
+recreated_by = "Maven builds it again"
+cost = "The next build takes longer. The reports of earlier test runs do not come back"
+
+[[again]]
+command = "mvn compile"
+source = "https://maven.apache.org/plugins/maven-clean-plugin/"
+verified = "pending"
