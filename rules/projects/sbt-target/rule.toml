@@ -1,0 +1,27 @@
+id = "sbt-target"
+
+# `project/build.properties` stands for the `target` in the folder `project`, where sbt compiles
+# the build itself. The names are those of sbt 1. sbt 2 builds into `out`, which anybody may use as
+# a name, so what it made is left alone.
+[folder]
+names = ["target"]
+beside = [["build.sbt", "project/build.properties"]]
+marks = ["streams/", "config-classes/", "scala-*/"]
+known = [
+    "scala-*/", "streams/", "global-logging/", "task-temp-directory/", "config-classes/",
+    "test-reports/", "bg-jobs/", ".history3", "active.json",
+]
+
+[safety]
+running = ["java", "sbt", "sbtn"]
+
+[text]
+name = "sbt build folder"
+made_by = "sbt"
+recreated_by = "sbt builds it again"
+cost = "The next build takes longer. The reports of earlier test runs and the history of commands typed into sbt do not come back"
+
+[[again]]
+command = "sbt compile"
+source = "https://www.scala-sbt.org/1.x/docs/Running.html"
+verified = "pending"
