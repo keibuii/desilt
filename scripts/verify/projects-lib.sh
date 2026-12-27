@@ -80,7 +80,7 @@ is_offered_in() {
 }
 
 # is_held_in <project> <reason>: proves that a scan says so of each of its build folders, and that
-# a cleaning of the project then removes nothing.
+# a cleaning of the project then changes nothing in all of it, nor in the Trash.
 is_held_in() {
   local folder found
   folders_of "$1"
@@ -90,13 +90,13 @@ is_held_in() {
     [ "$(jq -r '"\(.id) \(.hold.reason)"' <<< "$found")" = "$RULE $2" ] ||
       fail "$folder is not held as $2"
   done
-  fingerprint "${FOLDERS[@]}" > "$WORK/held.before"
+  fingerprint "$1" > "$WORK/held.before"
   in_trash > "$WORK/trash.before"
   "$DESILT" clean --projects "$1" --only "$RULE" --yes ||
     fail "a cleaning with nothing to remove ended with $?"
-  fingerprint "${FOLDERS[@]}" > "$WORK/held.after"
+  fingerprint "$1" > "$WORK/held.after"
   in_trash > "$WORK/trash.after"
-  same "$WORK/held.before" "$WORK/held.after" "what is held"
+  same "$WORK/held.before" "$WORK/held.after" "the project with what is held"
   same "$WORK/trash.before" "$WORK/trash.after" "the Trash"
 }
 

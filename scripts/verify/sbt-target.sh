@@ -137,7 +137,6 @@ two_projects() {
 # itself it has only names that sbt 1 has too, so nothing tells the two apart and the folder is
 # offered. That has to be right as well: only it goes, and the same command brings it back.
 made_by_sbt_2() {
-  local others=(build.sbt src target project/build.properties)
   say "sbt 2"
   make_project "$CODE/new" "$SBT_2"
   cd "$CODE/new"
@@ -146,14 +145,20 @@ made_by_sbt_2() {
   find . -type d -name target -prune
   shows foreign_entry "$CODE/new/target"
   shows offered "$CODE/new/project/target"
-  fingerprint "${others[@]}" > "$WORK/new.before"
+  beside_the_build > "$WORK/new.before"
   "$DESILT" clean --projects "$CODE/new" --only "$RULE" --yes --permanent
   [ ! -e project/target ] || fail "still there: $CODE/new/project/target"
-  fingerprint "${others[@]}" > "$WORK/new.after"
-  same "$WORK/new.before" "$WORK/new.after" "what lies around it"
+  beside_the_build > "$WORK/new.after"
+  same "$WORK/new.before" "$WORK/new.after" "all else in the project, and the Trash"
   bash -c "$(jq -r .make_again <<< "$FOUND")"
   shut_down
   shows offered "$CODE/new/project/target"
+}
+
+# All of that project but the folder that goes, and what is in the Trash.
+beside_the_build() {
+  fingerprint "$CODE/new" -path "$CODE/new/project/target" -prune -o
+  in_trash
 }
 
 brew_install sbt
