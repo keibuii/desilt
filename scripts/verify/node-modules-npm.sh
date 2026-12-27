@@ -39,6 +39,17 @@ finds() {
   done
 }
 
+# Deno has a way of its own, which is not tried here. So nothing that it filled may go.
+is_held_after_deno() {
+  say "a project of Deno"
+  make_project "$CODE/deno"
+  cd "$CODE/deno"
+  deno install
+  works_in "$PWD"
+  shows not_verified "$PWD/node_modules"
+  removes_nothing "$PWD"
+}
+
 NPM=$(npm --version)
 begin_way "npm $NPM" package-lock.json .package-lock.json
 FIRST=$TRIAL
@@ -70,6 +81,8 @@ held_in_while "$COPY" project_in_use node program_waits
 
 runs_nothing_of_the_repository
 with_linked_packages
+is_held_after_deno
+is_held_after_a_switch npm package-lock.json deno
 
 say "a monorepo"
 make_monorepo "$CODE/monorepo" 1.0.0

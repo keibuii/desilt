@@ -7,6 +7,29 @@ source "$ROOT/scripts/verify/node-lib.sh"
 RULE=node-modules
 CACHE=("$APP/node_modules")
 
+# pnpm puts its lockfile and its mark at the top of a workspace, and leaves those of npm in a
+# package. Only the way of npm is unlocked here, so nothing but the lockfile above holds it.
+is_held_in_a_workspace() {
+  local top=$CODE/joined
+  local package=$top/apps/shop
+  say "a package of npm that becomes a part of a workspace of pnpm"
+  make_project "$package"
+  cd "$top"
+  echo node_modules/ > .gitignore
+  git init --quiet
+  (cd "$package" && npm install)
+  shows offered "$package/node_modules"
+  echo '{ "name": "joined", "version": "1.0.0", "private": true }' > package.json
+  printf '%s\n' packages: '  - apps/*' > pnpm-workspace.yaml
+  pnpm install
+  works_in "$package"
+  tell_first_level "$top"
+  tell_first_level "$top/node_modules"
+  tell_first_level "$package"
+  shows records_of_several_tools "$package/node_modules"
+  removes_nothing "$top"
+}
+
 npm install --global pnpm@12
 begin_way "pnpm $(version_in "$(pnpm --version)")" pnpm-lock.yaml .modules.yaml
 STORE=$(pnpm store path)
@@ -47,4 +70,8 @@ is_held_after_a_switch npm package-lock.json pnpm
 comes_back "$PWD"
 works_in "$PWD"
 
-passed "$RULE pnpm-lock.yaml"
+OWN=$TRIAL
+begin_way "npm $(npm --version)" package-lock.json .package-lock.json
+is_held_in_a_workspace
+
+TRIAL=$OWN passed "$RULE pnpm-lock.yaml"

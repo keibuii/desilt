@@ -37,6 +37,14 @@ held_in_while "$COPY" project_in_use bun bun run hold
 
 runs_nothing_of_the_repository
 
+# Here Bun keeps the packages in a folder of its own, `.bun/`.
+say "a monorepo"
+make_monorepo "$CODE/monorepo" "workspace:*"
+cd "$CODE/monorepo"
+npm pkg set --json 'workspaces=["apps/*", "packages/*"]'
+bun install
+only_the_top_goes "$CODE/monorepo"
+
 # Bun has no mark of its own, so that of the tool before it still speaks against it.
 npm install --global pnpm@12
 is_held_after_a_switch pnpm pnpm-lock.yaml bun
