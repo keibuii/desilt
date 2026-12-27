@@ -18,6 +18,7 @@ must_go = [
     "code/yarn-shop/node_modules/left-pad/index.js",
     "code/bun-shop/node_modules/left-pad/index.js",
     "code/old-bun-shop/node_modules/left-pad/index.js",
+    "code/deno-shop/node_modules/.deno/left-pad@1.3.0/node_modules/left-pad/index.js",
 ]
 must_stay = [
     "code/npm-shop/package.json",
@@ -37,6 +38,8 @@ must_stay = [
     "code/bun-shop/bun.lock",
     "code/old-bun-shop/package.json",
     "code/old-bun-shop/bun.lockb",
+    "code/deno-shop/package.json",
+    "code/deno-shop/deno.lock",
     "code/half-moved-shop/package.json",
     "code/half-moved-shop/yarn.lock",
     "code/half-moved-shop/bun.lock",
@@ -61,6 +64,9 @@ must_stay = [
     "code/moved-to-old-bun/package.json",
     "code/moved-to-old-bun/bun.lockb",
     "code/moved-to-old-bun/node_modules/.modules.yaml",
+    "code/moved-from-deno/package.json",
+    "code/moved-from-deno/bun.lock",
+    "code/moved-from-deno/node_modules/.deno/left-pad@1.3.0/node_modules/left-pad/index.js",
     "code/copied-shop/index.js",
     "code/copied-shop/package-lock.json",
     "code/copied-shop/node_modules/.package-lock.json",
@@ -75,3 +81,4 @@ yarn-one-shop = "yarn install --frozen-lockfile"
 yarn-shop = "yarn install --immutable"
 bun-shop = "bun install --frozen-lockfile"
 old-bun-shop = "bun install --frozen-lockfile"
+deno-shop = "deno ci"

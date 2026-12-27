@@ -20,7 +20,7 @@ running = ["python", "python3", "pypy", "uv"]
 [text]
 name = "Python environment"
 made_by = "Python or uv"
-recreated_by = "uv, pip, Poetry or Pipenv installs what the file beside it lists again"
+recreated_by = "uv, pip, Poetry, PDM or Pipenv installs what the file beside it lists again"
 cost = "The project does not run until its packages are installed again, which takes a network connection. Packages that were added by hand and are written down in no file are gone. A package that its server no longer has, or that needs a login, may not install again. A `requirements.txt` may name no versions, and then other ones may be installed. `uv sync` and `poetry install` leave out the extras of a project. The new environment may use another version of Python"
 
 [[again]]
@@ -52,6 +52,15 @@ command = "POETRY_VIRTUALENVS_IN_PROJECT=true poetry install"
 file = "poetry.lock"
 folder = ".venv"
 source = "https://python-poetry.org/docs/cli/"
+verified = "pending"
+
+# PDM makes `.venv` in the project unless told otherwise:
+# https://pdm-project.org/latest/usage/venv/
+[[again]]
+command = "pdm sync"
+file = "pdm.lock"
+folder = ".venv"
+source = "https://pdm-project.org/latest/reference/cli/"
 verified = "pending"
 
 [[again]]

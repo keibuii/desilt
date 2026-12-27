@@ -69,9 +69,10 @@ pub struct Recipe {
     /// The file beside the folder that says what to install. `None` when the project's own files
     /// do.
     pub file: Option<String>,
-    /// A file that has to be directly inside as well, where one file name serves two tools. A way
-    /// without one does not count when the mark of another way of the same rule is inside.
-    pub mark: Option<String>,
+    /// What has to be directly inside as well, where one file name serves two tools or a lockfile
+    /// may be left over. A plain name. A way without one counts only when nothing else speaks for
+    /// another way of the same rule.
+    pub mark: Option<Sign>,
     /// The folder that the command makes, one of [`FolderSigns::names`]. For a folder of another
     /// name this way counts as if it were not in the rule. `None` only when there is one name.
     pub folder: Option<String>,

@@ -1,8 +1,9 @@
 # Paths below a made-up home, with one project for each way to make an environment again.
 #
-# What stays: uv, Poetry and Pipenv never make a `venv`, so their lockfiles do not speak for the
-# one in `renamed`. Either uv or pip could have filled the one in `half-moved-app`. `src` in
-# `edited` may be a clone that somebody works in. `meeting` has no environment at all.
+# What stays: uv, Poetry, PDM and Pipenv never make a `venv`, so their lockfiles do not speak for
+# the one in `renamed`. Either uv or pip could have filled the one in `half-moved-app`, and either
+# PDM or pip the one in `exporting-app`. `src` in `edited` may be a clone that somebody works in.
+# `meeting` has no environment at all.
 must_go = [
     "code/uv-app/.venv/pyvenv.cfg",
     "code/uv-app/.venv/.gitignore",
@@ -17,6 +18,8 @@ must_go = [
     "code/old-pip-app/venv/bin/pip",
     "code/poetry-app/.venv/pyvenv.cfg",
     "code/poetry-app/.venv/bin/python",
+    "code/pdm-app/.venv/pyvenv.cfg",
+    "code/pdm-app/.venv/bin/python",
     "code/pipenv-app/.venv/pyvenv.cfg",
     "code/pipenv-app/.venv/.project",
     "code/pipenv-app/.venv/bin/python",
@@ -29,10 +32,13 @@ must_stay = [
     "code/old-pip-app/requirements.txt",
     "code/poetry-app/pyproject.toml",
     "code/poetry-app/poetry.lock",
+    "code/pdm-app/pyproject.toml",
+    "code/pdm-app/pdm.lock",
     "code/pipenv-app/Pipfile",
     "code/pipenv-app/Pipfile.lock",
     "code/renamed/uv.lock",
     "code/renamed/poetry.lock",
+    "code/renamed/pdm.lock",
     "code/renamed/Pipfile.lock",
     "code/renamed/venv/pyvenv.cfg",
     "code/renamed/venv/bin/python",
@@ -40,6 +46,10 @@ must_stay = [
     "code/half-moved-app/requirements.txt",
     "code/half-moved-app/.venv/pyvenv.cfg",
     "code/half-moved-app/.venv/bin/python",
+    "code/exporting-app/pdm.lock",
+    "code/exporting-app/requirements.txt",
+    "code/exporting-app/.venv/pyvenv.cfg",
+    "code/exporting-app/.venv/bin/python",
     "code/edited/requirements.txt",
     "code/edited/.venv/pyvenv.cfg",
     "code/edited/.venv/src/six/six.py",
@@ -54,4 +64,5 @@ uv-app = "uv sync"
 pip-app = "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"
 old-pip-app = "python3 -m venv venv && venv/bin/pip install -r requirements.txt"
 poetry-app = "POETRY_VIRTUALENVS_IN_PROJECT=true poetry install"
+pdm-app = "pdm sync"
 pipenv-app = "PIPENV_VENV_IN_PROJECT=1 pipenv sync"

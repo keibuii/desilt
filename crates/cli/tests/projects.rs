@@ -553,6 +553,7 @@ verified = "pending"
 [[again]]
 command = "npm install"
 file = "package.json"
+mark = ".deps/"
 folder = "modules"
 source = "https://example.com/modules"
 verified = "pending"
@@ -583,7 +584,8 @@ beside it and `.yarn-state.yml` in it
 Tested                not tested yet, so it is only shown
 Source                https://example.com/yarn
 
-Made again by         `npm install`, only for `modules`, with `package.json` beside it
+Made again by         `npm install`, only for `modules`, with `package.json` \
+beside it and `.deps/` in it
 Tested                not tested yet, so it is only shown
 Source                https://example.com/modules
 ";

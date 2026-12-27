@@ -300,7 +300,8 @@ fn every_recipe_is_met_by_a_fixture_and_speaks_only_for_what_it_makes() {
                 assert_eq!(Home::without(&case, is_file).offers(&tried), 0, "{about}");
             }
             if let Some(mark) = &recipe.mark {
-                let is_mark = |below: &str| inside(rule, below) == Some(mark);
+                let is_mark =
+                    |below: &str| inside(rule, below).is_some_and(|path| brings(mark, path));
                 assert_eq!(Home::without(&case, is_mark).offers(&tried), 0, "{about}");
             }
         }

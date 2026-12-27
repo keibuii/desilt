@@ -674,6 +674,38 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
     }
 
     #[test]
+    fn knows_what_deno_installed_by_the_folder_that_it_keeps_inside() {
+        let of_deno = [folder(".deno")];
+        let made_again = |lockfiles: &[&str], marks: &[Named]| {
+            packages_made_again(packages_rule(), lockfiles, marks)
+        };
+        let deno = (Some("deno ci".to_owned()), None);
+        assert_eq!(made_again(&["deno.lock"], &of_deno), deno);
+        let nothing = (None, Some(Hold::OtherRecord));
+        assert_eq!(made_again(&["deno.lock"], &[file(".deno")]), nothing);
+        assert_eq!(made_again(&["bun.lock"], &of_deno), nothing);
+        let both = [file(".package-lock.json"), folder(".deno")];
+        assert_eq!(
+            made_again(&["package-lock.json", "deno.lock"], &both),
+            several()
+        );
+
+        let as_shipped = find_project(&embedded_projects(), "node-modules")
+            .unwrap()
+            .clone();
+        let (command, hold) = packages_made_again(as_shipped, &["deno.lock"], &of_deno);
+        assert_eq!(
+            (command.as_deref(), hold),
+            (Some("deno ci"), Some(Hold::NotVerified))
+        );
+    }
+
+    /// The rule for packages as if each of its ways had been tried.
+    fn packages_rule() -> ProjectRule {
+        shipped("node-modules", |_| true)
+    }
+
+    #[test]
     fn holds_an_environment_that_pip_or_another_tool_could_have_filled() {
         let inside = [file("pyvenv.cfg")];
         let made_again = |name: &str, lockfile: &str| {
@@ -682,15 +714,15 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
             let found = Site::of(all, name, &beside, &inside).only();
             (found.recipe.map(|recipe| recipe.command), found.hold)
         };
-        let lockfiles = ["uv.lock", "poetry.lock", "Pipfile.lock"];
+        let lockfiles = ["uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock"];
         let held = lockfiles.map(|lockfile| made_again(".venv", lockfile));
-        assert_eq!(held, [several(), several(), several()]);
+        assert_eq!(held, lockfiles.map(|_| several()));
 
         // Only pip fills a `venv`. The others never make a folder of that name.
         let pip = "python3 -m venv venv && venv/bin/pip install -r requirements.txt";
         let offered = || (Some(pip.to_owned()), None);
         let found = lockfiles.map(|lockfile| made_again("venv", lockfile));
-        assert_eq!(found, [offered(), offered(), offered()]);
+        assert_eq!(found, lockfiles.map(|_| offered()));
     }
 
     /// What an environment called `name` beside `uv.lock` is made again with.

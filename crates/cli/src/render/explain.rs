@@ -75,7 +75,10 @@ fn expected(known: &Known) -> String {
 
 fn again(recipe: &Recipe) -> Vec<(&'static str, String)> {
     let file = recipe.file.iter().map(|file| format!("`{file}` beside it"));
-    let mark = recipe.mark.iter().map(|mark| format!("`{mark}` in it"));
+    let mark = recipe
+        .mark
+        .iter()
+        .map(|mark| format!("{} in it", sign(mark)));
     let needs: Vec<String> = file.chain(mark).collect();
     let needs = match needs.as_slice() {
         [] => String::new(),

@@ -285,10 +285,10 @@ fn weigh_recipes<'r>(
 /// there. One without a mark leaves nothing to look for, so no mark of another may be there.
 fn filled(recipe: &Recipe, rule: &ProjectRule, inside: &[Named]) -> bool {
     if let Some(mark) = &recipe.mark {
-        return inside.iter().any(|named| is_file(named, mark));
+        return is_among(mark, inside);
     }
     let mut marks = rule.again.iter().filter_map(|other| other.mark.as_ref());
-    !marks.any(|mark| may_have(mark, inside))
+    !marks.any(|mark| may_have(&mark.pattern, inside))
 }
 
 /// Whether ways with different commands could have filled the folder, out of those that are
@@ -297,7 +297,7 @@ fn filled(recipe: &Recipe, rule: &ProjectRule, inside: &[Named]) -> bool {
 fn are_of_several_tools(recorded: &[&Recipe], inside: &[Named]) -> bool {
     let could_have = |recipe: &&&Recipe| {
         let mark = recipe.mark.as_ref();
-        mark.is_none_or(|mark| may_have(mark, inside))
+        mark.is_none_or(|mark| may_have(&mark.pattern, inside))
     };
     let mut commands = recorded.iter().filter(could_have).map(|way| &way.command);
     let first = commands.next();

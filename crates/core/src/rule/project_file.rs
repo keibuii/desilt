@@ -257,8 +257,9 @@ fn check_makes_one_of(names: &[String], recipe: &Recipe) -> Result<(), RuleError
 /// Whether both ask for the same. Without case, as the usual volume of a Mac takes both spellings
 /// for one file.
 fn is_same_way(one: &Recipe, other: &Recipe) -> bool {
+    let mark = |way: &Recipe| way.mark.as_ref().map(|mark| mark.pattern.clone());
     is_same_name(&one.file, &other.file)
-        && is_same_name(&one.mark, &other.mark)
+        && is_same_name(&mark(one), &mark(other))
         && is_same_name(&one.folder, &other.folder)
 }
 
@@ -280,12 +281,27 @@ fn read_recipe(raw: RawRecipe) -> Result<Recipe, RuleError> {
     Ok(Recipe {
         command: require_text("again.command", raw.command)?,
         file: name("again.file", raw.file)?,
-        mark: name("again.mark", raw.mark)?,
+        mark: raw.mark.map(read_mark).transpose()?,
         folder: name("again.folder", raw.folder)?,
         evidence: Evidence {
             verified: read_verified("again.verified", raw.verified)?,
             source: raw.source,
         },
+    })
+}
+
+/// `name` is a file and `name/` a folder, as in [`read_sign`], but only a plain name: what stands
+/// for one tool may not stand for another.
+fn read_mark(text: String) -> Result<Sign, RuleError> {
+    let field = "again.mark";
+    let (name, kind) = match text.strip_suffix('/') {
+        Some(name) => (name.to_owned(), SignKind::Folder),
+        None => (text, SignKind::File),
+    };
+    Ok(Sign {
+        within: None,
+        pattern: check_plain_name(field, name)?,
+        kind,
     })
 }
 
@@ -412,10 +428,19 @@ mod tests {
         assert_eq!(plain.folder, None);
         assert_eq!(plain.evidence.verified, Verified::Pending);
         assert_eq!(locked.file.as_deref(), Some("Cargo.lock"));
-        assert_eq!(locked.mark.as_deref(), Some("CACHEDIR.TAG"));
+        assert_eq!(locked.mark, Some(file("CACHEDIR.TAG")));
         assert_eq!(locked.folder.as_deref(), Some("target"));
         let tried = "cargo 1.100, macOS 27, 2026-12-27".to_owned();
         assert_eq!(locked.evidence.verified, Verified::On(tried));
+    }
+
+    #[test]
+    fn a_mark_with_a_slash_at_its_end_is_a_folder() {
+        let toml = changed("mark = \"CACHEDIR.TAG\"", "mark = \".deps/\"");
+        let rule = parse_project("cargo-target", &toml).unwrap();
+        let mark = rule.again[1].mark.clone().unwrap();
+        assert_eq!((mark.within, mark.pattern), (None, ".deps".to_owned()));
+        assert_eq!(mark.kind, SignKind::Folder);
     }
 
     #[test]
@@ -621,7 +646,10 @@ mod tests {
         assert_refused("again.verified", &[("\"pending\"", "\"yes\"")]);
         assert_refused("again.command", &[("\"cargo build\"", "\" \"")]);
         assert_refused("again.file", &[("\"Cargo.lock\"", "\"a/Cargo.lock\"")]);
-        assert_refused("again.mark", &[("mark = \"CACHEDIR.TAG\"", "mark = \"*\"")]);
+        let mark = "mark = \"CACHEDIR.TAG\"";
+        for bad in ["*", "deps-*/", "/", "", "a/b", "a/b/", "..", "../"] {
+            assert_refused("again.mark", &[(mark, &format!("mark = \"{bad}\""))]);
+        }
         assert_refused("text.made_by", &[("\"Cargo\"", "\"\"")]);
         assert_refused("safety.running", &[("[\"cargo\"]", "[]")]);
     }
