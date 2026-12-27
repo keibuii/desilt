@@ -1,5 +1,9 @@
 //! How a process was run, as macOS keeps it: its path, its arguments and its environment.
 
+use std::path::{Path, PathBuf};
+
+use super::folders;
+
 /// The one variable of an environment that is read. The `python` of a framework build, as those
 /// of Homebrew, python.org and Apple are, starts `Python.app` in its own place with that path
 /// as argument 0, and only keeps in this variable how it was run: CPython, `Mac/Tools/pythonw.c`.
@@ -23,6 +27,24 @@ impl<'a> CommandLine<'a> {
         let entries = self.after_path.split(|&byte| byte == 0);
         entries.filter_map(|entry| entry.strip_prefix(LAUNCHER))
     }
+
+    /// Whether an argument leads into one of `folders`: it holds the whole path of one, or what
+    /// may be a path in it leads there from the folder `current`. The first one counts too, though
+    /// it is mostly the name of the program: where the arguments begin is not certain.
+    pub fn leads_into(&self, folders: &[PathBuf], current: &Path) -> bool {
+        let leads = |path| folders::lies_in(&folders::seen_from(current, path), folders);
+        let mut arguments = self.arguments.iter();
+        arguments.any(|one| folders::names_one_of(one, folders) || paths_in(one).any(leads))
+    }
+}
+
+/// What of an argument may be a path: all of it when it is no option, and what follows its first
+/// `=`, as in `--prefix=app`.
+fn paths_in(argument: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let whole = (!argument.starts_with(b"-")).then_some(argument);
+    let sign = argument.iter().position(|&byte| byte == b'=');
+    let value = sign.map(|sign| &argument[sign + 1..]);
+    whole.into_iter().chain(value)
 }
 
 /// Reads what `KERN_PROCARGS2` returns: the count, the path of the executable,

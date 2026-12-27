@@ -152,7 +152,7 @@ Dự án không dùng Git thì vẫn được dọn, vì các bằng chứng kh�
 Giữ lại nếu có một trong hai điều:
 
 - Một chương trình chạy từ trong thư mục đó, hoặc có tham số trỏ vào đó. Đây là phép kiểm tra đang có. Khi chương trình được gọi bằng đường dẫn tương đối, như `app/.venv/bin/python`, đường dẫn đó được tính từ thư mục hiện hành của nó.
-- Một chương trình mà luật nêu tên (`cargo`, `rustc`, `rust-analyzer`, `node`, `java`, `python3`...) đang làm việc trong dự án đó, tức là thư mục hiện hành của nó nằm trong dự án. Terminal đang mở ở đó thì không tính. Đây là phép kiểm tra mới.
+- Một chương trình mà luật nêu tên (`cargo`, `rustc`, `rust-analyzer`, `node`, `java`, `python3`...) đang làm việc trong dự án đó, tức là thư mục hiện hành của nó nằm trong dự án, hoặc một tham số của nó trỏ vào dự án: `node app/server.js` gọi từ thư mục bao quanh vẫn dùng `app/node_modules`. Tham số tương đối, và phần sau dấu `=` đầu tiên của một tham số, được tính từ thư mục hiện hành. Terminal đang mở ở đó thì không tính. Đây là phép kiểm tra mới.
 
 **"Dự án" ở đây** là gốc của repo Git chứa thư mục đó. Không dùng Git thì là thư mục cha trực tiếp, riêng `project/target` của sbt thì là thư mục chứa `project`, vì sbt chạy ở đó. Nhờ vậy, dev server chạy từ gốc monorepo vẫn giữ được `apps/shop/.next`.
 

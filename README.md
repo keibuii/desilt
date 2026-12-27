@@ -134,7 +134,7 @@ A folder is listed when it has the name that a tool uses, with that tool's file 
 1. **By its names, the tool made it, and nothing foreign is in it.** The folder has a sign of the tool inside (`node_modules` needs none, as the name is Node's own). In a `target` or a Python environment, everything at the first level has to have a name that the tool is known to use. Only names are looked at, so your own files under such a name, such as `target/doc` or `.venv/lib`, pass as the tool's. `node_modules` and `.next` are not checked entry by entry.
 2. **There is something to make it again from.** Installed packages need a list right beside the folder: a lockfile, or `requirements.txt` for Python. `desilt` only sees that the file is there. It does not read it, so an empty or outdated one passes. For `node_modules`, what is inside also has to show that the tool of that lockfile installed it, except with Bun, which leaves such a sign only with isolated installs, the default for new workspaces: beside its lockfile there may be none of another tool. When the files beside the folder, or in a folder above it in the same Git repository, are of more than one tool and any of these could have installed it, it is held, as the command of the wrong one may fail. What a build made needs only the project's own file.
 3. **Git sees nothing in it.** Nothing in it is committed or staged, and nothing in it is new without being ignored. When Git cannot answer, the folder is held. A project that does not use Git passes, and its line says `not in Git`.
-4. **It is not in use.** No program runs from the folder or was started with its path, and no tool of its kind, such as `cargo` or `node`, is working in the project. A terminal that is open there does not count.
+4. **It is not in use.** No program runs from the folder or was started with its path, and no tool of its kind, such as `cargo` or `node`, is working in the project or was given a path in it. A terminal that is open there does not count.
 
 A folder is also held when it holds a Git repository, cannot be read completely or belongs to another user. A held folder is still listed, with the reason. Links are not followed and other disks are left alone, so nothing behind either is listed.
 
@@ -162,7 +162,7 @@ What it cannot do with build folders:
 - A build folder that you put somewhere else, or named otherwise (`CARGO_TARGET_DIR`, `distDir`), is not found.
 - A packaged Maven project is held, as `desilt` cannot tell its `.jar` from one that you put there. So is the `target` of an sbt 2 project, but the `target` in its folder `project` can be selected.
 - Outside of Git, `desilt` does not see that Maven is working in the folder around a module.
-- A program that was started by a relative path and has changed its folder since is not seen.
+- A program that was started by a relative path, or was given one, and has changed its folder since is not seen.
 - It cannot tell whether your source still builds.
 
 ## What protects your files

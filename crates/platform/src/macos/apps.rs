@@ -32,7 +32,10 @@ const INTERPRETERS: [&str; 5] = ["node", "bun", "deno", "ruby", "bash"];
 /// also when that goes on after a `-`, as in `rust-analyzer-2026-12-21`. Behind an interpreter
 /// the arguments are matched in the same way. Names compare without ASCII case.
 ///
-/// A program works in a project when its current folder lies in it. Its name is matched in the
+/// A program works in a project when its current folder lies in it, or when one of its arguments
+/// leads into it: `node app/server.js` takes its packages from `app`, wherever it was started. A
+/// relative argument is followed from the current folder, so it is not seen once the program has
+/// changed that, or has written over its arguments. The name of the program is matched in the
 /// same way, and also when a version follows it, as `python3.13` does `python`.
 ///
 /// The system keeps 31 bytes of a process name. A longer name, and the bundle of a longer one,
@@ -312,7 +315,8 @@ impl Search<'_> {
         Ok(names.any(|name| is_script(&line.arguments, name, wanted.matches)))
     }
 
-    /// Whether `pid` runs a wanted name with its current folder in one of `projects`.
+    /// Whether `pid` runs a wanted name, with its current folder in one of `projects` or with an
+    /// argument that leads into one.
     fn works_in(
         &self,
         pid: i32,
@@ -329,8 +333,14 @@ impl Search<'_> {
         if !self.is_own_and_alive(pid)? {
             return Ok(false);
         }
-        let folder = self.settled(pid, || self.table.current_folder(pid))?;
-        Ok(folder.is_some_and(|folder| folders::lies_in(&folder, projects)))
+        let Some(current) = self.settled(pid, || self.table.current_folder(pid))? else {
+            return Ok(false);
+        };
+        if folders::lies_in(&current, projects) {
+            return Ok(true);
+        }
+        let line = self.command_line(pid, buffer)?;
+        Ok(line.is_some_and(|line| line.leads_into(projects, &current)))
     }
 
     /// Whether `pid` works from inside any of `folders`.
@@ -1569,6 +1579,68 @@ mod tests {
         assert_eq!(works(node("/p/server.js"), "vite"), Ok(false));
     }
 
+    /// `path`, run in the folder around the project with `arguments`.
+    fn around(path: &'static str, arguments: &[&'static str]) -> Fake {
+        Fake {
+            arguments: Ok(arguments.to_vec()),
+            ..working(path, "/u/code")
+        }
+    }
+
+    // `node shop/server.js` takes its packages from the project, wherever it was started.
+    #[test]
+    fn an_argument_that_leads_into_the_project_counts_as_working_there() {
+        for argument in [
+            "/u/code/shop/server.js",
+            "--require=/u/code/shop/a.js",
+            "-r/u/code/shop/a.js",
+            "/u/code/shop",
+            "shop/server.js",
+            "./shop/server.js",
+            "Shop",
+            "../code/shop/server.js",
+            "/u/code/other/../shop/server.js",
+            "--prefix=shop",
+            "--prefix=/u/code/other/../shop",
+            "ENTRY=shop/server.js",
+        ] {
+            let found = works(around("/x/node", &["node", argument]), "node");
+            assert_eq!(found, Ok(true), "{argument}");
+        }
+        let script = around("/x/node", &["node", "/x/vite", "shop"]);
+        assert_eq!(works(script, "vite"), Ok(true));
+    }
+
+    #[test]
+    fn an_argument_that_leads_elsewhere_does_not_count() {
+        for argument in [
+            "shop-old/server.js",
+            "/u/code/shop-old/server.js",
+            "server.js",
+            "other/shop/server.js",
+            "shop/../server.js",
+            "--prefix=other",
+            // An option, and what follows the second `=`.
+            "-shop/server.js",
+            "a=b=shop",
+            ".",
+            "",
+        ] {
+            let found = works(around("/x/node", &["node", argument]), "node");
+            assert_eq!(found, Ok(false), "{argument}");
+        }
+    }
+
+    #[test]
+    fn an_argument_of_a_program_that_is_not_wanted_holds_nothing() {
+        for argument in ["shop/server.js", "/u/code/shop/server.js"] {
+            let less = around("/usr/bin/less", &["less", argument]);
+            assert_eq!(works(less, "node"), Ok(false), "{argument}");
+            let node = around("/x/node", &["node", argument]);
+            assert_eq!(works(node, "cargo"), Ok(false), "{argument}");
+        }
+    }
+
     #[test]
     fn reads_no_folder_of_a_program_with_another_name() {
         let shell = Fake::program("/bin/zsh");
@@ -1577,7 +1649,7 @@ mod tests {
     }
 
     #[test]
-    fn fails_when_the_folder_of_a_named_program_cannot_be_read() {
+    fn fails_when_it_cannot_tell_where_a_named_program_works() {
         for error in [libc::EIO, libc::EPERM] {
             let fake = Fake {
                 folder: Err(error),
@@ -1586,6 +1658,12 @@ mod tests {
             let answer = works(fake, "cargo");
             assert!(matches!(answer, Err(PortError::Other(_))), "{answer:?}");
         }
+        let silent = Fake {
+            arguments: Err(libc::EINVAL),
+            ..working("/x/cargo", "/u/code")
+        };
+        let answer = works(silent, "cargo");
+        assert!(matches!(answer, Err(PortError::Other(_))), "{answer:?}");
     }
 
     #[test]
@@ -1635,5 +1713,12 @@ mod tests {
         assert!(works("cat", &project));
         assert!(!works("cat", &other));
         assert!(!works("zsh", &project));
+
+        // From the folder around both.
+        fs::write(other.join("pipe.sh"), SHELL_SLEEPER).unwrap();
+        let bash = Path::new("/bin/bash");
+        let _given = Started::new(bash, &["other/pipe.sh"], &root).ready();
+        assert!(works("bash", &other));
+        assert!(!works("bash", &project));
     }
 }

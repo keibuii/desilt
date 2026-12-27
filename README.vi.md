@@ -134,7 +134,7 @@ Một thư mục được liệt kê khi nó mang tên mà công cụ dùng, và
 1. **Xét theo tên thì do công cụ tạo ra, và không có gì lạ bên trong.** Trong thư mục có dấu của công cụ (`node_modules` không cần, vì tên này do Node đặt ra). Với `target` và môi trường Python, mọi thứ ở tầng đầu phải mang tên mà công cụ được biết là dùng. Chỉ tên được xét, nên file của chính bạn nằm dưới một tên như vậy, ví dụ `target/doc` hay `.venv/lib`, được coi là của công cụ. `node_modules` và `.next` không bị xét từng mục.
 2. **Có thứ để tạo lại nó.** Gói đã cài cần có danh sách ở ngay cạnh thư mục: một lockfile, hoặc `requirements.txt` với Python. `desilt` chỉ thấy là file đó có ở đấy. Nó không đọc file, nên file rỗng hay đã cũ vẫn qua. Với `node_modules`, bên trong còn phải cho thấy chính công cụ của lockfile đó đã cài, trừ Bun vì nó chỉ để lại dấu như vậy khi cài theo kiểu tách riêng (isolated installs), là mặc định cho workspace mới: ở cạnh lockfile của Bun không được có lockfile của công cụ khác. Khi các file ở cạnh, hoặc ở một thư mục phía trên trong cùng repo Git, là của nhiều công cụ, và công cụ nào trong số đó cũng có thể đã cài, thì thư mục bị giữ lại, vì lệnh của nhầm công cụ có thể chạy lỗi. Thứ do build tạo ra thì chỉ cần file của dự án.
 3. **Git không thấy gì trong đó.** Không có gì trong đó đã commit hay đã stage, và không có gì mới mà lại không bị bỏ qua. Git không trả lời được thì thư mục bị giữ lại. Dự án không dùng Git thì qua, và dòng của nó ghi `not in Git`.
-4. **Không đang được dùng.** Không chương trình nào chạy từ trong thư mục hay được gọi kèm đường dẫn của nó, và không công cụ cùng loại, như `cargo` hay `node`, đang làm việc trong dự án. Terminal đang mở ở đó thì không tính.
+4. **Không đang được dùng.** Không chương trình nào chạy từ trong thư mục hay được gọi kèm đường dẫn của nó, và không công cụ cùng loại, như `cargo` hay `node`, đang làm việc trong dự án hay được gọi kèm một đường dẫn trong đó. Terminal đang mở ở đó thì không tính.
 
 Thư mục cũng bị giữ lại khi nó chứa một repo Git, không đọc được hết hoặc thuộc về người dùng khác. Thư mục bị giữ vẫn được liệt kê, kèm lý do. Liên kết không được đi theo và ổ đĩa khác được để yên, nên không thứ gì ở sau chúng được liệt kê.
 
@@ -162,7 +162,7 @@ Với thư mục build, những điều chưa làm được:
 - Thư mục build bạn đặt chỗ khác hoặc đặt tên khác (`CARGO_TARGET_DIR`, `distDir`) thì không tìm thấy.
 - Dự án Maven đã đóng gói bị giữ lại, vì `desilt` không phân biệt được file `.jar` của nó với file bạn để vào. `target` của dự án dùng sbt 2 cũng bị giữ lại, còn `target` trong thư mục `project` của nó thì chọn được.
 - Ngoài Git, `desilt` không thấy Maven đang chạy ở thư mục bao quanh một module.
-- Chương trình được gọi bằng đường dẫn tương đối rồi sau đó đã đổi thư mục hiện hành thì không thấy được.
+- Chương trình được gọi bằng đường dẫn tương đối, hoặc được gọi kèm một đường dẫn như vậy, rồi sau đó đã đổi thư mục hiện hành thì không thấy được.
 - Không biết được mã nguồn của bạn còn build được hay không.
 
 ## Dữ liệu của bạn được bảo vệ thế nào
