@@ -20,6 +20,8 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      # No more Macs run at once for one account.
+      max-parallel: 5
       matrix:
         rule:
           - cargo-target
