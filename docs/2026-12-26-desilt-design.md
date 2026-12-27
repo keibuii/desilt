@@ -15,12 +15,12 @@ Mole đã làm gần giống vậy và miễn phí. Tool này chỉ đáng tồn
 
 Người dùng đầu tiên: người quen dùng terminal, nhất là lập trình viên.
 
-### Số liệu đã đo (MacBook 8 nhân, macOS 27.3, cache ấm)
+### Số liệu đã đo (máy ảo của GitHub: Apple M1, 3 nhân, macOS 26.7.3, ngày 2026-12-27)
 
 | Phép đo | Kết quả |
 |---|---|
-| Quét `~/Library`, 337.000 file | 3,1 giây với 6 luồng, so với 13,3 giây của `du` |
-| Cache `uv`, 862.000 file | `du` báo 26,3 GiB. Lấy lại được ít nhất 1,5 GiB, nhiều khả năng 2,6 GiB (tính toán, chưa xoá) |
+| Quét 8 dự án giả, 651.000 file, cache ấm, mỗi bên 6 lượt xen kẽ | Trung vị 8,6 giây (7,0 đến 11,7), ngang với `du`: 8,6 giây (6,2 đến 13,5) |
+| Cache `uv` 0.13.15, 7.000 file, một dự án đang dùng chung dữ liệu | `du` báo 538 MB. `desilt` báo lấy lại được ít nhất 215 MB. Xoá xong, dung lượng trống tăng 216 MB |
 
 Thử công thức trên một ổ APFS ảo, file 100 MB, so với dung lượng trống thật sau khi xoá:
 
