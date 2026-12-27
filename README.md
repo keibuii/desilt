@@ -158,6 +158,7 @@ What it cannot do with build folders:
 - Outside of a Git repository nothing says where a project ends, so `desilt` does not look for lockfiles in the folders above. A package that npm installed before it became a part of a pnpm workspace is then still shown with `npm ci`. The look into the folders above ends at the root of a repository, so a submodule or a repository inside another one is not covered either.
 - A uv or PDM project that also keeps a `requirements.txt` is held, as pip could have filled its `.venv` too, and `desilt` cannot tell which of them did.
 - What Deno, PDM, Poetry or Pipenv installed is recognised when the lockfile of that tool is beside it, but removing it has not been tested, so it is held.
+- A Python environment is held when a package put a folder of its own right in it, such as `share` or `etc`, as people keep files there too. This was seen with matplotlib, JupyterLab and PyTorch. Pipenv puts a `src` there, so what it made is held for that as well.
 - A foreign file deeper than the first level is not seen, and neither is anything that you added inside `node_modules` or `.next`. This is a reason to leave the Trash on.
 - A build folder that you put somewhere else, or named otherwise (`CARGO_TARGET_DIR`, `distDir`), is not found.
 - A packaged Maven project is held, as `desilt` cannot tell its `.jar` from one that you put there. So is the `target` of an sbt 2 project, but the `target` in its folder `project` can be selected.

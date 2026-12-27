@@ -158,6 +158,7 @@ Với thư mục build, những điều chưa làm được:
 - Ngoài repo Git thì không có gì cho biết dự án kết thúc ở đâu, nên `desilt` không tìm lockfile ở các thư mục phía trên. Một gói con được npm cài trước khi trở thành một phần của workspace pnpm thì khi đó vẫn hiện với lệnh `npm ci`. Việc tìm ở các thư mục phía trên dừng ở gốc của repo, nên submodule hay một repo nằm trong repo khác cũng không được tính tới.
 - Dự án dùng uv hoặc PDM mà còn giữ `requirements.txt` thì bị giữ lại, vì pip cũng có thể đã cài vào `.venv` của nó, và `desilt` không biết được là công cụ nào.
 - Thứ do Deno, PDM, Poetry hay Pipenv cài thì nhận ra được khi lockfile của công cụ đó ở ngay cạnh, nhưng việc xoá nó chưa được thử, nên bị giữ lại.
+- Môi trường Python bị giữ lại khi một gói đặt thư mục riêng của nó ngay ở tầng đầu, như `share` hay `etc`, vì người dùng cũng để file riêng ở đó. Đã thấy với matplotlib, JupyterLab và PyTorch. Pipenv đặt `src` ở đó, nên môi trường do nó tạo ra còn bị giữ vì lý do này nữa.
 - File lạ nằm sâu hơn tầng đầu thì không thấy, và thứ bạn tự thêm vào trong `node_modules` hay `.next` cũng vậy. Đây là một lý do để giữ cách đưa vào Thùng rác.
 - Thư mục build bạn đặt chỗ khác hoặc đặt tên khác (`CARGO_TARGET_DIR`, `distDir`) thì không tìm thấy.
 - Dự án Maven đã đóng gói bị giữ lại, vì `desilt` không phân biệt được file `.jar` của nó với file bạn để vào. `target` của dự án dùng sbt 2 cũng bị giữ lại, còn `target` trong thư mục `project` của nó thì chọn được.
