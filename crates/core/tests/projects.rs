@@ -17,14 +17,14 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use desilt_core::ports::{FoundFolders, Named, NamedKind, PortError};
-    use desilt_core::projects::{BuildFolder, RootProblem};
+    use desilt_core::projects::{BuildFolder, Repository, RootProblem};
     use desilt_core::rule::ProjectRule;
     use desilt_core::survey::Hold;
     use desilt_core::usage::Bytes;
 
     use crate::site::{
-        ROOT, Site, Step, TRIED, again, app, asked_projects, build, builds, code, file, folder,
-        listed, monorepo, odd, pieces, rule, tool, with_custom,
+        Piece, ROOT, Site, Step, TRIED, again, app, asked_projects, build, builds, code, file,
+        folder, listed, monorepo, odd, pieces, rule, tool, with_custom,
     };
     use crate::support::{Call, Fakes, facts, measurement};
 
@@ -76,7 +76,7 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
         assert_eq!(found.rule, tool());
         assert_eq!(found.path, build());
         assert_eq!(found.recipe.unwrap().command, "tool install");
-        assert_eq!(found.repository, Some(app()));
+        assert_eq!(found.repository, Repository::At(app()));
         assert_eq!(found.last_changed, Some(changed));
         let target = found.target.unwrap();
         assert_eq!(target.path.as_path(), build());
@@ -151,6 +151,34 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
         site.fakes.disk.seen_by_git.clear();
 
         assert_eq!(site.only().hold, Some(Hold::GitUnknown(odd())));
+    }
+
+    /// What is known about the repository of `app/build` once `piece` is lost, and `around` is it.
+    fn known_repository(piece: &Piece, around: Option<PathBuf>) -> Repository {
+        let mut site = Site::ready();
+        site.fakes.disk.repositories.insert(build(), Ok(around));
+        (piece.lose)(&mut site);
+        site.only().repository
+    }
+
+    // "Not in Git" may only be said of a folder about which that was found out.
+    #[test]
+    fn does_not_know_the_repository_of_a_folder_that_was_held_before_it_was_told() {
+        for (number, piece) in pieces().into_iter().enumerate() {
+            let known = [Some(app()), None].map(|around| known_repository(&piece, around));
+
+            let is_told = known != [Repository::Unknown, Repository::Unknown];
+            // The first question for Git is where the repository is.
+            let is_first = number == pieces().iter().position(|p| p.step == Step::Git).unwrap();
+            assert_eq!(
+                is_told,
+                piece.step >= Step::Git && !is_first,
+                "piece {number}"
+            );
+            if is_told {
+                assert_eq!(known, [Repository::At(app()), Repository::None]);
+            }
+        }
     }
 
     #[test]
@@ -537,7 +565,7 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
 
         let found = site.only();
 
-        assert_eq!((found.hold, found.repository), (None, None));
+        assert_eq!((found.hold, found.repository), (None, Repository::None));
     }
 
     #[test]

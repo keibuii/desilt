@@ -32,9 +32,7 @@ pub struct BuildFolder {
     /// How to make it again. A held folder may have one, for display: only `hold` decides
     /// whether the folder may be selected.
     pub recipe: Option<Recipe>,
-    /// The Git repository around it. Also `None` when the folder was held before anybody looked
-    /// for one, or that failed.
-    pub repository: Option<PathBuf>,
+    pub repository: Repository,
     /// Only for display: see [`Measurement::last_changed`].
     pub last_changed: Option<SystemTime>,
     /// `None` when the user may select the folder.
@@ -45,6 +43,25 @@ impl BuildFolder {
     fn at_least(&self) -> Bytes {
         let target = self.target.as_ref();
         target.map_or(Bytes(0), |target| target.usage.reclaimable().at_least)
+    }
+}
+
+/// The Git repository that a build folder is in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Repository {
+    /// Nobody asked, as the folder was held before that, or there was no answer.
+    Unknown,
+    None,
+    /// The folder with its `.git`.
+    At(PathBuf),
+}
+
+impl Repository {
+    fn path(&self) -> Option<&Path> {
+        match self {
+            Repository::Unknown | Repository::None => None,
+            Repository::At(path) => Some(path),
+        }
     }
 }
 
@@ -124,7 +141,7 @@ fn inspect(
             unreadable: found.unreadable,
         }),
         recipe: judged.recipe.cloned(),
-        repository: None,
+        repository: Repository::Unknown,
         last_changed: found.last_changed,
         hold: judged.hold,
     };
@@ -155,7 +172,7 @@ fn unmeasured(rule: &ProjectRule, path: &Path, hold: Hold) -> Inspected {
         path: path.to_owned(),
         target: None,
         recipe: None,
-        repository: None,
+        repository: Repository::Unknown,
         last_changed: None,
         hold: Some(hold),
     };
@@ -176,9 +193,9 @@ fn hold_by_git(inspected: &mut [Inspected], read: &ReadPorts<'_>) {
     let mut by_repository: BTreeMap<PathBuf, Vec<&mut BuildFolder>> = BTreeMap::new();
     for folder in unheld(inspected) {
         match read.git.repository_of(&folder.path) {
-            Ok(None) => {}
+            Ok(None) => folder.repository = Repository::None,
             Ok(Some(repository)) => {
-                folder.repository = Some(repository.clone());
+                folder.repository = Repository::At(repository.clone());
                 by_repository.entry(repository).or_default().push(folder);
             }
             Err(error) => folder.hold = Some(Hold::GitUnknown(error)),
@@ -193,7 +210,7 @@ fn hold_by_git(inspected: &mut [Inspected], read: &ReadPorts<'_>) {
 fn hold_by_programs(inspected: &mut [Inspected], read: &ReadPorts<'_>) {
     hold_each(unheld(inspected).collect(), &|paths| use_hold(paths, read));
     for folder in unheld(inspected) {
-        let project = project_of(&folder.path, folder.repository.as_deref());
+        let project = project_of(&folder.path, folder.repository.path());
         folder.hold = project_hold(&folder.rule.running, project, read);
     }
 }
