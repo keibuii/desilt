@@ -311,6 +311,7 @@ pub fn cannot_clean_projects() -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
     use std::time::Duration;
 
     use desilt_core::usage::{Bytes, CloneInfo, FileRecord};
@@ -610,10 +611,29 @@ skipped: nothing beside them says which packages to install again
             ("it's", r"~/'it'\''s'"),
             ("a\u{1b}[2J ' \\ !", r"~/$'a\033[2J \' \\ \041'"),
             ("a\u{202e}", r"~/$'a\342\200\256'"),
+            // Neither an option nor a home, behind the `~/`.
+            ("-rf", "~/-rf"),
+            ("~root", "~/'~root'"),
         ] {
             let home = Path::new(HOME);
             assert_eq!(for_the_shell(&home.join(name), home), expected);
         }
+    }
+
+    // Not every volume takes such a name, so no test can make one and ask a shell.
+    #[test]
+    fn writes_bytes_that_are_no_text_as_numbers_for_the_shell() {
+        let home = Path::new(HOME);
+        for (name, expected) in [
+            (&b"a\xffb"[..], r"~/$'a\377b'"),
+            (b"-\xc3", r"~/$'-\303'"),
+            (b"~\xe2\x80 it's", r"~/$'~\342\200 it\'s'"),
+        ] {
+            let path = home.join(OsStr::from_bytes(name));
+            assert_eq!(for_the_shell(&path, home), expected);
+        }
+        let outside = Path::new(OsStr::from_bytes(b"/Volumes/\xff"));
+        assert_eq!(for_the_shell(outside, home), r"$'/Volumes/\377'");
     }
 
     #[test]

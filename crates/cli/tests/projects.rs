@@ -178,7 +178,6 @@ marks = ["pyvenv.cfg"]"#;
     fn lists_the_build_folders_like_the_design() {
         let printed = scan(&like_the_design(), &["code"], &[]);
 
-        println!("{printed}");
         let expected = "\
 Looking for build folders, which can take a while...
 
@@ -397,6 +396,8 @@ Next: desilt clean --projects ~/code/shop --projects ~/code/engine
             "it's $HOME `id` \"now\" * ? ; & | < > ( ) [a] {b,c} #! ~ \\ %",
             "tab\tline\nescape\u{1b}[2Jturn\u{202e}' end!! \\",
             "mã nguồn",
+            "-rf",
+            "~root",
         ];
         let mut expected = Vec::new();
         for name in names {
