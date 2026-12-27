@@ -65,10 +65,11 @@ works() {
   [ "$("$APP/target/debug/trial")" = "3 numbers" ] || fail "the program does not work"
 }
 
-# Cargo waits for the program that it starts the compiler with, which is asked for its version
-# first. Later its arguments would name the build folder, and that would hold it by itself.
+# Cargo waits for the compiler, which it asks for its version first. Later its arguments would name
+# the build folder, and that would hold it by itself. A RUSTC_WRAPPER would be told to run `rustc`,
+# and desilt takes a script with that argument for `rustc` itself.
 cargo_waits() {
-  RUSTC_WRAPPER=$HOLD cargo build
+  RUSTC=$HOLD cargo build
 }
 
 program_waits() {

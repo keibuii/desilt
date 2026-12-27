@@ -164,12 +164,23 @@ END
   release
 }
 
-# Its client turns to a program that builds for all projects. That one stays when the build is
+# The client of the Maven daemon alone. It waits half a minute for the Java that it starts, and that
+# one leaves the project at once, as it would hold the folder by itself.
+client_waits() {
+  JAVA_HOME=$WORK/java mvnd compile
+}
+
+# The client turns to a program that builds for all projects. That one stays when the build is
 # over, with its current folder in the project, and so holds it until somebody stops it.
 with_mvnd() {
-  say "$RULE while \`mvnd\` works in app"
-  brew install --quiet mvndaemon/mvnd/mvnd
-  start_in "$APP" mvnd tests_in_maven_wait mvnd
+  brew_install mvndaemon/mvnd/mvnd
+  mkdir -p "$WORK/java/bin"
+  printf '#!/bin/sh\ncd /\nexec "%s"\n' "$HOLD" > "$WORK/java/bin/java"
+  chmod +x "$WORK/java/bin/java"
+  held_in_while "$APP" project_in_use mvnd client_waits
+
+  say "$RULE while the daemon of \`mvnd\` works in app, and then waits there"
+  start_in "$APP" java tests_in_maven_wait mvnd
   is_held_in "$APP" project_in_use
   release
   programs_in "$APP"

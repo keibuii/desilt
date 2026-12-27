@@ -73,8 +73,8 @@ client_waits() {
 
 # A server goes on when the command that started it is over, and waits for the next one.
 client_and_server() {
-  say "$RULE while \`sbtn\` works in app, and then its server alone"
-  start_in "$APP" sbtn sbt --client waits
+  say "$RULE while the server of \`sbtn\` works in app, and then waits there"
+  start_in "$APP" java sbt --client waits
   is_held_in "$APP" project_in_use
   release
   programs_in "$APP"
