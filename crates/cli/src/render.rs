@@ -14,11 +14,11 @@ mod samples;
 use std::io::{self, Write};
 use std::path::Path;
 
-use desilt_core::guard::Refusal;
+use desilt_core::guard::{ApprovedPath, Refusal};
 use desilt_core::ports::PortError;
 use desilt_core::projects::BuildFolder;
 use desilt_core::rule::{Precheck, Rule, RuleId, Tier};
-use desilt_core::survey::{Hold, Item};
+use desilt_core::survey::{Hold, Item, Target};
 use desilt_core::usage::Reclaimable;
 
 use crate::AppError;
@@ -67,27 +67,98 @@ fn unread_count(count: Option<u64>) -> Option<String> {
     }
 }
 
-/// What a hold is about, for the parts of its sentence that the hold does not say.
-enum Held<'a> {
-    /// A cache, with every rule of the scan, as the hold can be about another one.
+/// What was found: a cache or a build folder. What is printed about both takes from here what
+/// differs between them.
+#[derive(Clone, Copy)]
+pub enum Found<'a> {
+    /// With every rule of the scan, as a hold can be about another one.
     Cache(&'a Item, &'a [Rule]),
     Build(&'a BuildFolder),
 }
 
-impl Held<'_> {
+impl Found<'_> {
+    fn rule_id(&self) -> &RuleId {
+        match self {
+            Found::Cache(item, _) => &item.rule.id,
+            Found::Build(folder) => &folder.rule.id,
+        }
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Found::Cache(item, _) => &item.rule.text.name,
+            Found::Build(folder) => &folder.rule.text.name,
+        }
+    }
+
+    fn cost(&self) -> &str {
+        match self {
+            Found::Cache(item, _) => &item.rule.text.cost,
+            Found::Build(folder) => &folder.rule.text.cost,
+        }
+    }
+
+    /// What the person runs once it is removed, as a line of the plan. `None` when it is nothing.
+    fn afterwards(&self) -> Option<String> {
+        match self {
+            Found::Cache(item, _) => {
+                let after = item.rule.text.after.as_ref();
+                after.map(|after| format!("Afterwards: run `{after}`"))
+            }
+            // Nothing is planned without one.
+            Found::Build(folder) => folder.recipe.as_ref().map(|recipe| {
+                let command = &recipe.command;
+                format!("To get it back: run `{command}` in the project")
+            }),
+        }
+    }
+
+    fn targets(&self) -> &[Target] {
+        match self {
+            Found::Cache(item, _) => &item.targets,
+            Found::Build(folder) => folder.target.as_slice(),
+        }
+    }
+
+    /// Whether this is what `rule` found at `path`. Neither says it alone: one rule can find many
+    /// build folders, and two rules the same cache.
+    fn is_at(&self, rule: &RuleId, path: &ApprovedPath) -> bool {
+        let mut targets = self.targets().iter();
+        self.rule_id() == rule && targets.any(|target| target.path.as_path() == path.as_path())
+    }
+
+    /// Whether cleaning keeps a part of it, which is then not measured.
+    fn keeps_a_part(&self) -> bool {
+        match self {
+            Found::Cache(item, _) => item.keeps_a_part(),
+            Found::Build(_) => false,
+        }
+    }
+
+    /// `None` when nothing tells what removing it would free.
+    fn size(&self) -> Option<Reclaimable> {
+        match self {
+            Found::Cache(item, _) => size_of(item),
+            Found::Build(folder) => {
+                let target = folder.target.as_ref();
+                target.map(|target| target.usage.reclaimable())
+            }
+        }
+    }
+
     /// The programs that may not be running.
     fn running(&self) -> &[String] {
         match self {
-            Held::Cache(item, _) => &item.rule.safety.running,
-            Held::Build(folder) => &folder.rule.running,
+            Found::Cache(item, _) => &item.rule.safety.running,
+            Found::Build(folder) => &folder.rule.running,
         }
     }
 
     /// How many entries could not be read, when that number is the whole truth.
     fn unreadable(&self) -> Option<u64> {
         match self {
-            Held::Cache(item, _) => item.unreadable(),
-            Held::Build(folder) => folder.target.as_ref().map(|target| target.unreadable),
+            Found::Cache(item, _) => item.unreadable(),
+            Found::Build(folder) => folder.target.as_ref().map(|target| target.unreadable),
         }
     }
 
@@ -95,38 +166,38 @@ impl Held<'_> {
     fn maker(&self) -> &str {
         match self {
             // No hold of a cache speaks of it.
-            Held::Cache(..) => "its tool",
-            Held::Build(folder) => &folder.rule.text.made_by,
+            Found::Cache(..) => "its tool",
+            Found::Build(folder) => &folder.rule.text.made_by,
         }
     }
 }
 
 /// Why an item or a build folder may not be selected, in words that stay true when a check
 /// could not be made.
-fn hold_message(hold: &Hold, held: &Held<'_>) -> String {
+fn hold_message(hold: &Hold, found: &Found<'_>) -> String {
     let fixed = match hold {
-        Hold::AppRunning => return running_message(held.running()),
-        Hold::Overlaps(other) => return overlap_message(other, held),
+        Hold::AppRunning => return running_message(found.running()),
+        Hold::Overlaps(other) => return overlap_message(other, found),
         Hold::ToolMissing(tool) => return format!("not checked: {tool} is not installed"),
         Hold::InUse => "skipped while a program runs from this folder",
         Hold::Refused(refusal) => return format!("skipped: {}", refusal_reason(*refusal)),
         Hold::ToolFailed(tool, error) => return tool_message(tool, error),
-        Hold::Unreadable(_) => match unread_count(held.unreadable()) {
+        Hold::Unreadable(_) => match unread_count(found.unreadable()) {
             Some(count) => return format!("skipped: {count}"),
             None => "skipped: not everything in it could be read",
         },
         Hold::PrecheckFailed(check) => precheck_message(*check),
         Hold::NotVerified => "shown only: removing it has not been tested yet",
         Hold::NoMark => {
-            let maker = held.maker();
+            let maker = found.maker();
             return format!("skipped: nothing in it shows that {maker} made it");
         }
-        Hold::Foreign(name) => return foreign_message(name, held.maker()),
+        Hold::Foreign(name) => return foreign_message(name, found.maker()),
         Hold::NoRecord => "skipped: nothing here says which packages to install again",
         Hold::SeenByGit => "skipped: Git does not ignore everything in it",
         Hold::GitUnknown(error) => return git_message(error),
         Hold::ProjectInUse => {
-            let programs = named_programs(held.running());
+            let programs = named_programs(found.running());
             return format!("skipped while {programs} is working in this project");
         }
     };
@@ -216,13 +287,13 @@ fn app_names(names: &[String]) -> Vec<&str> {
         .collect()
 }
 
-fn overlap_message(other: &RuleId, held: &Held<'_>) -> String {
-    let name = match held {
-        Held::Cache(item, rules) if *other != item.rule.id => {
+fn overlap_message(other: &RuleId, found: &Found<'_>) -> String {
+    let name = match found {
+        Found::Cache(item, rules) if *other != item.rule.id => {
             let named = rules.iter().find(|rule| rule.id == *other);
             named.map_or(other.0.as_str(), |rule| &rule.text.name)
         }
-        Held::Cache(..) | Held::Build(_) => {
+        Found::Cache(..) | Found::Build(_) => {
             return "skipped: its folders lie inside one another".to_owned();
         }
     };

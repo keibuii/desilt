@@ -9,7 +9,7 @@ use desilt_core::rule::Tier;
 use desilt_core::survey::{Hold, Item, Survey, Unrecognized};
 use serde_json::{Value, json};
 
-use super::{Held, Layout, hold_message, size_of, steers};
+use super::{Found, Layout, hold_message, size_of, steers};
 use crate::commands::scan::PersonalFolder;
 
 /// The whole scan as one JSON document. Sizes are in bytes and paths are whole.
@@ -67,7 +67,7 @@ fn escaped(document: &str) -> String {
 fn json_item(item: &Item, layout: &Layout<'_>) -> Value {
     let size = size_of(item);
     let likely = size.filter(|_| !layout.snapshots);
-    let hold = json_hold(item.hold.as_ref(), &Held::Cache(item, layout.rules));
+    let hold = json_hold(item.hold.as_ref(), &Found::Cache(item, layout.rules));
     let paths = item.targets.iter();
     let paths = paths.map(|target| target.path.as_path().to_string_lossy());
     json!({
@@ -83,9 +83,8 @@ fn json_item(item: &Item, layout: &Layout<'_>) -> Value {
 }
 
 fn json_build_folder(folder: &BuildFolder, snapshots: bool) -> Value {
-    let held = Held::Build(folder);
-    let target = folder.target.as_ref();
-    let size = target.map(|target| target.usage.reclaimable());
+    let found = Found::Build(folder);
+    let size = found.size();
     let likely = size.filter(|_| !snapshots);
     let in_git = match folder.repository {
         Repository::Unknown => None,
@@ -98,11 +97,11 @@ fn json_build_folder(folder: &BuildFolder, snapshots: bool) -> Value {
         "at_least": size.map(|size| size.at_least.0),
         "likely": likely.map(|size| size.likely.0),
         "unmeasured": size.map(|size| size.unmeasured.0),
-        "unreadable": held.unreadable(),
+        "unreadable": found.unreadable(),
         "last_changed": folder.last_changed.map(unix_seconds),
         "in_git": in_git,
         "make_again": folder.recipe.as_ref().map(|recipe| recipe.command.as_str()),
-        "hold": json_hold(folder.hold.as_ref(), &held),
+        "hold": json_hold(folder.hold.as_ref(), &found),
     })
 }
 
@@ -116,10 +115,10 @@ fn unix_seconds(time: SystemTime) -> i64 {
 }
 
 /// `null` when nothing holds it.
-fn json_hold(hold: Option<&Hold>, held: &Held<'_>) -> Value {
+fn json_hold(hold: Option<&Hold>, found: &Found<'_>) -> Value {
     hold.map_or(
         Value::Null,
-        |hold| json!({ "reason": reason(hold), "message": hold_message(hold, held) }),
+        |hold| json!({ "reason": reason(hold), "message": hold_message(hold, found) }),
     )
 }
 

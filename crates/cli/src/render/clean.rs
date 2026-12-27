@@ -12,12 +12,13 @@ use desilt_core::rule::{OwnerCommand, Tier};
 use desilt_core::survey::{Hold, Item, Survey, Target};
 use desilt_core::usage::{Bytes, Usage};
 
-use super::{Held, Layout, hold_message, printable, size_of};
+use super::{Found, Layout, hold_message, printable, size_of};
 
 /// What the lines of a plan are written from.
 pub struct PlanView<'a> {
     pub plan: &'a Plan,
-    pub survey: &'a Survey,
+    /// What was found, in the order in which it is printed. The plan is about a part of it.
+    pub found: &'a [Found<'a>],
     /// The file of each program that the plan runs.
     pub tools: &'a BTreeMap<String, PathBuf>,
     pub dry_run: bool,
@@ -25,8 +26,10 @@ pub struct PlanView<'a> {
 
 /// What the report of a cleaning is written from.
 pub struct Report<'a> {
-    pub survey: &'a Survey,
+    pub found: &'a [Found<'a>],
     pub cleaned: &'a Cleaned,
+    /// Snapshots may hold what was removed.
+    pub snapshots: bool,
 }
 
 /// What a cleaning did, and what was read around it.
@@ -139,7 +142,7 @@ pub fn about_named(
             continue;
         };
         if let Some(hold) = &item.hold {
-            let why = hold_message(hold, &Held::Cache(item, layout.rules));
+            let why = hold_message(hold, &Found::Cache(item, layout.rules));
             writeln!(out, "Left alone: {name}: {why}")?;
             any_held = true;
         }
@@ -169,9 +172,10 @@ pub fn plan(out: &mut dyn Write, view: &PlanView<'_>) -> io::Result<()> {
             continue;
         }
         writeln!(out, "\n{}", fate.heading(view.dry_run))?;
-        for item in &view.survey.items {
-            let own = steps.iter().filter(|step| *step.rule_id() == item.rule.id);
-            planned(out, item, &own.copied().collect::<Vec<_>>(), view)?;
+        for found in view.found {
+            let is_own = |step: &&Step| found.is_at(step.rule_id(), &step.target);
+            let own: Vec<&Step> = steps.iter().copied().filter(is_own).collect();
+            planned(out, found, &own, view)?;
         }
     }
     let frees = frees(view.dry_run);
@@ -184,15 +188,13 @@ fn frees(dry_run: bool) -> &'static str {
     if dry_run { "would free" } else { "frees" }
 }
 
-/// The planned items whose size is known only after cleaning.
+/// The names of what is planned and whose size is known only after cleaning.
 fn planned_unknown<'a>(view: &PlanView<'a>) -> Vec<&'a str> {
     let steps = view.plan.steps();
-    let is_planned = |item: &&Item| steps.iter().any(|step| *step.rule_id() == item.rule.id);
-    let unknown = view.survey.items.iter().filter(|item| item.keeps_a_part());
-    unknown
-        .filter(is_planned)
-        .map(|item| item.rule.text.name.as_str())
-        .collect()
+    let is_planned =
+        |found: &&Found<'_>| steps.iter().any(|step| step.rule_id() == found.rule_id());
+    let unknown = view.found.iter().filter(|found| found.keeps_a_part());
+    unknown.filter(is_planned).map(Found::name).collect()
 }
 
 /// What a total leaves out, by name.
@@ -203,10 +205,10 @@ fn not_counted(unknown: &[&str]) -> String {
     format!(", not counting {}", printable(&unknown.join(" and ")))
 }
 
-/// One item of the plan. Nothing when it has no step here.
+/// One entry of the plan. Nothing when it has no step here.
 fn planned(
     out: &mut dyn Write,
-    item: &Item,
+    found: &Found<'_>,
     steps: &[&Step],
     view: &PlanView<'_>,
 ) -> io::Result<()> {
@@ -214,29 +216,29 @@ fn planned(
         return Ok(());
     };
     let frees = frees(view.dry_run);
-    let size = match size_of(item) {
+    let size = match found.size() {
         Some(size) => format!("{frees} at least {}", size.at_least),
         None => format!("what it {frees} is known only after cleaning"),
     };
-    writeln!(out, "  {}: {size}", printable(&item.rule.text.name))?;
+    writeln!(out, "  {}: {size}", printable(found.name()))?;
     for step in steps {
         let path = step.target.as_path().display().to_string();
         writeln!(out, "    {}", printable(&path))?;
     }
-    covers(out, item, view)?;
+    covers(out, found, view)?;
     if let Operation::Command(command) = &first.operation {
         runs(out, command, view.tools)?;
     }
-    consequences(out, item)
+    consequences(out, found)
 }
 
-/// Names each rule that has no step of its own, as the step of `item` cleans its folder.
-fn covers(out: &mut dyn Write, item: &Item, view: &PlanView<'_>) -> io::Result<()> {
+/// Names each rule that has no step of its own, as the step of `found` cleans its folder.
+fn covers(out: &mut dyn Write, found: &Found<'_>, view: &PlanView<'_>) -> io::Result<()> {
     let covered = view.plan.covered().iter();
-    for left_out in covered.filter(|covered| covered.by == item.rule.id) {
-        let mut items = view.survey.items.iter();
-        if let Some(other) = items.find(|other| other.rule.id == left_out.rule) {
-            writeln!(out, "    Covers: {}", printable(&other.rule.text.name))?;
+    for left_out in covered.filter(|covered| covered.by == *found.rule_id()) {
+        let mut others = view.found.iter();
+        if let Some(other) = others.find(|other| *other.rule_id() == left_out.rule) {
+            writeln!(out, "    Covers: {}", printable(other.name()))?;
         }
     }
     Ok(())
@@ -256,20 +258,20 @@ fn runs(
     writeln!(out, "    runs: {}", printable(&line))
 }
 
-/// What cleaning an item costs, and what is left to do, to be read before the question.
-fn consequences(out: &mut dyn Write, item: &Item) -> io::Result<()> {
-    writeln!(out, "    Cost: {}", printable(&item.rule.text.cost))?;
-    if let Some(after) = &item.rule.text.after {
-        writeln!(out, "    Afterwards: run `{}`", printable(after))?;
+/// What the removal costs, and what is left to do, to be read before the question.
+fn consequences(out: &mut dyn Write, found: &Found<'_>) -> io::Result<()> {
+    writeln!(out, "    Cost: {}", printable(found.cost()))?;
+    if let Some(what) = found.afterwards() {
+        writeln!(out, "    {}", printable(&what))?;
     }
     Ok(())
 }
 
 /// The steps that were not done, what the others were expected to free, and how to tell.
-pub fn outcomes(out: &mut dyn Write, report: &Report<'_>, layout: &Layout<'_>) -> io::Result<()> {
+pub fn outcomes(out: &mut dyn Write, report: &Report<'_>) -> io::Result<()> {
     writeln!(out)?;
     for outcome in &report.cleaned.outcomes {
-        not_done(out, outcome, report.survey, layout)?;
+        not_done(out, outcome, report.found)?;
     }
     let done = report.cleaned.outcomes.iter();
     let done = done.filter(|o| o.status == Status::Done).count();
@@ -277,7 +279,7 @@ pub fn outcomes(out: &mut dyn Write, report: &Report<'_>, layout: &Layout<'_>) -
     writeln!(out, "Cleaned {done} of {all} folders.")?;
     in_the_trash(out, report)?;
     freed(out, report)?;
-    space(out, report, layout.snapshots)
+    space(out, report)
 }
 
 /// The steps that move to the Trash and ended as `wanted` says.
@@ -313,13 +315,9 @@ fn freed(out: &mut dyn Write, report: &Report<'_>) -> io::Result<()> {
     )
 }
 
-fn not_done(
-    out: &mut dyn Write,
-    outcome: &Outcome,
-    survey: &Survey,
-    layout: &Layout<'_>,
-) -> io::Result<()> {
-    let item = survey.items.iter().find(|i| i.rule.id == outcome.rule);
+fn not_done(out: &mut dyn Write, outcome: &Outcome, found: &[Found<'_>]) -> io::Result<()> {
+    let mut found = found.iter();
+    let found = found.find(|found| found.is_at(&outcome.rule, &outcome.target));
     let why = match &outcome.status {
         Status::Done => return Ok(()),
         // The words of `scan` would give the count of the scan, not of now.
@@ -330,13 +328,13 @@ fn not_done(
         Status::Skipped(Hold::ToolMissing(tool)) => {
             format!("skipped: {} is not installed", printable(tool))
         }
-        Status::Skipped(hold) => match item {
-            Some(item) => hold_message(hold, &Held::Cache(item, layout.rules)),
+        Status::Skipped(hold) => match found {
+            Some(found) => hold_message(hold, found),
             None => "skipped".to_owned(),
         },
         Status::Failed(error) => failure(error),
     };
-    let name = item.map_or(outcome.rule.0.as_str(), |item| &item.rule.text.name);
+    let name = found.map_or(outcome.rule.0.as_str(), Found::name);
     let path = outcome.target.as_path().display().to_string();
     let (name, path) = (printable(name), printable(&path));
     writeln!(out, "Not done: {name}, {path}: {why}")
@@ -356,16 +354,16 @@ fn failure(error: &PortError) -> String {
 }
 
 /// What the done steps of one kind were expected to free, as measured at the scan, and the
-/// items among them that only a tool can size. Merged, as folders can share data that only
+/// names of those that only a tool can size. Merged, as folders can share data that only
 /// removing both frees.
 fn done_total<'a>(report: &'a Report<'_>, in_trash: bool) -> (Bytes, Vec<&'a str>) {
     let mut usage = Usage::default();
     let mut unknown = Vec::new();
-    for (item, target) in done_targets(report, in_trash) {
-        if !item.keeps_a_part() {
+    for (found, target) in done_targets(report, in_trash) {
+        if !found.keeps_a_part() {
             usage.merge(&target.usage);
-        } else if !unknown.contains(&item.rule.text.name.as_str()) {
-            unknown.push(item.rule.text.name.as_str());
+        } else if !unknown.contains(&found.name()) {
+            unknown.push(found.name());
         }
     }
     (usage.reclaimable().at_least, unknown)
@@ -374,22 +372,22 @@ fn done_total<'a>(report: &'a Report<'_>, in_trash: bool) -> (Bytes, Vec<&'a str
 fn done_targets<'a>(
     report: &'a Report<'_>,
     in_trash: bool,
-) -> impl Iterator<Item = (&'a Item, &'a Target)> {
-    let items = report.survey.items.iter();
-    let targets = items.flat_map(|item| item.targets.iter().map(move |target| (item, target)));
-    targets.filter(move |(item, target)| {
+) -> impl Iterator<Item = (&'a Found<'a>, &'a Target)> {
+    let found = report.found.iter();
+    let targets = found.flat_map(|found| found.targets().iter().map(move |target| (found, target)));
+    targets.filter(move |(found, target)| {
         let mut steps = report.cleaned.outcomes.iter().zip(&report.cleaned.in_trash);
         steps.any(|(outcome, &trashed)| {
             trashed == in_trash
                 && outcome.status == Status::Done
-                && outcome.rule == item.rule.id
+                && outcome.rule == *found.rule_id()
                 && outcome.target.as_path() == target.path.as_path()
         })
     })
 }
 
 /// What was moved to the Trash still takes its room, so then nothing is measured.
-fn space(out: &mut dyn Write, report: &Report<'_>, snapshots: bool) -> io::Result<()> {
+fn space(out: &mut dyn Write, report: &Report<'_>) -> io::Result<()> {
     let is_touched = |status: &Status| !matches!(status, Status::Skipped(_));
     let mut statuses = report.cleaned.outcomes.iter().map(|o| &o.status);
     if any_trash_step(report, is_touched) || !statuses.any(is_touched) {
@@ -408,7 +406,7 @@ fn space(out: &mut dyn Write, report: &Report<'_>, snapshots: bool) -> io::Resul
         out,
         "Free space {change} while cleaning; other programs change it too."
     )?;
-    if snapshots {
+    if report.snapshots {
         writeln!(
             out,
             "Local snapshots may hold what was removed, so free space may not grow at once."
@@ -419,10 +417,10 @@ fn space(out: &mut dyn Write, report: &Report<'_>, snapshots: bool) -> io::Resul
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     use desilt_core::guard::{self, ApprovedPath, FileIdentity, PathFacts, Policy, Refusal};
-    use desilt_core::rule::{self, RuleId};
+    use desilt_core::rule::RuleId;
 
     use super::*;
 
@@ -466,10 +464,6 @@ mod tests {
     }
 
     fn told_with(status: Status, in_trash: bool, space: Space) -> String {
-        let survey = Survey {
-            items: Vec::new(),
-            unrecognized: Vec::new(),
-        };
         let cleaned = Cleaned {
             outcomes: vec![Outcome {
                 rule: RuleId("a".to_owned()),
@@ -480,16 +474,12 @@ mod tests {
             free: space.free,
         };
         let report = Report {
-            survey: &survey,
+            found: &[],
             cleaned: &cleaned,
-        };
-        let layout = Layout {
-            home: Path::new("/Users/u"),
-            rules: &[] as &[rule::Rule],
             snapshots: space.snapshots,
         };
         let mut out = Vec::new();
-        outcomes(&mut out, &report, &layout).unwrap();
+        outcomes(&mut out, &report).unwrap();
         String::from_utf8(out).unwrap()
     }
 

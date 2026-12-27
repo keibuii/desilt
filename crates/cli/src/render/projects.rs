@@ -15,7 +15,7 @@ use desilt_core::usage::Usage;
 use desilt_platform::RootError;
 
 use super::lines::size_notes;
-use super::{Held, hold_message, printable, refusal_reason, shown, steers, unread_count};
+use super::{Found, hold_message, printable, refusal_reason, shown, steers, unread_count};
 
 /// The narrowest column of paths.
 const PATH_WIDTH: usize = 27;
@@ -170,9 +170,9 @@ fn line(folder: &BuildFolder, search: &Search<'_>) -> Line {
 
 /// What follows the size: when the folder was changed, or why it is held, and then the rest.
 fn notes(folder: &BuildFolder, search: &Search<'_>) -> Vec<String> {
-    let held = Held::Build(folder);
+    let found = Found::Build(folder);
     let first = match &folder.hold {
-        Some(hold) => hold_message(hold, &held),
+        Some(hold) => hold_message(hold, &found),
         None => changed(folder.last_changed, search.now),
     };
     let mut notes = vec![first];
@@ -181,7 +181,7 @@ fn notes(folder: &BuildFolder, search: &Search<'_>) -> Vec<String> {
     }
     // A hold for what could not be read has said it already.
     if !matches!(folder.hold, Some(Hold::Unreadable(_))) {
-        notes.extend(unread_count(held.unreadable()));
+        notes.extend(unread_count(found.unreadable()));
     }
     if folder.repository == Repository::None {
         notes.push("not in Git".to_owned());

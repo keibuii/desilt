@@ -11,13 +11,13 @@ use std::process::ExitCode;
 use desilt_core::clean::{self, Outcome, Status};
 use desilt_core::plan::{self, Operation, Plan, Removal};
 use desilt_core::ports::DiskSpace;
-use desilt_core::rule::{self, RuleId};
+use desilt_core::rule::{self, Rule, RuleId};
 use desilt_core::survey::{Item, Survey};
 
 use crate::args::CleanArgs;
 use crate::commands::scan;
 use crate::prompt::Entry;
-use crate::render::{self, Cleaned, Layout, PlanView, Report};
+use crate::render::{self, Cleaned, Found, Layout, PlanView, Report};
 use crate::{App, AppError, Console};
 
 /// The exit code when something that was asked for was not done.
@@ -26,9 +26,30 @@ const SOMETHING_LEFT: u8 = 3;
 /// Everything that was settled before the question.
 struct Settled {
     plan: Plan,
-    survey: Survey,
+    /// Everything that was found, planned or not.
+    findings: Findings,
+    /// Snapshots may hold what is removed.
+    snapshots: bool,
     /// A rule that was named is held.
     held: bool,
+}
+
+/// What was found, of the kind that was asked for.
+enum Findings {
+    /// With every rule of the scan.
+    Caches(Survey, Vec<Rule>),
+}
+
+impl Findings {
+    /// Each of them, for what is printed about it.
+    fn each(&self) -> Vec<Found<'_>> {
+        match self {
+            Findings::Caches(survey, rules) => {
+                let items = survey.items.iter();
+                items.map(|item| Found::Cache(item, rules)).collect()
+            }
+        }
+    }
 }
 
 /// Where `clean` stands once everything before the removal is over.
@@ -41,12 +62,10 @@ enum Next {
 /// after a removal must not hide how it ended.
 pub fn run(args: &CleanArgs, app: &App, console: &mut Console<'_>) -> Result<ExitCode, AppError> {
     check(args, app, console.interactive)?;
-    let rules = scan::in_printed_order(&app.rules);
-    let layout = scan::layout(app, &rules);
-    let next = until_yes(args, app, console, &layout);
+    let next = until_yes(args, app, console);
     match next.map_err(|error| unshown(args, error))? {
         Next::End(code) => Ok(code),
-        Next::Remove(settled) => remove(settled, app, console, &layout),
+        Next::Remove(settled) => remove(settled, app, console),
     }
 }
 
@@ -60,23 +79,12 @@ fn unshown(args: &CleanArgs, error: AppError) -> AppError {
 }
 
 /// Everything before the removal: nothing here can change the disk.
-fn until_yes(
-    args: &CleanArgs,
-    app: &App,
-    console: &mut Console<'_>,
-    layout: &Layout<'_>,
-) -> Result<Next, AppError> {
-    let survey = look(args, app, console, layout)?;
-    let held = render::about_named(console.out, &survey, &args.only, layout)?;
-    let Some(chosen) = choose(args, &survey, console)? else {
+fn until_yes(args: &CleanArgs, app: &App, console: &mut Console<'_>) -> Result<Next, AppError> {
+    let Some(settled) = settle(args, app, console)? else {
         return cancelled(console);
     };
-    let plan = plan::build(&survey, &chosen, removal(args));
-    let settled = Settled { plan, survey, held };
     let is_empty = settled.plan.steps().is_empty();
-    if is_empty {
-        render::nothing_to_clean(console.out, &settled.survey)?;
-    } else {
+    if !is_empty {
         show(args, app, console, &settled)?;
     }
     if args.dry_run {
@@ -86,11 +94,38 @@ fn until_yes(
     }
     if args.dry_run || is_empty {
         console.out.flush()?;
-        return Ok(Next::End(code(held)));
+        return Ok(Next::End(code(settled.held)));
     }
     render::cleaning(console.out)?;
     console.out.flush()?;
     Ok(Next::Remove(settled))
+}
+
+/// Looks for the caches and settles which of them to clean. When that is none, it says why.
+/// `None` when the person cancelled.
+fn settle(
+    args: &CleanArgs,
+    app: &App,
+    console: &mut Console<'_>,
+) -> Result<Option<Settled>, AppError> {
+    let rules = scan::in_printed_order(&app.rules);
+    let layout = scan::layout(app, &rules);
+    let snapshots = layout.snapshots;
+    let survey = look(args, app, console, &layout)?;
+    let held = render::about_named(console.out, &survey, &args.only, &layout)?;
+    let Some(chosen) = choose(args, &survey, console)? else {
+        return Ok(None);
+    };
+    let plan = plan::build(&survey, &chosen, removal(args));
+    if plan.steps().is_empty() {
+        render::nothing_to_clean(console.out, &survey)?;
+    }
+    Ok(Some(Settled {
+        plan,
+        findings: Findings::Caches(survey, rules),
+        snapshots,
+        held,
+    }))
 }
 
 /// Refuses, before the scan, arguments that cannot work.
@@ -178,7 +213,7 @@ fn show(
     let tools = tool_paths(app, &settled.plan)?;
     let view = PlanView {
         plan: &settled.plan,
-        survey: &settled.survey,
+        found: &settled.findings.each(),
         tools: &tools,
         dry_run: args.dry_run,
     };
@@ -213,12 +248,7 @@ fn cancelled(console: &mut Console<'_>) -> Result<Next, AppError> {
 }
 
 /// Removes what the plan names and reports it.
-fn remove(
-    settled: Settled,
-    app: &App,
-    console: &mut Console<'_>,
-    layout: &Layout<'_>,
-) -> Result<ExitCode, AppError> {
+fn remove(settled: Settled, app: &App, console: &mut Console<'_>) -> Result<ExitCode, AppError> {
     // Only now, after the yes: this opens the log and reads what is protected.
     let writers = app.platform.open_writers().map_err(AppError::Writers)?;
     let read = app.platform.read_ports();
@@ -226,10 +256,11 @@ fn remove(
         clean::execute(plan, writers.policy(), &read, &writers.ports())
     });
     let report = Report {
-        survey: &settled.survey,
+        found: &settled.findings.each(),
         cleaned: &cleaned,
+        snapshots: settled.snapshots,
     };
-    let told = render::outcomes(console.out, &report, layout);
+    let told = render::outcomes(console.out, &report);
     // The removal is over: a report that cannot be written does not change how it ended.
     let _ = told.and_then(|()| console.out.flush());
     let left = cleaned.outcomes.iter().any(|o| o.status != Status::Done);

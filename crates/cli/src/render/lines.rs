@@ -8,7 +8,7 @@ use desilt_core::rule::{Rule, Tier};
 use desilt_core::survey::{Hold, Item, Survey};
 use desilt_core::usage::{Bytes, Reclaimable, Usage};
 
-use super::{Held, Layout, group, hold_message, shown, size_of, unread_count};
+use super::{Found, Layout, group, hold_message, shown, size_of, unread_count};
 use crate::commands::scan::PersonalFolder;
 
 /// `likely` is shown when it is at least this much more than `at_least`, and a tenth more.
@@ -65,7 +65,7 @@ fn name_width(rules: &[Rule]) -> usize {
 fn notes(item: &Item, layout: &Layout<'_>) -> Vec<String> {
     let mut notes = Vec::new();
     let hold = item.hold.as_ref();
-    notes.extend(hold.map(|hold| hold_message(hold, &Held::Cache(item, layout.rules))));
+    notes.extend(hold.map(|hold| hold_message(hold, &Found::Cache(item, layout.rules))));
     if item.keeps_a_part() && !item.targets.is_empty() {
         notes.push("what it frees is known only after cleaning".to_owned());
     }
