@@ -2,10 +2,8 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Seek};
-use std::num::NonZeroUsize;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::thread;
 
 use desilt_core::guard::ApprovedPath;
 use desilt_core::ports::{DisplaySize, Measurement, Measuring, PortError, UsageMeter};
@@ -15,8 +13,9 @@ use super::crawl::crawl;
 use super::{port_error, snapshots};
 use crate::ahead::Ahead;
 
-/// More threads than this gain little, as they all wait for the same disk.
-const MOST_THREADS: usize = 6;
+/// Whatever the number of cores, as a thread mostly waits for the system: with 3 cores, 6 threads
+/// took a quarter less time than 3, and with 8 cores 12 were no better than 6.
+const THREADS: usize = 6;
 
 /// Measures with this many threads.
 pub struct MacMeter {
@@ -25,10 +24,7 @@ pub struct MacMeter {
 
 impl Default for MacMeter {
     fn default() -> Self {
-        let cores = thread::available_parallelism().map_or(1, NonZeroUsize::get);
-        MacMeter {
-            threads: cores.min(MOST_THREADS),
-        }
+        MacMeter { threads: THREADS }
     }
 }
 
