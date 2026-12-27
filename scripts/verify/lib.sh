@@ -35,7 +35,7 @@ MACOS=("$HOME/Library/Metadata/CoreSpotlight" "$HOME/Library/Suggestions" "$HOME
   "$HOME/Library/Group Containers/group.com.apple.*"
   "$HOME/Library/Containers/com.apple.*/Data/tmp"
   "$HOME/Library/Application Support/com.apple.sharedfilelist/*.sb-*"
-  "$HOME/Library/AppleMediaServices/Engagement/*/output/app.bundle/JetPackResourceBundles")
+  "$HOME/Library/AppleMediaServices/Engagement/*/output/app.bundle/JetPackResourceBundles/*")
 # How much less than promised may be freed, as other programs write to the disk meanwhile.
 TOLERANCE=4000000
 
