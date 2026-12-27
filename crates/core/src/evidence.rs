@@ -16,8 +16,8 @@ use crate::rule::{
 };
 use crate::survey::Hold;
 
-/// What Finder leaves in any folder that it shows.
-const LEFT_BY_FINDER: &str = ".DS_Store";
+/// What Finder leaves in any folder that it shows. It may be in a build folder of every rule.
+pub const LEFT_BY_FINDER: &str = ".DS_Store";
 
 /// That all evidence for one build folder was there when it was asked for anew, right before a
 /// removal. [`clear_build_folder`](crate::guard::clear_build_folder) takes it, so nothing

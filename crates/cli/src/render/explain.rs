@@ -2,6 +2,7 @@
 
 use std::io::{self, Write};
 
+use desilt_core::evidence::LEFT_BY_FINDER;
 use desilt_core::rule::{
     Action, FolderSigns, Known, Location, OwnerCommand, Precheck, ProjectRule, Recipe, Rule, Sign,
     SignKind, Verified,
@@ -62,7 +63,9 @@ fn project_facts(rule: &ProjectRule) -> Vec<(&'static str, String)> {
 }
 
 fn expected(known: &Known) -> String {
-    let entries = signs(&known.entries, ", ");
+    let mut entries: Vec<String> = known.entries.iter().map(sign).collect();
+    entries.push(LEFT_BY_FINDER.to_owned());
+    let entries = listed(&entries, ", ");
     if known.folders_with.is_empty() {
         return entries;
     }
