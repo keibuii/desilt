@@ -15,6 +15,7 @@ fn code(demo: &crate::home::Demo) -> String {
 /// Every kind that has a folder there.
 const KINDS: &str = "cargo-target,node-modules,next-build,python-venv";
 const SELECTABLE: [&str; 3] = ["engine/target", "shop/node_modules", "shop/.next"];
+const LOST: &str = "LOST";
 const HELD: [&str; 3] = ["api/.venv", "old-tool/node_modules", "parser/target"];
 
 fn checked(demo: &crate::home::Demo) -> (String, ExitCode) {
@@ -115,6 +116,48 @@ fn check_says_when_something_of_a_project_is_lost_or_changed() {
 }
 
 #[test]
+#[expect(clippy::disallowed_methods, reason = "harms a repository of its own")]
+fn check_says_when_a_repository_is_damaged() {
+    for (file, text) in [
+        ("HEAD", Some("ref: refs/heads/other\n")),
+        ("config", Some("[core]\n\tworktree = elsewhere\n")),
+        ("config", None),
+        ("objects", None),
+        ("refs", None),
+    ] {
+        let (_temp, demo) = filled();
+        let path = demo.home.join("code/engine/.git").join(file);
+        match text {
+            Some(text) => fs::write(path, text).unwrap(),
+            None if path.is_dir() => fs::remove_dir_all(path).unwrap(),
+            None => fs::remove_file(path).unwrap(),
+        }
+
+        let (report, status) = checked(&demo);
+
+        assert_eq!(status, ExitCode::FAILURE, "{file}: {report}");
+        // Not `line_of`, which would find `.gitignore` first.
+        let mut lines = report.lines();
+        let lost = lines.any(|line| line.contains(LOST) && line.ends_with("code/engine/.git"));
+        assert!(lost, "{file}: {report}");
+    }
+}
+
+// Its repositories may differ from those that are written now, so nothing is held against them.
+#[test]
+fn check_asks_for_a_reset_of_a_home_that_an_older_demo_made() {
+    let (_temp, demo) = filled();
+    fs::write(&demo.note, "filled, with projects\n").unwrap();
+    let mut out = Vec::new();
+
+    let error = check(&demo, &mut out).unwrap_err().to_string();
+
+    assert!(error.contains("an older demo"), "{error}");
+    assert!(error.contains("`reset`"), "{error}");
+    assert!(out.is_empty());
+}
+
+#[test]
 #[expect(clippy::disallowed_methods, reason = "loses a folder of its own")]
 fn check_says_when_a_folder_that_has_to_be_held_is_gone() {
     let (_temp, demo) = filled();
@@ -128,7 +171,12 @@ fn check_says_when_a_folder_that_has_to_be_held_is_gone() {
 
 #[test]
 fn makes_no_repository_and_no_git_behind_a_link() {
-    for link in ["code", "code/engine", "code/engine/.git"] {
+    for link in [
+        "code",
+        "code/engine",
+        "code/engine/.git",
+        "code/engine/.git/objects",
+    ] {
         let (temp, demo) = crate::tests::empty();
         let outside = temp.path().join("out");
         fs::create_dir(&outside).unwrap();

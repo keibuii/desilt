@@ -5,7 +5,6 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::unix::fs::symlink;
 use std::path::Path;
-use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use desilt_core::rule::{self, ProjectRule, Verified};
@@ -36,6 +35,18 @@ const SOURCES: &[(&str, &str)] = &[
     ("parser/Cargo.toml", OWN_TEXT),
     ("parser/src/main.rs", OWN_TEXT),
 ];
+
+/// What Git takes for a repository with nothing in it, as Apple's `git init` writes it on a Mac.
+/// Written here so that the demo starts no program.
+const GIT_FILES: &[(&str, &str)] = &[
+    ("HEAD", "ref: refs/heads/main\n"),
+    (
+        "config",
+        "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\
+         \tlogallrefupdates = true\n\tignorecase = true\n\tprecomposeunicode = true\n",
+    ),
+];
+const GIT_FOLDERS: &[&str] = &["objects", "refs"];
 
 /// A made-up build folder.
 struct Built {
@@ -91,11 +102,12 @@ const BUILT: &[Built] = &[
     },
 ];
 
-/// The ways by which the folders that may be selected are made again: rule and command.
-const SHOWN: &[(&str, &str)] = &[
-    ("cargo-target", "cargo build"),
-    ("node-modules", "npm ci"),
-    ("next-build", "npx next build"),
+/// The ways by which the folders that may be selected are made again: the rule, the command and
+/// the file beside the folder, as one command can go with more than one file.
+const SHOWN: &[(&str, &str, Option<&str>)] = &[
+    ("cargo-target", "cargo build", None),
+    ("node-modules", "npm ci", Some("package-lock.json")),
+    ("next-build", "npx next build", None),
 ];
 const UNTRIED: &str =
     "These rules for build folders are not tried for real yet. Only this demo takes them as tried.";
@@ -120,7 +132,12 @@ pub(crate) fn untried_note(shipped: &[ProjectRule]) -> Option<&'static str> {
         .iter()
         .flat_map(|rule| rule.again.iter().map(move |way| (rule, way)));
     let is_untried = ways.any(|(rule, way)| {
-        let is_shown = SHOWN.contains(&(rule.id.0.as_str(), way.command.as_str()));
+        let this = (
+            rule.id.0.as_str(),
+            way.command.as_str(),
+            way.file.as_deref(),
+        );
+        let is_shown = SHOWN.contains(&this);
         is_shown && way.evidence.verified == Verified::Pending
     });
     is_untried.then_some(UNTRIED)
@@ -150,32 +167,15 @@ impl Demo {
     }
 
     fn make_repository(&self, project: &str) -> io::Result<()> {
-        let folder = make_folders(&self.home, Path::new(&in_code(project)))?;
-        let git = make_folders(&folder, Path::new(".git"))?;
-        if git.join("HEAD").is_file() {
-            return Ok(());
+        let git = format!("{}/.git", in_code(project));
+        for folder in GIT_FOLDERS {
+            make_folders(&self.home, &Path::new(&git).join(folder))?;
         }
-        self.git_init(&folder)
-    }
-
-    /// Without the settings and the templates of anybody, which could add hooks or ignore files.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "makes the repositories of the made-up projects"
-    )]
-    fn git_init(&self, folder: &Path) -> io::Result<()> {
-        let made = Command::new(APPLES_GIT)
-            .args(["init", "--quiet", "--template=", "--initial-branch=main"])
-            .current_dir(folder)
-            .env_clear()
-            .env("HOME", &self.home)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .status()?;
-        if made.success() {
-            return Ok(());
+        for (file, text) in GIT_FILES {
+            let mut made = self.made(&format!("{git}/{file}"))?;
+            made.write_all(text.as_bytes())?;
         }
-        Err(io::Error::other(format!("`git init` failed: {made}")))
+        Ok(())
     }
 
     fn build(&self, built: &Built) -> io::Result<()> {
@@ -212,12 +212,20 @@ impl Demo {
             writeln!(out, "  {:<7}  ~/code/{path}", kept(is_kept))?;
         }
         for project in PROJECTS {
-            let is_kept = code.join(project).join(".git/HEAD").is_file();
+            let is_kept = is_as_made(&code.join(project).join(".git"));
             all_right &= is_kept;
             writeln!(out, "  {:<7}  ~/code/{project}/.git", kept(is_kept))?;
         }
         Ok(all_right)
     }
+}
+
+/// Whether a repository still is what was written.
+fn is_as_made(git: &Path) -> bool {
+    let is_same = |(file, text): &(&str, &str)| {
+        fs::read_to_string(git.join(file)).is_ok_and(|found| found == *text)
+    };
+    GIT_FILES.iter().all(is_same) && GIT_FOLDERS.iter().all(|folder| git.join(folder).is_dir())
 }
 
 /// Gives `top`, and each folder between it and `file`, this time.
@@ -267,12 +275,14 @@ fn days_ago(days: u64) -> SystemTime {
 
 #[cfg(test)]
 mod tests {
+    use desilt_core::rule::Recipe;
+
     use super::*;
 
-    fn with(rules: &mut [ProjectRule], verified: impl Fn(&str) -> bool) {
+    fn with(rules: &mut [ProjectRule], verified: impl Fn(&Recipe) -> bool) {
         for recipe in rules.iter_mut().flat_map(|rule| &mut rule.again) {
             let text = || Verified::On("test".to_owned());
-            recipe.evidence.verified = match verified(&recipe.command) {
+            recipe.evidence.verified = match verified(recipe) {
                 true => text(),
                 false => Verified::Pending,
             };
@@ -283,9 +293,10 @@ mod tests {
     fn every_way_that_is_shown_is_one_of_a_shipped_rule() {
         let rules = rule::embedded_projects();
 
-        for (id, command) in SHOWN {
+        for (id, command, file) in SHOWN {
             let rule = rule::find_project(&rules, id).unwrap();
-            assert!(rule.again.iter().any(|way| way.command == *command), "{id}");
+            let is_it = |way: &Recipe| way.command == *command && way.file.as_deref() == *file;
+            assert!(rule.again.iter().any(is_it), "{id}");
         }
     }
 
@@ -295,10 +306,24 @@ mod tests {
 
         with(&mut rules, |_| false);
         assert_eq!(untried_note(&rules), Some(UNTRIED));
-        with(&mut rules, |command| command != "npm ci");
+        with(&mut rules, |way| way.command != "npm ci");
         assert_eq!(untried_note(&rules), Some(UNTRIED));
         // One that no made-up folder is made again by does not count.
-        with(&mut rules, |command| !command.contains("poetry"));
+        with(&mut rules, |way| !way.command.contains("poetry"));
         assert_eq!(untried_note(&rules), None);
+    }
+
+    // `npm ci` makes a folder again from either of two lockfiles, and the demo has one of them.
+    #[test]
+    fn the_note_asks_for_the_lockfile_that_the_made_up_project_has() {
+        let mut rules = rule::embedded_projects();
+        let lockfile = |way: &Recipe| way.file.clone().unwrap_or_default();
+
+        with(&mut rules, |way| {
+            way.command != "npm ci" || lockfile(way) == "package-lock.json"
+        });
+        assert_eq!(untried_note(&rules), None);
+        with(&mut rules, |way| lockfile(way) != "package-lock.json");
+        assert_eq!(untried_note(&rules), Some(UNTRIED));
     }
 }

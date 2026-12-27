@@ -73,7 +73,7 @@ fn fill(demo: &Demo) -> io::Result<()> {
 pub(crate) fn check(demo: &Demo, out: &mut dyn Write) -> io::Result<ExitCode> {
     if !demo.is_filled() {
         return Err(io::Error::other(
-            "the made-up home is not complete; run `reset` first",
+            "the made-up home is not complete, or an older demo made it; run `reset` first",
         ));
     }
     let all_kept = demo.check(out)?;
