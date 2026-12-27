@@ -32,6 +32,8 @@ jobs:
           - node-modules-pnpm
           - node-modules-yarn
           - node-modules-yarn-classic
+          - python-venv-pip
+          - python-venv-uv
           - sbt-target
     steps:
       - uses: actions/checkout@v7
