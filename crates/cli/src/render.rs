@@ -211,6 +211,7 @@ fn hold_message(hold: &Hold, found: &Found<'_>) -> String {
             let programs = named_programs(found.running());
             return format!("skipped while {programs} is working in this project");
         }
+        Hold::WayBackChanged => "skipped: the command to get it back has changed since the scan",
     };
     fixed.to_owned()
 }

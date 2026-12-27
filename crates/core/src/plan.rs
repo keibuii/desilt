@@ -2,7 +2,7 @@
 
 use crate::guard::ApprovedPath;
 use crate::projects::BuildFolder;
-use crate::rule::{Action, OwnerCommand, ProjectRule, Rule, RuleId};
+use crate::rule::{Action, OwnerCommand, ProjectRule, Recipe, Rule, RuleId};
 use crate::survey::{Item, Survey, Target};
 use crate::usage::{Reclaimable, Usage};
 
@@ -27,8 +27,9 @@ pub enum Operation {
 pub enum Subject {
     /// A cache, which is emptied or left to its tool.
     Cache(Rule),
-    /// A folder that a tool built in a project, which is removed whole.
-    Build(ProjectRule),
+    /// A folder that a tool built in a project, which is removed whole, and the way to make it
+    /// again that the user is shown.
+    Build(ProjectRule, Recipe),
 }
 
 impl Subject {
@@ -36,7 +37,7 @@ impl Subject {
     pub fn rule_id(&self) -> &RuleId {
         match self {
             Subject::Cache(rule) => &rule.id,
-            Subject::Build(rule) => &rule.id,
+            Subject::Build(rule, _) => &rule.id,
         }
     }
 }
@@ -160,20 +161,21 @@ pub fn build(survey: &Survey, chosen: &[RuleId], removal: Removal) -> Plan {
     }
 }
 
-/// One step for each folder, in the order they are given and each once. A held one is left out.
+/// One step for each folder, in the order they are given and each once. A held one is left out,
+/// and so would be one that nothing makes again.
 pub fn build_for_projects(chosen: &[&BuildFolder], removal: Removal) -> Plan {
     let mut steps: Vec<Step> = Vec::new();
     // Merged before it is added up, as in `build`.
     let mut usage = Usage::default();
     let free = chosen.iter().filter(|folder| folder.hold.is_none());
-    for (rule, target) in free.filter_map(|folder| Some((&folder.rule, folder.target.as_ref()?))) {
+    for (subject, target) in free.filter_map(|folder| removable(folder)) {
         let is_same = |step: &Step| step.target.as_path() == target.path.as_path();
         if steps.iter().any(is_same) {
             continue;
         }
         usage.merge(&target.usage);
         steps.push(Step {
-            subject: Subject::Build(rule.clone()),
+            subject,
             operation: without_a_tool(removal),
             target: target.path.clone(),
             expected: Some(target.usage.reclaimable()),
@@ -184,6 +186,13 @@ pub fn build_for_projects(chosen: &[&BuildFolder], removal: Removal) -> Plan {
         covered: Vec::new(),
         expected: usage.reclaimable(),
     }
+}
+
+/// What a step needs to know of a build folder. `None` when a part of it is not known.
+fn removable(folder: &BuildFolder) -> Option<(Subject, &Target)> {
+    let shown = folder.recipe.clone()?;
+    let target = folder.target.as_ref()?;
+    Some((Subject::Build(folder.rule.clone(), shown), target))
 }
 
 /// The item of `planned` that cleans all of this folder, of which `item` cleans only a part.

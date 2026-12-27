@@ -165,6 +165,7 @@ fn reason(hold: &Hold) -> &'static str {
         Hold::SeenByGit => "seen_by_git",
         Hold::GitUnknown(_) => "git_unknown",
         Hold::ProjectInUse => "project_in_use",
+        Hold::WayBackChanged => "way_back_changed",
     }
 }
 
@@ -390,6 +391,11 @@ verified = "pending"
                 Hold::SeveralRecords,
                 "skipped: the files beside it or in a folder above are of more than one tool, and any of these could have installed it",
                 "records_of_several_tools",
+            ),
+            (
+                Hold::WayBackChanged,
+                "skipped: the command to get it back has changed since the scan",
+                "way_back_changed",
             ),
         ]
     }

@@ -580,6 +580,34 @@ Nothing was changed.
         );
     }
 
+    // The environment itself stays as it was. Only what is beside it has changed.
+    #[test]
+    fn an_environment_that_another_command_makes_again_after_the_plan_is_left_alone() {
+        let fake = Fake::new();
+        fake.file("code/api/requirements.txt", 1);
+        fake.file("code/api/.venv/pyvenv.cfg", 1);
+        let venv = "names = [\".venv\"]\nmarks = [\"pyvenv.cfg\"]";
+        let pip = "command = \"pip install\"\nfile = \"requirements.txt\"";
+        let mut rule = project_rule("python-venv", venv, "Python", pip);
+        let mut uv = rule.again[0].clone();
+        uv.command = "uv sync".to_owned();
+        uv.file = Some("uv.lock".to_owned());
+        rule.again.push(uv);
+        let mut script = choosing(&[0], || {
+            lose(&fake, "code/api/requirements.txt");
+            fake.file("code/api/uv.lock", 1);
+        });
+        let arguments = ["--projects", &below(&fake, "code"), "--permanent"];
+
+        let ran = script.clean(&fake.app(Vec::new(), vec![rule]), &arguments);
+        drop(script);
+
+        ran.exits_with(3);
+        ran.says("To get it back: run `pip install` in the project\n");
+        ran.says(": skipped: the command to get it back has changed since the scan\n");
+        assert!(fake.home.join("code/api/.venv/pyvenv.cfg").exists());
+    }
+
     /// Nothing runs until the flag is set. Then `cargo-target-tool` works in every project.
     struct Starting(Arc<AtomicBool>);
 

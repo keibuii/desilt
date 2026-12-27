@@ -11,14 +11,16 @@ use crate::checks::{inside_hold, project_hold, project_of, use_hold};
 use crate::evidence::{Proof, prove};
 use crate::guard::{ApprovedPath, clear_build_folder};
 use crate::plan::{Operation, Removal, Step};
-use crate::rule::ProjectRule;
+use crate::rule::{ProjectRule, Recipe};
 use crate::survey::Hold;
 
 impl Run<'_> {
     /// Asks again all that the survey asked, and gives the proof that every answer was right.
+    /// `shown` is how the folder is made again by what the user has read.
     pub(super) fn check_build_folder(
         &self,
         rule: &ProjectRule,
+        shown: &Recipe,
         target: &ApprovedPath,
     ) -> Result<Proof, Hold> {
         let found = self.read.meter.measure(target).map_err(unreadable)?;
@@ -26,7 +28,7 @@ impl Run<'_> {
         if let Some(hold) = hold {
             return Err(hold);
         }
-        let proof = prove(rule, target.as_path(), self.read)?;
+        let proof = prove(rule, shown, target.as_path(), self.read)?;
         // Once more: Git can take seconds, and a build may have been started meanwhile. The first
         // time only tells quickly that a project is busy.
         self.hold_by_programs(rule, target).map_or(Ok(proof), Err)

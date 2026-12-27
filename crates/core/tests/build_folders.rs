@@ -59,7 +59,10 @@ mod tests {
 
         assert_eq!(planned_paths(&plan), builds(&["mono/c", "mono/a"]));
         for step in plan.steps() {
-            assert!(matches!(&step.subject, Subject::Build(rule) if *rule == tool()));
+            let Subject::Build(rule, shown) = &step.subject else {
+                panic!("{:?}", step.subject);
+            };
+            assert_eq!((rule, shown), (&tool(), &tool().again[0]));
             assert_eq!(step.rule_id(), &RuleId("tool".to_owned()));
             assert_eq!(step.expected.unwrap().at_least, Bytes(1_000_000));
         }
@@ -89,6 +92,16 @@ mod tests {
             assert!(plan.steps().is_empty(), "piece {number}");
             assert_eq!(plan.expected.at_least, Bytes(0), "piece {number}");
         }
+    }
+
+    // No survey gives one. Should it come about, nobody could say how to have the folder again.
+    #[test]
+    fn a_folder_that_nothing_makes_again_never_enters_a_plan() {
+        let mut found = Site::ready().only();
+        assert_eq!(found.hold, None);
+        found.recipe = None;
+
+        assert!(planned(&[found], Removal::Trash).steps().is_empty());
     }
 
     #[test]
@@ -472,6 +485,28 @@ mod tests {
     #[test]
     fn leaves_a_folder_alone_that_its_rule_is_no_longer_about() {
         assert_skipped(&CHANGED, false, |site| site.lose(&app(), "tool.toml"));
+    }
+
+    fn takes_the_other_lockfile(site: &mut Site) {
+        site.lose(&app(), "tool.lock");
+        site.listing(&app()).push(file("other.lock"));
+    }
+
+    // The user said yes to `tool install`.
+    #[test]
+    fn leaves_a_folder_alone_that_another_command_makes_again_by_now() {
+        assert_skipped(&Hold::WayBackChanged, false, takes_the_other_lockfile);
+    }
+
+    #[test]
+    fn another_file_with_the_same_command_changes_nothing() {
+        for removal in BOTH {
+            let (status, _) = after_scan(removal, |site| {
+                takes_the_other_lockfile(site);
+                site.rules[0].again[1].command = "tool install".to_owned();
+            });
+            assert_eq!(status, Status::Done);
+        }
     }
 
     // The other tool calls its folder the same.

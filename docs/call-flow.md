@@ -177,7 +177,7 @@ sequenceDiagram
     participant W as WritePorts
     K->>R: meter.measure: repo Git khác, phần không đọc được
     K->>R: apps: chạy từ trong thư mục, làm việc trong dự án
-    K->>E: prove(rule, folder)
+    K->>E: prove(rule, shown, folder)
     E->>R: projects.entries: file ở cạnh, dấu, mục lạ, lockfile
     E->>R: git.repository_of
     E->>R: projects.entries: các thư mục phía trên, tới gốc repo
@@ -191,6 +191,8 @@ sequenceDiagram
     K->>W: remover.trash_folder hoặc delete_folder
     K->>W: journal.finished
 ```
+
+`shown` là cách tạo lại mà người dùng đã đọc trong kế hoạch. Nếu nay một lệnh khác mới tạo lại được thư mục, nó bị giữ với lý do `WayBackChanged`.
 
 Sai ở bước nào thì thư mục đó bị bỏ qua hoặc báo lỗi, và các thư mục khác vẫn chạy. Cả thư mục vào Thùng rác thành một mục. Không lệnh nào của công cụ được chạy.
 

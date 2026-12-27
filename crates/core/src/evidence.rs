@@ -91,9 +91,12 @@ impl Proof {
 /// is taken, not even which repository the folder is in.
 ///
 /// Only `rule` is asked about, the one that the scan chose. A folder that another tool took over
-/// since then has lost the mark of this one, or holds something foreign to it.
+/// since then has lost the mark of this one, or holds something foreign to it. Where one rule is
+/// about several tools, the command tells them apart: it has to be that of `shown`, as the user
+/// agreed to what has to be run afterwards too.
 pub(crate) fn prove(
     rule: &ProjectRule,
+    shown: &Recipe,
     folder: &Path,
     read: &ReadPorts<'_>,
 ) -> Result<Proof, Hold> {
@@ -102,6 +105,9 @@ pub(crate) fn prove(
     let judged = judge(slice::from_ref(rule), folder, read).ok_or_else(changed)?;
     if let Some(hold) = judged.hold {
         return Err(hold);
+    }
+    if judged.recipe.map(|recipe| &recipe.command) != Some(&shown.command) {
+        return Err(Hold::WayBackChanged);
     }
     let folder = folder.to_owned();
     let repository = read.git.repository_of(&folder).map_err(Hold::GitUnknown)?;

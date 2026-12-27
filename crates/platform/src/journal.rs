@@ -151,6 +151,7 @@ fn reason(hold: &Hold) -> String {
         Hold::SeenByGit => "seen_by_git".to_owned(),
         Hold::GitUnknown(error) => format!("git_unknown: {error}"),
         Hold::ProjectInUse => "project_in_use".to_owned(),
+        Hold::WayBackChanged => "way_back_changed".to_owned(),
     }
 }
 
@@ -323,7 +324,7 @@ mod tests {
     }
 
     /// The holds that only a build folder in a project has.
-    fn of_a_build_folder() -> [(Hold, &'static str); 9] {
+    fn of_a_build_folder() -> [(Hold, &'static str); 10] {
         [
             (Hold::Refused(Refusal::InACache), "refused: in_a_cache"),
             (Hold::NoMark, "no_mark"),
@@ -340,6 +341,7 @@ mod tests {
                 "git_unknown: permission denied",
             ),
             (Hold::ProjectInUse, "project_in_use"),
+            (Hold::WayBackChanged, "way_back_changed"),
         ]
     }
 

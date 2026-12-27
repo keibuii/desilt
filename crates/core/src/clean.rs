@@ -87,8 +87,8 @@ impl Run<'_> {
     fn start(&self, step: &Step) -> Result<Checked, Status> {
         let checked = match &step.subject {
             Subject::Cache(rule) => self.check_cache(rule, &step.target).map(Checked::Cache),
-            Subject::Build(rule) => {
-                let proof = self.check_build_folder(rule, &step.target);
+            Subject::Build(rule, shown) => {
+                let proof = self.check_build_folder(rule, shown, &step.target);
                 proof.map(Checked::Build)
             }
         };
