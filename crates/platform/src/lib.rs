@@ -2,6 +2,8 @@
 
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
+#[cfg(target_os = "macos")]
+pub(crate) mod ahead;
 #[cfg(test)]
 #[cfg(target_os = "macos")]
 pub(crate) mod homes;

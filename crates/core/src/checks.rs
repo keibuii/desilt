@@ -6,23 +6,10 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use crate::guard::{ApprovedPath, Refusal};
+use crate::guard::Refusal;
 use crate::ports::{Measurement, PortError, ReadPorts};
 use crate::rule::{Action, Location, ProjectRule, Rule, Verified};
 use crate::survey::Hold;
-
-/// What is inside the folder, unless cleaning keeps a part of it.
-pub(crate) fn measure(
-    rule: &Rule,
-    path: &ApprovedPath,
-    read: &ReadPorts<'_>,
-) -> Result<Measurement, PortError> {
-    // Cleaning keeps part of the folder, so its size would promise too much.
-    if let Action::Command { partial: true, .. } = rule.action {
-        return Ok(Measurement::default());
-    }
-    read.meter.measure(path)
-}
 
 /// Whether what is inside a folder can forbid removing it. Only a trash rule that does not
 /// allow repositories is held, as anything else removes them knowingly or leaves them to its
@@ -88,7 +75,12 @@ pub(crate) fn git_hold(
     folders: &[PathBuf],
     read: &ReadPorts<'_>,
 ) -> Option<Hold> {
-    match read.git.sees_any(repository, folders) {
+    git_answer(read.git.sees_any(repository, folders))
+}
+
+/// What the answer of [`Git::sees_any`](crate::ports::Git::sees_any) means for the folders.
+pub(crate) fn git_answer(answer: Result<bool, PortError>) -> Option<Hold> {
+    match answer {
         Ok(false) => None,
         Ok(true) => Some(Hold::SeenByGit),
         Err(error) => Some(Hold::GitUnknown(error)),

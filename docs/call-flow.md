@@ -32,16 +32,16 @@ sequenceDiagram
         R-->>S: PathFacts
     end
     Note over S: hai luật chồng lên nhau thì giữ lại cả hai và không đo,<br/>trừ khi cùng chương trình, cùng thư mục và đúng một luật dọn một phần
+    loop từng đường dẫn: approve
+        S->>G: approve(facts, policy)
+        G-->>S: ApprovedPath, hoặc Refusal thì item bị giữ lại
+    end
+    S->>R: meter.measure_together(mọi đường dẫn được duyệt)
+    R-->>S: Measuring, đang đo ở các luồng khác
     loop từng luật: inspect
-        loop từng đường dẫn: approve_and_measure
-            S->>G: approve(facts, policy)
-            alt được duyệt
-                G-->>S: ApprovedPath
-                S->>R: meter.measure
-                R-->>S: Measurement
-            else bị từ chối
-                G-->>S: Refusal, item bị giữ lại
-            end
+        loop từng đường dẫn được duyệt
+            S->>R: measuring.finish, chờ nếu chưa đo xong
+            R-->>S: Measurement
         end
         S->>R: prechecks.passes
         S->>R: apps.any_running, any_running_from
@@ -52,6 +52,8 @@ sequenceDiagram
 ```
 
 `on_item` được gọi sau mỗi luật để in kết quả dần, không phải chờ quét xong hết.
+
+Các thư mục được đo cùng lúc, vì một thư mục để mọi file ở một chỗ chỉ giữ được một luồng bận. Kết quả được lấy theo đường dẫn, không theo thứ tự, nên không thể gán nhầm cho thư mục khác.
 
 ## `clean`
 
@@ -135,10 +137,13 @@ sequenceDiagram
     C->>S: survey(rules, policy, read)
     S->>R: projects.find, đi qua từng thư mục được chỉ định
     R-->>S: các thư mục mang tên và file ở cạnh của một luật
-    loop từng thư mục: inspect
+    loop từng thư mục: approve
         S->>G: approve_build_folder(facts, policy)
+    end
+    S->>R: meter.measure_together(mọi thư mục được duyệt)
+    loop từng thư mục
         alt được duyệt
-            S->>R: meter.measure
+            S->>R: measuring.finish
             S->>E: judge: dấu, mục lạ, cách tạo lại
             E->>R: projects.entries
         else bị từ chối
@@ -150,8 +155,8 @@ sequenceDiagram
     end
     S->>E: Above: lockfile của công cụ khác ở phía trên, tới gốc repo
     E->>R: projects.entries, một lần cho mỗi thư mục
-    S->>E: git_hold, một lần cho mỗi repo
-    E->>R: git.sees_any
+    S->>R: git.sees_any_of_each, một câu hỏi cho mỗi repo, vài câu cùng lúc
+    S->>R: git.sees_any_of_each, từng thư mục của repo chưa rõ
     S->>E: use_hold, gộp mọi thư mục
     E->>R: apps.any_running_from
     loop từng thư mục chưa bị giữ
@@ -162,7 +167,7 @@ sequenceDiagram
     C->>C: render::projects
 ```
 
-Thư mục đã có lý do giữ lại thì không bị hỏi thêm. Thư mục bị chốt chặn từ chối thì không được đo. Thư mục qua được chốt chặn thì được đo để hiện dung lượng, kể cả khi bị giữ vì lý do khác. `git.sees_any` được hỏi một lần cho mọi thư mục trong cùng repo, và `any_running_from` một lần cho mọi thư mục. Câu trả lời gộp không sạch thì hỏi lại từng thư mục, để chỉ giữ đúng thư mục có lỗi. Riêng khi Git không trả lời kịp thì không hỏi lại: mọi thư mục trong câu hỏi đó đều bị giữ với lý do này, vì mỗi câu hỏi nữa có thể phải chờ lâu như vậy. `any_working_in` thì hỏi riêng cho từng thư mục.
+Thư mục đã có lý do giữ lại thì không bị hỏi thêm. Thư mục bị chốt chặn từ chối thì không được đo. Thư mục qua được chốt chặn thì được đo để hiện dung lượng, kể cả khi bị giữ vì lý do khác. Git được hỏi một lần cho mọi thư mục trong cùng repo, và `any_running_from` một lần cho mọi thư mục. Câu trả lời gộp không sạch thì hỏi lại từng thư mục, để chỉ giữ đúng thư mục có lỗi. Riêng khi Git không trả lời kịp thì không hỏi lại: mọi thư mục trong câu hỏi đó đều bị giữ với lý do này, vì mỗi câu hỏi nữa có thể phải chờ lâu như vậy. `any_working_in` thì hỏi riêng cho từng thư mục.
 
 ## Xoá một thư mục build: `clean --projects`
 

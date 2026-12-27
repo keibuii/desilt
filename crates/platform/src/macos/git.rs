@@ -10,10 +10,12 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use desilt_core::ports::{Git, PortError};
+use desilt_core::ports::{Git, InRepository, PortError};
 
 use self::tracked::Folders;
+use super::meter::MacMeter;
 use super::port_error;
+use crate::ahead::Ahead;
 use crate::tools::{Question, Tools};
 
 /// How long Git may take to answer one question.
@@ -78,6 +80,7 @@ const CEILING: &str = "GIT_CEILING_DIRECTORIES";
 /// The `git` that the search path leads to, or Apple's own where that only forwards to it. It
 /// gets none of the `GIT_` variables that this program was started with, which could point it at
 /// another repository or index. The settings of the user do count, as their ignore file does.
+#[derive(Clone)]
 pub struct MacGit {
     pub tools: Tools,
 }
@@ -117,6 +120,15 @@ impl Git for MacGit {
         // A tracked file is a yes, also when the question before it got no answer.
         let tracked = Folders::new(below.into_iter()).holds_any(&listed)?;
         Ok(tracked || untracked?)
+    }
+
+    fn sees_any_of_each(&self, questions: &[InRepository]) -> Vec<Result<bool, PortError>> {
+        let git = self.clone();
+        let ask = move |asked: &InRepository| git.sees_any(&asked.repository, &asked.folders);
+        let mut ahead = Ahead::start(questions.to_vec(), MacMeter::default().threads, ask);
+        let lost = || Err(PortError::Other("a thread that asks Git failed".to_owned()));
+        let answers = questions.iter().map(|asked| ahead.take(asked));
+        answers.map(|answer| answer.unwrap_or_else(lost)).collect()
     }
 }
 
@@ -324,6 +336,35 @@ mod tests {
         let (repository, target) = with_target(&fixture);
 
         assert!(!fixture.sees(&repository, &[target]));
+    }
+
+    #[test]
+    fn answers_about_each_repository_in_the_order_of_the_questions() {
+        let fixture = Fixture::new();
+        let ask = |name: &str, ignored: &str| {
+            let repository = fixture.repository(name, ignored);
+            write(&repository.join("target/debug/app"), "built");
+            let folders = vec![repository.join("target")];
+            InRepository {
+                repository,
+                folders,
+            }
+        };
+        let mut questions = Vec::new();
+        for number in 0..4 {
+            questions.push(ask(&format!("ignores-{number}"), "target/\n"));
+            questions.push(ask(&format!("sees-{number}"), ""));
+        }
+        questions.push(InRepository {
+            repository: fixture.root.join("missing"),
+            folders: vec![fixture.root.join("missing/target")],
+        });
+
+        let mut answers = fixture.git().sees_any_of_each(&questions);
+
+        assert_eq!(answers.pop(), Some(Err(PortError::NotFound)));
+        let expected: Vec<_> = (0..8).map(|number| Ok(number % 2 == 1)).collect();
+        assert_eq!(answers, expected);
     }
 
     /// For a toolchain that it has not met, Apple's `/usr/bin/git` tries to write where it

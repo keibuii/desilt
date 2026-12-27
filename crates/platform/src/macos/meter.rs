@@ -8,11 +8,12 @@ use std::path::{Path, PathBuf};
 use std::thread;
 
 use desilt_core::guard::ApprovedPath;
-use desilt_core::ports::{DisplaySize, Measurement, PortError, UsageMeter};
+use desilt_core::ports::{DisplaySize, Measurement, Measuring, PortError, UsageMeter};
 
 use super::bulk::{Entry, EntryKind, read_folder};
 use super::crawl::crawl;
 use super::port_error;
+use crate::ahead::Ahead;
 
 /// More threads than this gain little, as they all wait for the same disk.
 const MOST_THREADS: usize = 6;
@@ -36,11 +37,35 @@ impl UsageMeter for MacMeter {
         walk(target.as_path(), self.threads)
     }
 
+    /// A folder that holds everything in one place keeps one thread busy while the others wait,
+    /// so several folders are measured at the same time.
+    fn measure_together<'a>(&'a self, targets: Vec<ApprovedPath>) -> Box<dyn Measuring + 'a> {
+        let threads = self.threads;
+        let folders = targets.iter().map(|target| target.as_path().to_owned());
+        let work = move |folder: &PathBuf| walk(folder, threads);
+        Box::new(UnderWay {
+            meter: self,
+            ahead: Ahead::start(folders.collect(), threads, work),
+        })
+    }
+
     fn size_for_display(&self, dir: &Path) -> Result<DisplaySize, PortError> {
         walk(dir, self.threads).map(|found| DisplaySize {
             size: found.usage.allocated(),
             unreadable: found.unreadable,
         })
+    }
+}
+
+struct UnderWay<'a> {
+    meter: &'a MacMeter,
+    ahead: Ahead<PathBuf, Result<Measurement, PortError>>,
+}
+
+impl Measuring for UnderWay<'_> {
+    fn finish(&mut self, target: &ApprovedPath) -> Result<Measurement, PortError> {
+        let found = self.ahead.take(&target.as_path().to_owned());
+        found.unwrap_or_else(|| self.meter.measure(target))
     }
 }
 
@@ -393,6 +418,29 @@ mod tests {
         };
         assert_eq!(found.usage.reclaimable(), expected);
         assert_eq!(found.unreadable, 0);
+    }
+
+    #[test]
+    fn measures_several_folders_as_it_measures_each_alone() {
+        let fixtures = [1, 2, 3].map(|files| {
+            let fixture = Fixture::new();
+            (0..files).for_each(|file| drop(fixture.file(&format!("{file}/file"))));
+            fixture
+        });
+        let gone = Fixture::new();
+        let targets = [&fixtures[0], &fixtures[1], &gone].map(Fixture::approved);
+        drop(gone);
+        let meter = MacMeter { threads: 4 };
+
+        let mut sizes = meter.measure_together(targets.to_vec());
+
+        // The last one was never begun, so it is measured when it is asked for.
+        for (fixture, size) in fixtures.iter().zip([1, 2, 3]).rev() {
+            let found = sizes.finish(&fixture.approved()).unwrap();
+            assert_eq!(found.usage.reclaimable(), all(size * MIB));
+        }
+        let found = sizes.finish(&targets[2]);
+        assert_eq!(found.map(|_| ()), Err(PortError::NotFound));
     }
 
     #[test]

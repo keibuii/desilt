@@ -8,7 +8,7 @@ mod build_folder;
 
 use std::path::{Path, PathBuf};
 
-use crate::checks::{content_hold, holds_by_content, locate_hold, measure, rule_holds, use_hold};
+use crate::checks::{content_hold, holds_by_content, locate_hold, rule_holds, use_hold};
 use crate::evidence::Proof;
 use crate::guard::{self, ApprovedPath, ClearedPath, PathFacts, Policy, Refusal};
 use crate::plan::{Operation, Plan, Step, Subject};
@@ -126,7 +126,7 @@ impl Run<'_> {
         if !holds_by_content(rule) {
             return Ok(());
         }
-        let found = measure(rule, target, self.read).map_err(unreadable)?;
+        let found = self.read.meter.measure(target).map_err(unreadable)?;
         content_hold(rule, &found).map_or(Ok(()), Err)
     }
 

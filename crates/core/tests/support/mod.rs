@@ -15,8 +15,8 @@ use desilt_core::guard::{
 };
 use desilt_core::plan::Step;
 use desilt_core::ports::{
-    CacheLocator, DiskSpace, DisplaySize, FoundFolders, Git, Journal, Measurement, Named,
-    PathInspector, PortError, Prechecks, ProjectFinder, ReadPorts, Remover, RunningApps,
+    CacheLocator, DiskSpace, DisplaySize, FoundFolders, Git, Journal, Measurement, Measuring,
+    Named, PathInspector, PortError, Prechecks, ProjectFinder, ReadPorts, Remover, RunningApps,
     ToolRunner, UsageMeter, WritePorts,
 };
 use desilt_core::rule::{self, FolderSigns, Location, OwnerCommand, Precheck, Rule, Verified};
@@ -214,6 +214,7 @@ pub struct Fakes {
     pub system: System,
     locations: Vec<(Location, Result<Vec<PathBuf>, PortError>)>,
     calls: RefCell<Vec<Call>>,
+    begun: RefCell<Vec<Vec<PathBuf>>>,
 }
 
 impl Fakes {
@@ -239,6 +240,7 @@ impl Fakes {
             },
             locations: Vec::new(),
             calls: RefCell::default(),
+            begun: RefCell::default(),
         }
     }
 
@@ -314,6 +316,11 @@ impl Fakes {
             _ => None,
         };
         self.calls().into_iter().filter_map(measured).collect()
+    }
+
+    /// What was begun to be measured together, each time.
+    pub fn begun(&self) -> Vec<Vec<PathBuf>> {
+        self.begun.borrow().clone()
     }
 
     fn record(&self, call: Call) {
@@ -399,9 +406,33 @@ impl UsageMeter for Fakes {
         answer(&self.disk.measurements, path, "measure")
     }
 
+    fn measure_together<'a>(&'a self, targets: Vec<ApprovedPath>) -> Box<dyn Measuring + 'a> {
+        let path = |target: &ApprovedPath| target.as_path().to_owned();
+        let left: Vec<_> = targets.iter().map(path).collect();
+        self.begun.borrow_mut().push(left.clone());
+        Box::new(Begun { fakes: self, left })
+    }
+
     fn size_for_display(&self, dir: &Path) -> Result<DisplaySize, PortError> {
         self.record(Call::SizeForDisplay(dir.to_owned()));
         answer(&self.disk.sizes, dir, "size_for_display")
+    }
+}
+
+/// Measurements that a survey began, without the folders it has asked for since.
+struct Begun<'a> {
+    fakes: &'a Fakes,
+    left: Vec<PathBuf>,
+}
+
+impl Measuring for Begun<'_> {
+    fn finish(&mut self, target: &ApprovedPath) -> Result<Measurement, PortError> {
+        let begun = self.left.iter().position(|path| path == target.as_path());
+        let Some(begun) = begun else {
+            panic!("{target:?} was not begun, or was asked for before");
+        };
+        self.left.remove(begun);
+        self.fakes.measure(target)
     }
 }
 

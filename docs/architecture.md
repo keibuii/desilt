@@ -133,6 +133,8 @@ Cổng mới chỉ được thêm khi có use case cần, và phải nằm đún
 
 Luồng nằm trong `platform`, phép tính nằm trong `core`. Mỗi luồng gom số liệu vào một `Usage` riêng rồi gộp lại bằng `Usage::merge`. Nhờ vậy `core` không cần khoá, và công thức được thử mà không cần ổ đĩa.
 
+`core` báo trước mọi việc giống nhau cho cổng trong một lần gọi (`measure_together`, `sees_any_of_each`), còn cổng tự chọn làm mấy việc cùng lúc. Phần chạy cùng lúc nằm trong `platform/src/ahead.rs`. Việc nào mất luồng giữa chừng thì được làm lại khi hỏi tới, hoặc là một lỗi, không bao giờ là một câu trả lời thiếu.
+
 `Usage` phải giữ thông tin về clone và hard link chứ không chỉ một con số, vì dung lượng của hai mục không cộng thẳng được khi chúng dùng chung dữ liệu.
 
 ## Mở rộng

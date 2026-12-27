@@ -102,6 +102,13 @@ pub trait ProjectFinder {
     fn entries(&self, dir: &Path) -> Result<Vec<Named>, PortError>;
 }
 
+/// Folders to ask Git about, and the repository they lie in.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct InRepository {
+    pub repository: PathBuf,
+    pub folders: Vec<PathBuf>,
+}
+
 /// Asks Git about folders.
 pub trait Git {
     /// The nearest folder around `folder` that holds a `.git`, whatever kind that is.
@@ -110,6 +117,28 @@ pub trait Git {
     /// tracks (in its index), or one that it does not ignore. All of them must be spelled as
     /// the disk has them, with no link on the way, or this is an error.
     fn sees_any(&self, repository: &Path, folders: &[PathBuf]) -> Result<bool, PortError>;
+    /// The answer of [`Git::sees_any`] to each of `questions`, in their order, asking several at
+    /// the same time where that is faster.
+    fn sees_any_of_each(&self, questions: &[InRepository]) -> Vec<Result<bool, PortError>> {
+        let ask = |asked: &InRepository| self.sees_any(&asked.repository, &asked.folders);
+        questions.iter().map(ask).collect()
+    }
+}
+
+/// What [`UsageMeter::measure_together`] has begun.
+pub trait Measuring {
+    /// What [`UsageMeter::measure`] says about one of the folders, once that is known. Each
+    /// folder is asked for once.
+    fn finish(&mut self, target: &ApprovedPath) -> Result<Measurement, PortError>;
+}
+
+/// Begins nothing ahead: each folder is measured when it is asked for.
+struct OneByOne<'a, M: ?Sized>(&'a M);
+
+impl<M: UsageMeter + ?Sized> Measuring for OneByOne<'_, M> {
+    fn finish(&mut self, target: &ApprovedPath) -> Result<Measurement, PortError> {
+        self.0.measure(target)
+    }
 }
 
 /// Adds up sizes.
@@ -117,6 +146,10 @@ pub trait UsageMeter {
     /// Looks at everything inside an approved path. [`PortError::NotFound`] means the path
     /// itself is gone: the survey then leaves it out, and cleaning skips its step.
     fn measure(&self, target: &ApprovedPath) -> Result<Measurement, PortError>;
+    /// Measures each of `targets`, several at the same time where that is faster.
+    fn measure_together<'a>(&'a self, _targets: Vec<ApprovedPath>) -> Box<dyn Measuring + 'a> {
+        Box::new(OneByOne(self))
+    }
     /// The size of any folder, to show it and for nothing else.
     fn size_for_display(&self, dir: &Path) -> Result<DisplaySize, PortError>;
 }

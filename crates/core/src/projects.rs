@@ -14,10 +14,10 @@ use std::path::{Path, PathBuf};
 use std::slice;
 use std::time::SystemTime;
 
-use crate::checks::{git_hold, inside_hold, project_hold, project_of, use_hold};
+use crate::checks::{git_answer, inside_hold, project_hold, project_of, use_hold};
 use crate::evidence::{Above, Judged, judge, rule_about};
 use crate::guard::{ApprovedPath, Policy, approve_build_folder};
-use crate::ports::{Measurement, PortError, ReadPorts};
+use crate::ports::{InRepository, Measurement, Measuring, PortError, ReadPorts};
 use crate::rule::{ProjectRule, Recipe};
 use crate::survey::{Hold, Target};
 use crate::usage::Bytes;
@@ -91,8 +91,7 @@ pub fn survey(
     read: &ReadPorts<'_>,
 ) -> Result<ProjectSurvey, (PathBuf, RootProblem)> {
     let found = roots::search(rules, policy, read)?;
-    let inspect = |path: &PathBuf| inspect(path, rules, policy, read);
-    let mut inspected: Vec<Inspected> = found.folders.iter().filter_map(inspect).collect();
+    let mut inspected = inspect_all(&found.folders, rules, policy, read);
     find_repositories(&mut inspected, read);
     hold_by_records_above(&mut inspected, read);
     hold_by_git(&mut inspected, read);
@@ -120,18 +119,37 @@ impl Inspected {
     }
 }
 
-/// Everything up to the names in and around the folder. `None` when it is gone, or no rule is
-/// about it any more.
-fn inspect(
-    path: &Path,
+/// Everything up to the names in and around each folder. Leaves out what is gone, or what no
+/// rule is about any more.
+fn inspect_all(
+    folders: &[PathBuf],
     rules: &[ProjectRule],
     policy: &Policy,
     read: &ReadPorts<'_>,
-) -> Option<Inspected> {
-    let (path, found) = match approve_and_measure(path, policy, read) {
-        Ok(found) => found?,
-        Err(hold) => return Some(unmeasured(rule_about(rules, path, read)?, path, hold)),
+) -> Vec<Inspected> {
+    let approve = |path: &PathBuf| Some((path.clone(), approve(path, policy, read).transpose()?));
+    let approved: Vec<_> = folders.iter().filter_map(approve).collect();
+    let to_measure = approved.iter().filter_map(|(_, path)| path.as_ref().ok());
+    let mut sizes = read.meter.measure_together(to_measure.cloned().collect());
+    let inspect = |(path, approved): (PathBuf, Result<ApprovedPath, Hold>)| {
+        let measured = approved.and_then(|path| measure(path, sizes.as_mut()));
+        match measured {
+            Ok(found) => {
+                let (path, found) = found?;
+                inspect(path, found, rules, read)
+            }
+            Err(hold) => Some(unmeasured(rule_about(rules, &path, read)?, &path, hold)),
+        }
     };
+    approved.into_iter().filter_map(inspect).collect()
+}
+
+fn inspect(
+    path: ApprovedPath,
+    found: Measurement,
+    rules: &[ProjectRule],
+    read: &ReadPorts<'_>,
+) -> Option<Inspected> {
     let judged = judge(rules, path.as_path(), read)?;
     let inside = inside_hold(&found);
     let folder = BuildFolder {
@@ -151,17 +169,25 @@ fn inspect(
 }
 
 /// `None` when the folder is gone.
-fn approve_and_measure(
+fn approve(
     path: &Path,
     policy: &Policy,
     read: &ReadPorts<'_>,
-) -> Result<Option<(ApprovedPath, Measurement)>, Hold> {
+) -> Result<Option<ApprovedPath>, Hold> {
     let facts = match read.paths.facts(path) {
         Err(PortError::NotFound) => return Ok(None),
         facts => facts.map_err(Hold::Unreadable)?,
     };
-    let path = approve_build_folder(facts, policy).map_err(Hold::Refused)?;
-    match read.meter.measure(&path) {
+    let approved = approve_build_folder(facts, policy);
+    approved.map(Some).map_err(Hold::Refused)
+}
+
+/// `None` when the folder is gone.
+fn measure(
+    path: ApprovedPath,
+    sizes: &mut dyn Measuring,
+) -> Result<Option<(ApprovedPath, Measurement)>, Hold> {
+    match sizes.finish(&path) {
         Err(PortError::NotFound) => Ok(None),
         found => Ok(Some((path, found.map_err(Hold::Unreadable)?))),
     }
@@ -221,7 +247,10 @@ fn hold_by_records_above(inspected: &mut [Inspected], read: &ReadPorts<'_>) {
     }
 }
 
-/// Asks Git about all the folders in one repository together.
+type ByRepository<'f> = Vec<(PathBuf, Vec<&'f mut BuildFolder>)>;
+
+/// Asks Git about all the folders in one repository together. When that does not clear them, asks
+/// about each alone, so that only the ones with a fault of their own are held.
 fn hold_by_git(inspected: &mut [Inspected], read: &ReadPorts<'_>) {
     let mut by_repository: BTreeMap<PathBuf, Vec<&mut BuildFolder>> = BTreeMap::new();
     for folder in unheld(inspected) {
@@ -230,9 +259,40 @@ fn hold_by_git(inspected: &mut [Inspected], read: &ReadPorts<'_>) {
             by_repository.entry(repository).or_default().push(folder);
         }
     }
-    for (repository, folders) in by_repository {
-        hold_each(folders, &|paths| git_hold(&repository, paths, read));
+    let unclear = ask_git(by_repository.into_iter().collect(), read);
+    let alone = |(repository, folders): (PathBuf, Vec<_>)| {
+        let each = folders.into_iter();
+        each.map(move |folder| (repository.clone(), vec![folder]))
+    };
+    ask_git(unclear.into_iter().flat_map(alone).collect(), read);
+}
+
+/// Asks one question about each repository, and returns those whose folders have to be asked about
+/// one by one. Not after a question that was waited for in vain: it was about all of them, and
+/// each alone could take as long again.
+fn ask_git<'f>(groups: ByRepository<'f>, read: &ReadPorts<'_>) -> ByRepository<'f> {
+    let question = |(repository, folders): &(PathBuf, Vec<&mut BuildFolder>)| InRepository {
+        repository: repository.clone(),
+        folders: folders.iter().map(|folder| folder.path.clone()).collect(),
+    };
+    let questions: Vec<_> = groups.iter().map(question).collect();
+    let mut answers = read.git.sees_any_of_each(&questions).into_iter();
+    let mut unclear = Vec::new();
+    for (repository, folders) in groups {
+        let missing = || Err(PortError::Other("Git was not asked".to_owned()));
+        let Some(hold) = git_answer(answers.next().unwrap_or_else(missing)) else {
+            continue;
+        };
+        let in_vain = matches!(hold, Hold::GitUnknown(PortError::TimedOut(_)));
+        if folders.len() > 1 && !in_vain {
+            unclear.push((repository, folders));
+            continue;
+        }
+        for folder in folders {
+            folder.hold = Some(hold.clone());
+        }
     }
+    unclear
 }
 
 /// Asks whether a program uses a folder, or works in its project.
@@ -245,20 +305,18 @@ fn hold_by_programs(inspected: &mut [Inspected], read: &ReadPorts<'_>) {
 }
 
 /// Asks about all folders at once. When that does not clear them, asks about each alone, so that
-/// only the ones with a fault of their own are held. Not after a question that was waited for in
-/// vain: it was about all of them, and each alone could take as long again.
+/// only the ones with a fault of their own are held.
 fn hold_each(folders: Vec<&mut BuildFolder>, ask: &dyn Fn(&[PathBuf]) -> Option<Hold>) {
     let paths: Vec<PathBuf> = folders.iter().map(|folder| folder.path.clone()).collect();
     let Some(together) = ask(&paths) else {
         return;
     };
-    if folders.len() == 1 || matches!(together, Hold::GitUnknown(PortError::TimedOut(_))) {
-        for folder in folders {
-            folder.hold = Some(together.clone());
-        }
-        return;
-    }
+    let is_alone = folders.len() == 1;
     for (folder, path) in folders.into_iter().zip(&paths) {
-        folder.hold = ask(slice::from_ref(path));
+        folder.hold = if is_alone {
+            Some(together.clone())
+        } else {
+            ask(slice::from_ref(path))
+        };
     }
 }

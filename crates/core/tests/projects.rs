@@ -979,6 +979,30 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
         assert_eq!(asked_git(&site), [together, alone]);
     }
 
+    // The ports may work on several at the same time, so they are told of all of them at once.
+    #[test]
+    fn measures_the_approved_folders_together_and_asks_about_all_repositories_first() {
+        let mut site = monorepo();
+        let mut link = facts(&code("mono/c/build"));
+        link.crosses_symlink = true;
+        site.fakes.disk.facts.insert(code("mono/c/build"), Ok(link));
+        let seen = &mut site.fakes.disk.seen_by_git;
+        seen.insert(code("mono/b/build"), Ok(true));
+
+        site.holds();
+
+        let approved = builds(&["mono/a", "mono/b", "solo"]);
+        assert_eq!(site.fakes.begun(), std::slice::from_ref(&approved));
+        assert_eq!(site.fakes.measured(), approved);
+        let expected = [
+            (code("mono"), builds(&["mono/a", "mono/b"])),
+            (code("solo"), builds(&["solo"])),
+            (code("mono"), builds(&["mono/a"])),
+            (code("mono"), builds(&["mono/b"])),
+        ];
+        assert_eq!(asked_git(&site), expected);
+    }
+
     #[test]
     fn holds_only_the_folder_that_git_sees_something_in() {
         let answers = [

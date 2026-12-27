@@ -4,9 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::checks::{content_hold, locate_hold, measure, rule_holds, use_hold};
+use crate::checks::{content_hold, locate_hold, rule_holds, use_hold};
 use crate::guard::{self, ApprovedPath, PathFacts, Policy, Refusal};
-use crate::ports::{PortError, ReadPorts};
+use crate::ports::{Measurement, Measuring, PortError, ReadPorts};
 use crate::rule::{Action, Precheck, Rule, RuleId, Tier};
 use crate::usage::{Bytes, Usage};
 
@@ -106,7 +106,7 @@ impl Item {
 
     /// Whether cleaning keeps part of the folder, which is then not measured.
     pub fn keeps_a_part(&self) -> bool {
-        matches!(self.rule.action, Action::Command { partial: true, .. })
+        keeps_a_part(&self.rule)
     }
 
     fn can_free_something(&self) -> bool {
@@ -160,9 +160,11 @@ pub fn survey(
         claims: claims(&sightings),
     };
     let located = every_path(&sightings, &pass.claims);
+    let candidates: Vec<_> = sightings.into_iter().map(|s| pass.approve_all(s)).collect();
+    let mut sizes = read.meter.measure_together(to_measure(&candidates));
     let mut items = Vec::new();
-    for sighting in sightings {
-        if let Some(item) = pass.inspect(sighting) {
+    for candidate in candidates {
+        if let Some(item) = pass.inspect(candidate, sizes.as_mut()) {
             on_item(&item);
             items.push(item);
         }
@@ -234,6 +236,26 @@ fn every_path(sightings: &[Sighting<'_>], claims: &[Claim<'_>]) -> Vec<PathBuf> 
         .collect()
 }
 
+/// One rule, and what the guard says about each of its paths that is there.
+struct Candidate<'r> {
+    rule: &'r Rule,
+    paths: Result<Vec<Result<ApprovedPath, Hold>>, PortError>,
+}
+
+fn to_measure(candidates: &[Candidate<'_>]) -> Vec<ApprovedPath> {
+    let measured = candidates.iter().filter(|c| !keeps_a_part(c.rule));
+    let paths = measured.flat_map(|candidate| candidate.paths.iter().flatten());
+    paths
+        .filter_map(|path| path.as_ref().ok())
+        .cloned()
+        .collect()
+}
+
+/// Whether cleaning keeps part of the folder. Its size would then promise too much.
+fn keeps_a_part(rule: &Rule) -> bool {
+    matches!(rule.action, Action::Command { partial: true, .. })
+}
+
 /// What one rule's paths led to.
 #[derive(Default)]
 struct Found {
@@ -241,6 +263,46 @@ struct Found {
     holds: Vec<Hold>,
     /// A path could not be measured.
     left_out: bool,
+}
+
+impl Found {
+    fn take_in(&mut self, measured: Result<Option<(Target, Option<Hold>)>, Hold>) {
+        match measured {
+            Ok(Some((target, hold))) => {
+                self.targets.push(target);
+                self.holds.extend(hold);
+            }
+            Ok(None) => {}
+            Err(hold) => {
+                self.holds.push(hold);
+                self.left_out = true;
+            }
+        }
+    }
+}
+
+/// The target comes with a hold when what is inside it forbids removing it. `None` when it
+/// vanished after its facts were read.
+fn measure(
+    rule: &Rule,
+    path: ApprovedPath,
+    sizes: &mut dyn Measuring,
+) -> Result<Option<(Target, Option<Hold>)>, Hold> {
+    let found = if keeps_a_part(rule) {
+        Measurement::default()
+    } else {
+        match sizes.finish(&path) {
+            Err(PortError::NotFound) => return Ok(None),
+            found => found.map_err(Hold::Unreadable)?,
+        }
+    };
+    let hold = content_hold(rule, &found);
+    let target = Target {
+        path,
+        usage: found.usage,
+        unreadable: found.unreadable,
+    };
+    Ok(Some((target, hold)))
 }
 
 /// What the second pass holds every rule against.
@@ -251,16 +313,43 @@ struct Pass<'a> {
 }
 
 impl Pass<'_> {
-    /// `None` when the cache is not on this Mac.
-    fn inspect(&self, sighting: Sighting<'_>) -> Option<Item> {
+    fn approve_all<'r>(&self, sighting: Sighting<'r>) -> Candidate<'r> {
         let rule = sighting.rule;
-        let paths = match sighting.paths {
+        let approve = |seen: Seen| self.approve(rule, seen.facts).transpose();
+        let approve_each = |paths: Vec<Seen>| paths.into_iter().filter_map(approve).collect();
+        Candidate {
+            rule,
+            paths: sighting.paths.map(approve_each),
+        }
+    }
+
+    /// `None` when the path vanished since it was located, as caches can.
+    fn approve(
+        &self,
+        rule: &Rule,
+        facts: Result<PathFacts, PortError>,
+    ) -> Result<Option<ApprovedPath>, Hold> {
+        let facts = match facts {
+            Err(PortError::NotFound) => return Ok(None),
+            facts => facts.map_err(Hold::Unreadable)?,
+        };
+        let path = guard::approve(facts, self.policy).map_err(Hold::Refused)?;
+        match self.overlapping_rule(rule, path.as_path()) {
+            Some(other) => Err(Hold::Overlaps(other)),
+            None => Ok(Some(path)),
+        }
+    }
+
+    /// `None` when the cache is not on this Mac.
+    fn inspect(&self, candidate: Candidate<'_>, sizes: &mut dyn Measuring) -> Option<Item> {
+        let rule = candidate.rule;
+        let paths = match candidate.paths {
             Ok(paths) => paths,
             Err(error) => return Some(unlocated(rule, error)),
         };
         let mut found = Found::default();
-        for seen in paths {
-            self.examine(rule, seen.facts, &mut found);
+        for path in paths {
+            found.take_in(path.and_then(|path| measure(rule, path, sizes)));
         }
         if found.targets.is_empty() && found.holds.is_empty() {
             return None;
@@ -275,50 +364,6 @@ impl Pass<'_> {
             hold: found.holds.into_iter().min_by_key(precedence),
             every_path_measured: !found.left_out,
         })
-    }
-
-    fn examine(&self, rule: &Rule, facts: Result<PathFacts, PortError>, found: &mut Found) {
-        match self.approve_and_measure(rule, facts) {
-            Ok(Some((target, hold))) => {
-                found.targets.push(target);
-                found.holds.extend(hold);
-            }
-            // It vanished since it was located, as caches can.
-            Ok(None) => {}
-            Err(hold) => {
-                found.holds.push(hold);
-                found.left_out = true;
-            }
-        }
-    }
-
-    /// The target comes with a hold when what is inside it forbids removing it.
-    fn approve_and_measure(
-        &self,
-        rule: &Rule,
-        facts: Result<PathFacts, PortError>,
-    ) -> Result<Option<(Target, Option<Hold>)>, Hold> {
-        let facts = match facts {
-            Ok(facts) => facts,
-            Err(PortError::NotFound) => return Ok(None),
-            Err(error) => return Err(Hold::Unreadable(error)),
-        };
-        let path = guard::approve(facts, self.policy).map_err(Hold::Refused)?;
-        if let Some(other) = self.overlapping_rule(rule, path.as_path()) {
-            return Err(Hold::Overlaps(other));
-        }
-        let found = match measure(rule, &path, &self.read) {
-            // It vanished after its facts were read.
-            Err(PortError::NotFound) => return Ok(None),
-            found => found.map_err(Hold::Unreadable)?,
-        };
-        let hold = content_hold(rule, &found);
-        let target = Target {
-            path,
-            usage: found.usage,
-            unreadable: found.unreadable,
-        };
-        Ok(Some((target, hold)))
     }
 
     /// The first other rule with a path that is this folder, a part of it or a folder around

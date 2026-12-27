@@ -385,6 +385,32 @@ fn holds_a_path_the_guard_refuses_and_does_not_measure_it() {
     assert!(fakes.measured().is_empty());
 }
 
+// The meter may work on several at the same time, so it is told of all of them at once.
+#[test]
+fn begins_to_measure_every_folder_it_will_ask_about_and_no_other() {
+    let rules = [
+        trash_rule("a"),
+        trash_rule("refused"),
+        trash_rule("b"),
+        uv_rule(),
+        uv_unused_rule(),
+    ];
+    let mut fakes = Fakes::new();
+    passes_its_precheck(&mut fakes);
+    fakes.finds(&rules[0], &[cache("a1"), cache("a2")]);
+    fakes.finds(&rules[1], &[PathBuf::from("/Users/u/SourceCode")]);
+    fakes.finds(&rules[2], &[cache("b")]);
+    fakes.finds(&rules[3], &[cache("uv")]);
+    fakes.answers_running(&rules[4], Ok(false));
+
+    let (survey, _) = run(&fakes, &rules);
+
+    assert_eq!(survey.items.len(), 5);
+    let measured = ["a1", "a2", "b", "uv"].map(cache);
+    assert_eq!(fakes.begun(), std::slice::from_ref(&measured));
+    assert_eq!(fakes.measured(), measured);
+}
+
 #[test]
 fn holds_a_path_whose_facts_or_size_cannot_be_read() {
     let denied = Some(Hold::Unreadable(PortError::Denied));
