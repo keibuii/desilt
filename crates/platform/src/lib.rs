@@ -174,8 +174,9 @@ impl MacPlatform {
     /// user has confirmed. Opens the log, which is made when it is missing.
     ///
     /// Refused when run as root. A debug build also refuses the home of the account and every
-    /// folder in it or around it, so that no run during development can remove anything of the
-    /// user's. Only what lies below the `target` folder that it runs from is taken all the same.
+    /// folder in it or around it, but for what lies below the `target` folder that it runs from.
+    /// That is all it looks at: every other home counts as made up, whatever is in it, such as
+    /// one on another volume.
     pub fn open_writers(&self) -> Result<Writers, PortError> {
         self.open_writers_as(effective_user(), &[])
     }
