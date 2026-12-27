@@ -4,7 +4,7 @@ Finds caches on your Mac, and build folders in your projects, tells you how much
 
 [Tiếng Việt](README.vi.md)
 
-> **Not released yet.** There is no package to install, only the source code. Each rule about caches was tried for real on a throwaway Mac of GitHub (macOS 26.7.3, Apple silicon), and `desilt explain <id>` shows the version that was tried. The rules for [build folders in projects](#build-folders-in-your-projects) are not there yet. Works on macOS only; Windows is planned.
+> **Not released yet.** There is no package to install, only the source code. Each rule about caches was tried for real on a throwaway Mac of GitHub (macOS 26.7.3, Apple silicon), and `desilt explain <id>` shows the version that was tried. The rules for [build folders in projects](#build-folders-in-your-projects) have not been tried yet. Works on macOS only; Windows is planned.
 
 ```
 $ desilt scan
@@ -131,8 +131,8 @@ Nothing is selected for you.     Next: desilt clean --projects ~/code
 
 A folder is listed when it has the name that a tool uses, with that tool's file beside it (`Cargo.toml`, `package.json`, `pom.xml` and so on). A Python environment needs no file beside it, but has to have `pyvenv.cfg` in it. It can be selected only when all four of these are true:
 
-1. **The tool made it, and nothing foreign is in it.** The folder has a sign of the tool inside (`node_modules` needs none, as the name is Node's own). In a `target` or a Python environment, everything at the first level has to be something that the tool is known to make. `node_modules` and `.next` are not checked entry by entry.
-2. **It can be made again.** Installed packages need a list right beside the folder: a lockfile, or `requirements.txt` for Python. For `node_modules`, what is inside also has to show that the tool of that lockfile installed it, except with Bun, which leaves no such sign. What a build made needs only the project's own file.
+1. **By its names, the tool made it, and nothing foreign is in it.** The folder has a sign of the tool inside (`node_modules` needs none, as the name is Node's own). In a `target` or a Python environment, everything at the first level has to have a name that the tool is known to use. Only names are looked at, so your own files under such a name, such as `target/doc` or `.venv/lib`, pass as the tool's. `node_modules` and `.next` are not checked entry by entry.
+2. **There is something to make it again from.** Installed packages need a list right beside the folder: a lockfile, or `requirements.txt` for Python. `desilt` only sees that the file is there. It does not read it, so an empty or outdated one passes. For `node_modules`, what is inside also has to show that the tool of that lockfile installed it, except with Bun, which leaves no such sign. What a build made needs only the project's own file.
 3. **Git sees nothing in it.** Nothing in it is committed or staged, and nothing in it is new without being ignored. When Git cannot answer, the folder is held. A project that does not use Git passes, and its line says `not in Git`.
 4. **It is not in use.** No program runs from the folder or was started with its path, and no tool of its kind, such as `cargo` or `node`, is working in the project. A terminal that is open there does not count.
 
@@ -147,8 +147,8 @@ No code of your projects is run. The only program that is asked about them is Gi
 | Cargo build folder | `cargo-target` | `target` | The next build takes much longer. Programs you built are in it too |
 | Maven build folder | `maven-target` | `target` | The next build takes longer. The reports of earlier test runs do not come back |
 | Next.js build folder | `next-build` | `.next` | The application has to be built again. Pages and data that it stored while it ran do not come back as they were |
-| Installed packages | `node-modules` | `node_modules` | Packages have to be installed again. Changes made by hand in a package, and packages that were linked or not saved, are gone. Code that a tool generated into a package does not come back by itself |
-| Python environment | `python-venv` | `.venv`, `venv` | Packages have to be installed again. Packages added by hand that no file lists are gone |
+| Installed packages | `node-modules` | `node_modules` | Packages have to be installed again. Changes made by hand in a package, and packages that were linked or not saved, are gone. Code that a tool generated into a package does not come back by itself. A package that is gone from its server, or needs a login, may not install again |
+| Python environment | `python-venv` | `.venv`, `venv` | Packages have to be installed again. Packages added by hand that no file lists are gone. A package that is gone from its server, or needs a login, may not install again. A `requirements.txt` may name no versions, so other ones may be installed. The new environment may use another version of Python |
 | sbt build folder | `sbt-target` | `target` | The next build takes longer. The reports of earlier test runs and the history of typed commands do not come back |
 
 What it cannot do with build folders:

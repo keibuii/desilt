@@ -137,23 +137,34 @@ sequenceDiagram
     R-->>S: các thư mục mang tên và file ở cạnh của một luật
     loop từng thư mục: inspect
         S->>G: approve_build_folder(facts, policy)
-        S->>R: meter.measure
-        S->>E: judge: dấu, mục lạ, cách tạo lại
-        E->>R: projects.entries
+        alt được duyệt
+            S->>R: meter.measure
+            S->>E: judge: dấu, mục lạ, cách tạo lại
+            E->>R: projects.entries
+        else bị từ chối
+            S->>E: rule_about: luật nào, để hiện
+        end
+    end
+    loop từng thư mục chưa bị giữ
+        S->>R: git.repository_of
     end
     S->>E: git_hold, một lần cho mỗi repo
     E->>R: git.sees_any
-    S->>E: use_hold, project_hold
-    E->>R: apps.any_running_from, any_working_in
+    S->>E: use_hold, gộp mọi thư mục
+    E->>R: apps.any_running_from
+    loop từng thư mục chưa bị giữ
+        S->>E: project_hold
+        E->>R: apps.any_working_in
+    end
     S-->>C: ProjectSurvey
     C->>C: render::projects
 ```
 
-Thư mục đã có lý do giữ lại thì không bị hỏi thêm, nhưng vẫn được đo để hiện dung lượng. Hỏi Git hay hỏi chương trình đang chạy được gộp nhiều thư mục một lần. Câu trả lời gộp không sạch thì hỏi lại từng thư mục, để chỉ giữ đúng thư mục có lỗi.
+Thư mục đã có lý do giữ lại thì không bị hỏi thêm. Thư mục bị chốt chặn từ chối thì không được đo. Thư mục qua được chốt chặn thì được đo để hiện dung lượng, kể cả khi bị giữ vì lý do khác. `git.sees_any` được hỏi một lần cho mọi thư mục trong cùng repo, và `any_running_from` một lần cho mọi thư mục. Câu trả lời gộp không sạch thì hỏi lại từng thư mục, để chỉ giữ đúng thư mục có lỗi. `any_working_in` thì hỏi riêng cho từng thư mục.
 
 ## Xoá một thư mục build: `clean --projects`
 
-Phần trước câu hỏi giống `clean` ở trên, khác ba điểm: khảo sát bằng `projects::survey`, không mục nào được chọn sẵn, và kế hoạch lập bằng `plan::build_for_projects` theo từng thư mục. Quyền ghi lấy bằng `platform.open_project_writers`. Trong `clean::execute`, mỗi thư mục đi qua các bước sau.
+Phần trước câu hỏi giống `clean` ở trên, khác bốn điểm: khảo sát bằng `projects::survey`, không mục nào được chọn sẵn, `--only` không kèm `--yes` hay `--dry-run` vẫn để người dùng chọn (trong các thư mục của luật được nêu), và kế hoạch lập bằng `plan::build_for_projects` theo từng thư mục. Quyền ghi lấy bằng `platform.open_project_writers`. Trong `clean::execute`, mỗi thư mục đi qua các bước sau.
 
 ```mermaid
 sequenceDiagram

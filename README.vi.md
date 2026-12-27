@@ -4,7 +4,7 @@ Tìm cache trên máy Mac, và thư mục build trong dự án của bạn, cho 
 
 [English](README.md)
 
-> **Chưa phát hành.** Chưa có gói cài sẵn, chỉ có mã nguồn. Từng luật cho cache đã được thử xoá thật trên máy Mac dùng một lần của GitHub (macOS 26.7.3, chip Apple), và `desilt explain <id>` cho biết phiên bản đã thử. Các luật cho [thư mục build trong dự án](#thư-mục-build-trong-dự-án) thì chưa. Hiện chỉ có bản cho macOS, Windows sẽ làm sau.
+> **Chưa phát hành.** Chưa có gói cài sẵn, chỉ có mã nguồn. Từng luật cho cache đã được thử xoá thật trên máy Mac dùng một lần của GitHub (macOS 26.7.3, chip Apple), và `desilt explain <id>` cho biết phiên bản đã thử. Các luật cho [thư mục build trong dự án](#thư-mục-build-trong-dự-án) thì chưa được thử. Hiện chỉ có bản cho macOS, Windows sẽ làm sau.
 
 ```
 $ desilt scan
@@ -131,8 +131,8 @@ Nothing is selected for you.     Next: desilt clean --projects ~/code
 
 Một thư mục được liệt kê khi nó mang tên mà công cụ dùng, và có file của công cụ đó ở cạnh (`Cargo.toml`, `package.json`, `pom.xml`, v.v.). Môi trường Python không cần file nào ở cạnh, nhưng bên trong phải có `pyvenv.cfg`. Nó chỉ chọn được khi đúng cả bốn điều sau:
 
-1. **Do công cụ tạo ra, và không có gì lạ bên trong.** Trong thư mục có dấu của công cụ (`node_modules` không cần, vì tên này do Node đặt ra). Với `target` và môi trường Python, mọi thứ ở tầng đầu phải là thứ mà công cụ được biết là tạo ra. `node_modules` và `.next` không bị xét từng mục.
-2. **Tạo lại được.** Gói đã cài cần có danh sách ở ngay cạnh thư mục: một lockfile, hoặc `requirements.txt` với Python. Với `node_modules`, bên trong còn phải cho thấy chính công cụ của lockfile đó đã cài, trừ Bun vì nó không để lại dấu như vậy. Thứ do build tạo ra thì chỉ cần file của dự án.
+1. **Xét theo tên thì do công cụ tạo ra, và không có gì lạ bên trong.** Trong thư mục có dấu của công cụ (`node_modules` không cần, vì tên này do Node đặt ra). Với `target` và môi trường Python, mọi thứ ở tầng đầu phải mang tên mà công cụ được biết là dùng. Chỉ tên được xét, nên file của chính bạn nằm dưới một tên như vậy, ví dụ `target/doc` hay `.venv/lib`, được coi là của công cụ. `node_modules` và `.next` không bị xét từng mục.
+2. **Có thứ để tạo lại nó.** Gói đã cài cần có danh sách ở ngay cạnh thư mục: một lockfile, hoặc `requirements.txt` với Python. `desilt` chỉ thấy là file đó có ở đấy. Nó không đọc file, nên file rỗng hay đã cũ vẫn qua. Với `node_modules`, bên trong còn phải cho thấy chính công cụ của lockfile đó đã cài, trừ Bun vì nó không để lại dấu như vậy. Thứ do build tạo ra thì chỉ cần file của dự án.
 3. **Git không thấy gì trong đó.** Không có gì trong đó đã commit hay đã stage, và không có gì mới mà lại không bị bỏ qua. Git không trả lời được thì thư mục bị giữ lại. Dự án không dùng Git thì qua, và dòng của nó ghi `not in Git`.
 4. **Không đang được dùng.** Không chương trình nào chạy từ trong thư mục hay được gọi kèm đường dẫn của nó, và không công cụ cùng loại, như `cargo` hay `node`, đang làm việc trong dự án. Terminal đang mở ở đó thì không tính.
 
@@ -147,8 +147,8 @@ Không có code nào trong dự án của bạn được chạy. Chương trình
 | Thư mục build của Cargo | `cargo-target` | `target` | Lần build sau lâu hơn nhiều. Chương trình bạn đã build cũng nằm trong đó |
 | Thư mục build của Maven | `maven-target` | `target` | Lần build sau lâu hơn. Báo cáo của các lần chạy test trước không quay lại |
 | Thư mục build của Next.js | `next-build` | `.next` | Phải build lại ứng dụng. Trang và dữ liệu mà nó tự lưu trong lúc chạy không quay lại như cũ |
-| Gói đã cài của dự án | `node-modules` | `node_modules` | Phải cài lại các gói. Chỗ bạn sửa tay trong gói, và gói được nối vào hoặc cài mà không ghi lại, sẽ mất. Code mà một công cụ sinh thêm vào trong gói không tự quay lại |
-| Môi trường Python | `python-venv` | `.venv`, `venv` | Phải cài lại các gói. Gói bạn tự cài thêm mà không file nào ghi lại sẽ mất |
+| Gói đã cài của dự án | `node-modules` | `node_modules` | Phải cài lại các gói. Chỗ bạn sửa tay trong gói, và gói được nối vào hoặc cài mà không ghi lại, sẽ mất. Code mà một công cụ sinh thêm vào trong gói không tự quay lại. Gói đã bị gỡ khỏi máy chủ, hoặc cần đăng nhập, có thể không cài lại được |
+| Môi trường Python | `python-venv` | `.venv`, `venv` | Phải cài lại các gói. Gói bạn tự cài thêm mà không file nào ghi lại sẽ mất. Gói đã bị gỡ khỏi máy chủ, hoặc cần đăng nhập, có thể không cài lại được. `requirements.txt` có thể không ghi phiên bản, nên bản cài có thể khác. Môi trường mới có thể dùng phiên bản Python khác |
 | Thư mục build của sbt | `sbt-target` | `target` | Lần build sau lâu hơn. Báo cáo của các lần chạy test trước và lịch sử gõ lệnh không quay lại |
 
 Với thư mục build, những điều chưa làm được:

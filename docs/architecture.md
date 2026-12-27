@@ -67,9 +67,9 @@ desilt/
 
 Ba gói Rust là `desilt-core`, `desilt-platform` và `desilt`. Phần `cli` mang tên `desilt` để `cargo install` cài đúng chương trình.
 
-## Ba bảo đảm do trình biên dịch giữ
-
 Luật trong `rules/projects` không nói tìm ở đâu. Nó nói một thư mục tên gì, cần file nào ở cạnh, dấu gì ở trong, tên nào quen thuộc ở tầng đầu, và những cách tạo lại. Mỗi cách tạo lại có `source` và `verified` riêng.
+
+## Ba bảo đảm do trình biên dịch giữ
 
 Các bảo đảm này không dựa vào việc người viết code có nhớ hay không. Tôi đã dựng một khung thử: vi phạm từng điều dưới đây đều bị báo lỗi biên dịch.
 
