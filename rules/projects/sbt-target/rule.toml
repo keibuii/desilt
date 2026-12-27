@@ -30,4 +30,4 @@ cost = "The next build takes longer. The reports of earlier test runs and the hi
 [[again]]
 command = "sbt compile"
 source = "https://www.scala-sbt.org/1.x/docs/Running.html"
-verified = "pending"
+verified = "sbt 1.13.2, macOS 26.7.3, 2026-12-27"

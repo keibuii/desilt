@@ -103,7 +103,11 @@ fn try_it(recipe: &mut Recipe) {
 /// are therefore unlocked as shipped. Each is a rule and what its `rule.toml` says of the way: its
 /// `file`, `folder` and `mark`, empty where it has none. Whoever unlocks a way, or locks one again,
 /// has to say so here as well.
-const UNLOCKED: &[[&str; 4]] = &[["cargo-target", "", "", ""], ["maven-target", "", "", ""]];
+const UNLOCKED: &[[&str; 4]] = &[
+    ["cargo-target", "", "", ""],
+    ["maven-target", "", "", ""],
+    ["sbt-target", "", "", ""],
+];
 
 /// `recipe` as [`UNLOCKED`] names it.
 fn way<'r>(rule: &'r ProjectRule, recipe: &'r Recipe) -> [String; 4] {
