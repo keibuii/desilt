@@ -31,3 +31,6 @@ must_stay = [
     "code/new-ledger/target/out/jvm/scala-3.7.4/ledger/classes/Main.class",
     "code/darts/target/score.txt",
 ]
+
+[commands]
+ledger = "sbt compile"

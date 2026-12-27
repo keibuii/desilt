@@ -30,3 +30,6 @@ must_stay = [
     "code/measured/target/samples/x",
     "code/archery/target/score.txt",
 ]
+
+[commands]
+engine = "cargo build"

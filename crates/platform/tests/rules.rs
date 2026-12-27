@@ -45,6 +45,8 @@ mod tests {
         pub(super) must_go: Vec<String>,
         pub(super) must_stay: Vec<String>,
         pub(super) reports: Option<String>,
+        /// Only for a rule about projects: what makes the build folders of each project again.
+        pub(super) commands: BTreeMap<String, String>,
     }
 
     impl Fixture {
@@ -79,6 +81,7 @@ mod tests {
         let fixture = parse_fixture(name, &read("fixture.toml"));
         let asks = matches!(rule.location, Location::Ask { .. });
         assert_eq!(fixture.reports.is_some(), asks, "{name}: `reports`");
+        assert!(fixture.commands.is_empty(), "{name}: `commands`");
         (rule, fixture)
     }
 
@@ -94,11 +97,13 @@ mod tests {
         };
         let (must_go, must_stay) = (paths("must_go"), paths("must_stay"));
         let reports = table.remove("reports");
+        let commands = table.remove("commands").map(|commands| commands.try_into());
         assert!(table.is_empty(), "{name}: unknown keys {table:?}");
         Fixture {
             must_go,
             must_stay,
             reports: reports.map(|folder| folder.as_str().unwrap().to_owned()),
+            commands: commands.transpose().unwrap().unwrap_or_default(),
         }
     }
 

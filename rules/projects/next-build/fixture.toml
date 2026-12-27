@@ -26,3 +26,8 @@ must_stay = [
     "code/copied-site/.next/BUILD_ID",
     "code/postcards/.next/to-a-friend.txt",
 ]
+
+[commands]
+site = "next build"
+shop = "next build"
+blog = "next build"

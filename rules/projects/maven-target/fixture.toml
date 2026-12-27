@@ -25,3 +25,6 @@ must_stay = [
     "code/copied-service/target/classes/App.class",
     "code/fencing/target/score.txt",
 ]
+
+[commands]
+service = "mvn compile"

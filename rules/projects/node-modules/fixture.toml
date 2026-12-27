@@ -1,7 +1,8 @@
-# Paths below a made-up home, with one project for each way to install.
+# Paths below a made-up home, with one project for each way to install. In `half-moved-shop`
+# somebody tried Bun, but what is there is still of Yarn.
 #
-# What stays: `letters` and `copied-shop` have no `package.json`. `moved` and `moved-back` have
-# lockfiles, but of other tools than the one that installed what is there. The lockfile of
+# What stays: `letters` and `copied-shop` have no `package.json`. In the ones called `moved` the
+# lockfiles are of other tools than the one that installed what is there. The lockfile of
 # `npm-shop` does not speak for the package inside it.
 must_go = [
     "code/npm-shop/node_modules/.package-lock.json",
@@ -16,6 +17,8 @@ must_go = [
     "code/yarn-shop/node_modules/left-pad/index.js",
     "code/bun-shop/node_modules/left-pad/index.js",
     "code/old-bun-shop/node_modules/left-pad/index.js",
+    "code/half-moved-shop/node_modules/.yarn-integrity",
+    "code/half-moved-shop/node_modules/left-pad/index.js",
 ]
 must_stay = [
     "code/npm-shop/package.json",
@@ -35,16 +38,35 @@ must_stay = [
     "code/bun-shop/bun.lock",
     "code/old-bun-shop/package.json",
     "code/old-bun-shop/bun.lockb",
-    "code/moved/package.json",
-    "code/moved/package-lock.json",
-    "code/moved/npm-shrinkwrap.json",
-    "code/moved/pnpm-lock.yaml",
-    "code/moved/node_modules/.yarn-integrity",
-    "code/moved-back/package.json",
-    "code/moved-back/yarn.lock",
-    "code/moved-back/node_modules/.package-lock.json",
+    "code/half-moved-shop/package.json",
+    "code/half-moved-shop/yarn.lock",
+    "code/half-moved-shop/bun.lock",
+    "code/moved-from-yarn/package.json",
+    "code/moved-from-yarn/package-lock.json",
+    "code/moved-from-yarn/npm-shrinkwrap.json",
+    "code/moved-from-yarn/pnpm-lock.yaml",
+    "code/moved-from-yarn/node_modules/.yarn-integrity",
+    "code/moved-to-yarn/package.json",
+    "code/moved-to-yarn/yarn.lock",
+    "code/moved-to-yarn/node_modules/.package-lock.json",
+    "code/moved-to-bun/package.json",
+    "code/moved-to-bun/bun.lock",
+    "code/moved-to-bun/node_modules/.package-lock.json",
+    "code/moved-to-old-bun/package.json",
+    "code/moved-to-old-bun/bun.lockb",
+    "code/moved-to-old-bun/node_modules/.modules.yaml",
     "code/copied-shop/index.js",
     "code/copied-shop/package-lock.json",
     "code/copied-shop/node_modules/.package-lock.json",
     "code/letters/node_modules/to-a-friend.txt",
 ]
+
+[commands]
+npm-shop = "npm ci"
+npm-library = "npm ci"
+pnpm-shop = "pnpm install --frozen-lockfile"
+yarn-one-shop = "yarn install --frozen-lockfile"
+yarn-shop = "yarn install --immutable"
+bun-shop = "bun install --frozen-lockfile"
+old-bun-shop = "bun install --frozen-lockfile"
+half-moved-shop = "yarn install --frozen-lockfile"

@@ -2,8 +2,9 @@
 //!
 //! The paths of a fixture all lie in `code`, the folder that is searched. `must_go` is what is in
 //! the build folders that may be selected. `must_stay` is the rest, and what is beside a build
-//! folder is there too. No home is a Git repository: the questions for Git have tests of their
-//! own. As a rule that was never tried selects nothing, most tests take each as if it had been.
+//! folder is there too. `commands` is what makes the build folders of each project again. No home
+//! is a Git repository: the questions for Git have tests of their own. As a rule that was never
+//! tried selects nothing, most tests take each as if it had been.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -46,7 +47,7 @@ fn check_apart(cases: &[Case]) {
     let mut taken = BTreeMap::new();
     for (rule, fixture) in cases {
         for path in fixture.paths() {
-            let project = path.split('/').nth(1).unwrap();
+            let project = project(path);
             let first = taken.entry(project).or_insert(&rule.id);
             assert_eq!(*first, &rule.id, "two fixtures have a project {project}");
         }
@@ -70,16 +71,32 @@ fn read_case(name: &str) -> Case {
     for path in &fixture.must_go {
         assert!(split(&rule, path).is_some(), "{name}: {path}");
     }
+    let mut projects: Vec<&str> = fixture.must_go.iter().map(|path| project(path)).collect();
+    projects.sort_unstable();
+    projects.dedup();
+    assert!(
+        projects.iter().eq(fixture.commands.keys()),
+        "{name}: `commands`"
+    );
     (rule, fixture)
+}
+
+/// The project that a path of a fixture lies in.
+fn project(below: &str) -> &str {
+    below.split('/').nth(1).unwrap()
 }
 
 /// The shipped rules as if removing had been tried with every one of their recipes.
 fn tried() -> Vec<Case> {
     let mut cases = shipped();
     for recipe in cases.iter_mut().flat_map(|(rule, _)| &mut rule.again) {
-        recipe.evidence.verified = Verified::On("only in this test".to_owned());
+        try_it(recipe);
     }
     cases
+}
+
+fn try_it(recipe: &mut Recipe) {
+    recipe.evidence.verified = Verified::On("only in this test".to_owned());
 }
 
 /// The folder with a name of the rule that `below` lies in, and what comes after it.
@@ -164,15 +181,15 @@ impl Home {
         found.folders
     }
 
-    /// The folders that can be selected, from home on, each with the rule that takes it.
-    fn selectable(&self, rules: &[ProjectRule]) -> Vec<(String, PathBuf)> {
+    fn selectable(&self, rules: &[ProjectRule]) -> Vec<Offer> {
         let found = self.surveyed(rules).into_iter();
         let free = found.filter(|folder| folder.hold.is_none());
-        let named = free.map(|folder| {
-            let below = folder.path.strip_prefix(&self.path).unwrap();
-            (folder.rule.id.0, below.to_owned())
+        let offers = free.map(|folder| Offer {
+            rule: folder.rule.id.0,
+            folder: folder.path.strip_prefix(&self.path).unwrap().to_owned(),
+            command: folder.recipe.unwrap().command,
         });
-        named.collect()
+        offers.collect()
     }
 
     fn offers(&self, rule: &ProjectRule) -> usize {
@@ -180,31 +197,50 @@ impl Home {
     }
 }
 
-/// Whether exactly what must go lies in folders that can be selected by the rule it belongs to.
+/// A folder that can be selected.
+#[derive(Debug, PartialEq)]
+struct Offer {
+    /// The one that takes it.
+    rule: String,
+    /// From home on.
+    folder: PathBuf,
+    command: String,
+}
+
+impl Offer {
+    fn holds(&self, below: &str) -> bool {
+        Path::new(below).starts_with(&self.folder)
+    }
+
+    /// What the fixture says makes it again.
+    fn expected<'f>(&self, fixture: &'f Fixture) -> Option<&'f String> {
+        let project = project(self.folder.to_str().unwrap());
+        fixture.commands.get(project)
+    }
+}
+
+/// Whether exactly what must go lies in folders that can be selected by the rule it belongs to,
+/// and is made again by the right command.
 fn check_exactly(cases: &[Case]) {
     let rules: Vec<ProjectRule> = cases.iter().map(|(rule, _)| rule.clone()).collect();
-    let selectable = Home::of(cases).selectable(&rules);
+    let offers = Home::of(cases).selectable(&rules);
     for (rule, fixture) in cases {
         let id = &rule.id.0;
-        let holds = |below: &str, by: &str| {
-            let mut folders = selectable.iter();
-            folders
-                .any(|(taker, folder)| taker.contains(by) && Path::new(below).starts_with(folder))
-        };
         for below in &fixture.must_go {
-            assert!(holds(below, id), "{id} leaves {below}");
+            let offer = offers.iter().find(|offer| offer.holds(below));
+            let offer = offer.unwrap_or_else(|| panic!("{id} leaves {below}"));
+            assert_eq!(&offer.rule, id, "{below}");
+            assert_eq!(Some(&offer.command), offer.expected(fixture), "{below}");
         }
         for below in &fixture.must_stay {
-            assert!(!holds(below, ""), "{id}: {below} would go");
+            let offer = offers.iter().find(|offer| offer.holds(below));
+            assert_eq!(offer, None, "{id}: {below} would go");
         }
     }
     // A folder that no `must_go` speaks for is one nobody meant.
     let must_go: Vec<&String> = cases.iter().flat_map(|(_, one)| &one.must_go).collect();
-    for (id, folder) in &selectable {
-        let is_meant = must_go
-            .iter()
-            .any(|below| Path::new(below).starts_with(folder));
-        assert!(is_meant, "{id}: {folder:?}");
+    for offer in &offers {
+        assert!(must_go.iter().any(|below| offer.holds(below)), "{offer:?}");
     }
 }
 
@@ -237,30 +273,35 @@ fn nothing_can_be_selected_with_the_rules_as_they_are_shipped() {
     }
 }
 
-/// The rule with this as the only way to make the folder again.
-fn only_by(rule: &ProjectRule, recipe: &Recipe) -> ProjectRule {
-    ProjectRule {
-        again: vec![recipe.clone()],
-        ..rule.clone()
-    }
+/// The rule as if removing had been tried with this one of its recipes and no other.
+fn with_one_tried(rule: &ProjectRule, at: usize) -> ProjectRule {
+    let mut rule = rule.clone();
+    try_it(&mut rule.again[at]);
+    rule
 }
 
+/// A recipe that was tried opens the folders that it makes, and none that another one makes. For
+/// each it needs its file and its mark.
 #[test]
-fn every_recipe_is_met_by_a_fixture_and_needs_its_file_and_its_mark() {
-    for case in tried() {
-        let (rule, _) = &case;
+fn every_recipe_is_met_by_a_fixture_and_speaks_only_for_what_it_makes() {
+    for case in shipped() {
+        let (rule, fixture) = &case;
         let home = Home::of(slice::from_ref(&case));
-        for recipe in &rule.again {
-            let alone = only_by(rule, recipe);
+        for (at, recipe) in rule.again.iter().enumerate() {
+            let tried = with_one_tried(rule, at);
             let about = format!("{}: {recipe:?}", rule.id.0);
-            assert_ne!(home.offers(&alone), 0, "{about}");
+            let offers = home.selectable(slice::from_ref(&tried));
+            assert!(!offers.is_empty(), "{about}");
+            for offer in &offers {
+                assert_eq!(offer.expected(fixture), Some(&recipe.command), "{about}");
+            }
             if let Some(file) = &recipe.file {
                 let is_file = |below: &str| beside(&case, below).contains(&file.as_str());
-                assert_eq!(Home::without(&case, is_file).offers(&alone), 0, "{about}");
+                assert_eq!(Home::without(&case, is_file).offers(&tried), 0, "{about}");
             }
             if let Some(mark) = &recipe.mark {
                 let is_mark = |below: &str| inside(rule, below) == Some(mark);
-                assert_eq!(Home::without(&case, is_mark).offers(&alone), 0, "{about}");
+                assert_eq!(Home::without(&case, is_mark).offers(&tried), 0, "{about}");
             }
         }
     }

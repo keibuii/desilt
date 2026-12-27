@@ -42,3 +42,10 @@ must_stay = [
     "code/meeting/requirements.txt",
     "code/meeting/venv/agenda.txt",
 ]
+
+[commands]
+uv-app = "uv sync"
+pip-app = "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"
+old-pip-app = "python3 -m venv venv && venv/bin/pip install -r requirements.txt"
+poetry-app = "poetry install"
+pipenv-app = "pipenv sync"
