@@ -7,6 +7,9 @@
 
 #[cfg(test)]
 mod common;
+#[cfg(test)]
+#[path = "common/model.rs"]
+mod model;
 
 #[cfg(test)]
 mod tests {
@@ -27,6 +30,7 @@ mod tests {
     use desilt_platform::MacPlatform;
 
     use crate::common::{Fake, Idle, npm_rule};
+    use crate::model::Model;
 
     /// Set only for the helper: the temporary folder that holds the made-up home.
     const ROOT: &str = "DC_TERMINAL_TEST";
@@ -37,6 +41,9 @@ mod tests {
     const QUESTION: &str = "Clean these now";
     const CANCELLED: &str = "Cancelled. Nothing was changed.";
     const PATIENCE: Duration = Duration::from_secs(20);
+    /// Rows and columns that are taken for a terminal which reports 0 x 0, as the one of these
+    /// tests does when it is not told a size.
+    const USUAL: [usize; 2] = [24, 80];
 
     fn wait_until(mut done: impl FnMut() -> bool) -> bool {
         let start = Instant::now();
@@ -108,9 +115,15 @@ mod tests {
         clippy::disallowed_methods,
         reason = "runs the test program on a terminal"
     )]
-    fn on_a_terminal(root: &Path) -> Child {
+    fn on_a_terminal(root: &Path, size: [usize; 2]) -> Child {
+        let [rows, columns] = size;
+        let set_size = match size {
+            USUAL => String::new(),
+            _ => format!("/bin/stty rows {rows} columns {columns} && "),
+        };
         Command::new("/usr/bin/script")
-            .args(["-q", "/dev/null"])
+            .args(["-q", "/dev/null", "/bin/sh", "-c"])
+            .arg(format!("{set_size}exec \"$0\" \"$@\""))
             .arg(env::current_exe().unwrap())
             .args(["--exact", "tests::terminal_helper", "--nocapture"])
             .env_clear()
@@ -142,10 +155,14 @@ mod tests {
         }
 
         fn start_with(fake: Fake, arguments: &[&str]) -> Session {
+            Session::start_on(USUAL, fake, arguments)
+        }
+
+        fn start_on(size: [usize; 2], fake: Fake, arguments: &[&str]) -> Session {
             fake.file(CRATE, 100_000);
             let root = fake.home.parent().unwrap().to_owned();
             fs::write(root.join(MARK), arguments.join("\n")).unwrap();
-            let mut child = on_a_terminal(&root);
+            let mut child = on_a_terminal(&root, size);
             let keys = child.stdin.take().unwrap();
             let screen = follow(child.stdout.take().unwrap());
             let session = Session {
@@ -441,12 +458,18 @@ mod tests {
         at_the_list_of(fake)
     }
 
-    /// A session that has reached the list of the build folders in `~/code`.
-    fn at_the_list_of(fake: Fake) -> Session {
+    /// A session that looks for the build folders in `~/code`.
+    fn searching(fake: Fake, size: [usize; 2]) -> Session {
         let code = fake.home.join("code");
         let arguments = ["--projects", code.to_str().unwrap()];
-        let session = Session::start_with(fake, &arguments);
+        let session = Session::start_on(size, fake, &arguments);
         session.go();
+        session
+    }
+
+    /// A session that has reached the list of the build folders in `~/code`.
+    fn at_the_list_of(fake: Fake) -> Session {
+        let session = searching(fake, USUAL);
         session.shows(LIST);
         session.shows("Esc cancels");
         session
@@ -504,74 +527,151 @@ mod tests {
         }
     }
 
-    /// The rows of a terminal with 80 columns after everything in `screen` was written to it.
-    /// Knows only what the list uses.
-    fn rows(screen: &str) -> Vec<String> {
-        let mut rows = vec![String::new()];
-        let mut row = 0;
-        let mut parts = screen.split("\x1b[");
-        write(&mut rows, &mut row, parts.next().unwrap_or_default());
-        for part in parts {
-            let end = part.find(|c: char| c.is_ascii_alphabetic()).unwrap();
-            let count = part[..end].parse().unwrap_or(1);
-            match &part[end..=end] {
-                "A" => row = row.saturating_sub(count),
-                "B" => row += count,
-                "K" => rows[row].clear(),
-                _ => {}
-            }
-            write(&mut rows, &mut row, &part[end + 1..]);
-        }
-        rows
+    /// A list of build folders on a terminal, and how many of them should be on a page.
+    struct Case<'a> {
+        size: [usize; 2],
+        parent: &'a str,
+        count: usize,
+        page: usize,
     }
 
-    /// Every text of the list starts in the first column or goes on where the last one ended.
-    fn write(rows: &mut Vec<String>, row: &mut usize, text: &str) {
-        for c in text.chars().filter(|&c| c != '\r') {
-            let is_full = rows
-                .get(*row)
-                .is_some_and(|text| text.chars().count() == 80);
-            if c == '\n' || is_full {
-                *row += 1;
-            }
-            rows.resize(rows.len().max(*row + 1), String::new());
-            if c != '\n' {
-                rows[*row].push(c);
-            }
-        }
-    }
-
-    // What the list does not count as a line stays above it, with an old mark.
-    #[test]
-    fn a_list_with_long_paths_leaves_no_old_lines() {
-        // The second does not fit on one page.
-        for projects in [2, 30] {
+    impl Case<'_> {
+        /// A session that looks for the projects 0, 1 and so on.
+        fn start(&self) -> Session {
             let fake = Fake::new();
-            for number in 10..10 + projects {
-                let project = format!("code/{}/project-{number}", "a-long-name".repeat(5));
+            for number in 0..self.count {
+                let project = format!("code/{}/project-{number:02}", self.parent);
                 fake.file(&format!("{project}/Cargo.toml"), 1);
                 fake.file(&format!("{project}/target/CACHEDIR.TAG"), 1);
             }
-            let mut session = at_the_list_of(fake);
+            searching(fake, self.size)
+        }
 
-            session.types("\x1b[B \x1b[A \x1b[B");
-            thread::sleep(Duration::from_millis(500));
-            let list = rows(&session.screen());
-            session.types("\r");
-            session.shows(QUESTION);
-            let after = rows(&session.screen());
-
-            let count = |rows: &[String], part: &str| {
-                let found = rows.iter().filter(|row| row.contains(part));
-                found.count()
+        /// The page that the cursor is on.
+        fn entries(&self, cursor: usize, chosen: &[usize]) -> Vec<String> {
+            let first = cursor / self.page * self.page;
+            let entry = |number| {
+                let cursor = [' ', '>'][usize::from(number == cursor)];
+                let mark = [' ', 'x'][usize::from(chosen.contains(&number))];
+                let folder = format!("{}/project-{number:02}/target", self.parent);
+                format!("{cursor} [{mark}] {folder}, at least 4 KB, last changed today")
             };
-            assert_eq!(count(&list, LIST), 1, "{list:#?}");
-            assert_eq!(count(&list, "[x]"), 2, "{list:#?}");
-            assert_eq!(count(&list, "> ["), 1, "{list:#?}");
-            assert_eq!(count(&after, LIST), 0, "{after:#?}");
-            assert_eq!(count(&after, "[x]"), 0, "{after:#?}");
-            session.types("\r");
-            session.was_cancelled();
+            let end = self.count.min(first + self.page);
+            (first..end).map(entry).collect()
+        }
+
+        /// Waits until this page is on the screen, whole, and nothing of a list above it.
+        #[track_caller]
+        fn shows(&self, session: &Session, cursor: usize, chosen: &[usize]) {
+            let expected = self.entries(cursor, chosen);
+            let model = || Model::of(&session.screen(), self.size);
+            let is_right = |model: &Model| {
+                let entries = model.entries(LIST);
+                // Each project stands once in the list that was printed before.
+                let is_once = |number| model.count(&format!("project-{number:02}/target")) <= 2;
+                entries.as_ref() == Some(&expected) && (0..self.count).all(is_once)
+            };
+            let seen = wait_until(|| is_right(&model()));
+            assert!(seen, "{expected:#?} was not shown:\n{:#?}", model().rows);
+            // As in `Session::shows`.
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    // What scrolls out of the screen, or is not counted, stays there with an old mark. And
+    // nobody should choose what cannot be seen.
+    fn a_choice_is_seen(case: &Case<'_>) {
+        let mut session = case.start();
+        let next_page = if case.count > case.page { case.page } else { 0 };
+        case.shows(&session, 0, &[]);
+        for (key, cursor, chosen) in [
+            (" ", 0, &[0][..]),
+            ("\x1b[B", 1, &[0]),
+            (" ", 1, &[0, 1]),
+            ("\x1b[A", 0, &[0, 1]),
+            ("\x1b[C", next_page, &[0, 1]),
+            ("\x1b[D", 0, &[0, 1]),
+        ] {
+            session.types(key);
+            case.shows(&session, cursor, chosen);
+        }
+
+        session.types("\r");
+        session.shows(QUESTION);
+
+        let screen = session.screen();
+        let model = Model::of(&screen, case.size);
+        assert_eq!([LIST, "[x]"].map(|part| model.count(part)), [0, 0]);
+        let screen = without_codes(&screen);
+        let (_, plan) = screen.split_once("Will delete for good").unwrap();
+        for number in 0..case.count {
+            let is_planned = plan.contains(&format!("project-{number:02}/target\r\n"));
+            assert_eq!(is_planned, number < 2, "{number}:\n{plan}");
+        }
+        session.types("\r");
+        session.was_cancelled();
+    }
+
+    #[test]
+    fn long_paths_stay_on_the_screen_with_their_marks() {
+        for (count, page) in [(2, 2), (12, 10), (30, 10)] {
+            a_choice_is_seen(&Case {
+                size: USUAL,
+                parent: &"a-long-name".repeat(5),
+                count,
+                page,
+            });
+        }
+    }
+
+    #[test]
+    fn short_paths_on_several_pages_stay_on_the_screen_with_their_marks() {
+        for (count, page) in [(22, 22), (23, 21), (50, 21)] {
+            a_choice_is_seen(&Case {
+                size: USUAL,
+                parent: "app",
+                count,
+                page,
+            });
+        }
+    }
+
+    // On the last one a single entry fills the screen.
+    #[test]
+    fn a_list_fits_terminals_of_other_sizes() {
+        for (size, page) in [([50, 80], 23), ([40, 100], 19), ([10, 40], 1)] {
+            a_choice_is_seen(&Case {
+                size,
+                parent: &"a-long-name".repeat(5),
+                count: 30,
+                page,
+            });
+        }
+    }
+
+    // An entry would be chosen unseen. With one or two rows the list even panics.
+    #[test]
+    fn a_terminal_too_small_for_an_entry_chooses_nothing() {
+        for size in [[1, 80], [2, 80], [9, 40], [24, 1]] {
+            let case = Case {
+                size,
+                parent: &"a-long-name".repeat(5),
+                count: 2,
+                page: 1,
+            };
+            let mut session = case.start();
+
+            let result = session.ends();
+
+            assert!(result.contains("Prompt("), "{size:?}: {result}");
+            assert!(result.contains("the terminal is too small"), "{result}");
+            let kept = ["00", "01"].map(|number| {
+                let project = format!("code/{}/project-{number}", case.parent);
+                let built = session.fake.home.join(project).join("target/CACHEDIR.TAG");
+                built.exists()
+            });
+            assert_eq!(kept, [true, true]);
+            assert!(!session.fake.home.join("Library/Logs").exists());
         }
     }
 }

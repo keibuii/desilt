@@ -36,12 +36,15 @@ impl Prompt for Terminal {
         let term = Term::stdout();
         let (rows, columns) = term.size();
         let sheet = Sheet::new(entries, rows.into(), columns.into());
+        let sheet = sheet.ok_or_else(|| {
+            io::Error::other("the terminal is too small for the list; make the window larger")
+        })?;
         let checked = entries.iter().map(|entry| entry.checked);
         let list = MultiSelect::new()
             .with_prompt(sheet.prompt)
             .items_checked(sheet.labels.iter().zip(checked))
-            // It takes off two rows, which are counted already.
-            .max_length(sheet.per_page + 2)
+            // Exactly these: the two rows that paging takes off are added by this method.
+            .max_length(sheet.per_page)
             .report(false);
         discard_typed_input()?;
         let answer = {
@@ -71,11 +74,12 @@ impl Prompt for Terminal {
 ///
 /// The list takes away its old lines before it draws itself again. It counts the line breaks
 /// in them, but hardly ever those that the terminal makes in a line that is too long. An old
-/// line would then stay on the screen, with a mark that is no longer true.
+/// line would then stay on the screen, with a mark that is no longer true. The same happens
+/// to what scrolls out of the screen, so a page is never higher than that.
 struct Sheet {
     prompt: String,
     labels: Vec<String>,
-    /// How many labels fit on the terminal at once.
+    /// How many labels fit on the terminal at once, below the prompt and above the cursor.
     per_page: usize,
 }
 
@@ -85,29 +89,35 @@ impl Sheet {
     /// What stands behind the prompt.
     const COLON: usize = 1;
     const COLON_AND_PAGE: usize = ": [Page 100/100] ".len();
+    /// Leaves room for text next to each of these.
+    const NARROWEST: usize = 20;
 
-    fn new(entries: &[Entry], rows: usize, columns: usize) -> Sheet {
+    /// `None` when not even one label fits: it would be chosen unseen. That is so on every
+    /// terminal with less than three rows, on which the list panics.
+    fn new(entries: &[Entry], rows: usize, columns: usize) -> Option<Sheet> {
+        if columns < Sheet::NARROWEST {
+            return None;
+        }
         let room = columns.saturating_sub(Sheet::BESIDE_A_LABEL);
         let labels = entries.iter();
         let labels: Vec<_> = labels
             .map(|entry| in_lines(&entry.label, room, "\n      "))
             .collect();
-        let tallest = labels.iter().map(|label| label.lines().count()).max();
+        let heights = labels.iter().map(|label| label.lines().count());
+        let tallest = heights.fold(1, usize::max);
         // The cursor waits in the row below the list.
-        let fitting = |prompt: &str| {
-            let left = rows.saturating_sub(prompt.lines().count() + 1);
-            left / tallest.unwrap_or(1)
-        };
+        let fitting = |prompt: &str| rows.saturating_sub(prompt.lines().count() + 1) / tallest;
         let prompt = |behind| in_lines(CHOOSE, columns.saturating_sub(behind), "\n");
         let mut prompt_that_fits = prompt(Sheet::COLON);
         if labels.len() > fitting(&prompt_that_fits) {
             prompt_that_fits = prompt(Sheet::COLON_AND_PAGE);
         }
-        Sheet {
-            per_page: fitting(&prompt_that_fits).max(1),
+        let per_page = fitting(&prompt_that_fits);
+        (per_page > 0).then_some(Sheet {
             prompt: prompt_that_fits,
             labels,
-        }
+            per_page,
+        })
     }
 }
 
@@ -200,24 +210,69 @@ mod tests {
         }
     }
 
+    /// The sheet for `count` entries with this label.
+    fn sheet(count: usize, label: &str, [rows, columns]: [usize; 2]) -> Option<Sheet> {
+        let entry = |_| Entry {
+            label: label.to_owned(),
+            checked: false,
+        };
+        let entries: Vec<_> = (0..count).map(entry).collect();
+        Sheet::new(&entries, rows, columns)
+    }
+
+    const SHORT: &str = "npm downloads, at least 6 MB";
+    const LONG: &str = "a-long-name/a-long-name/a-long-name/a-long-name/a-long-name/a-long-name/\
+                        target, at least 412 MB, last changed 8 months ago";
+
     #[test]
     fn a_list_that_fits_is_shown_as_it_is() {
-        let entries = |count, label: &str| -> Vec<Entry> {
-            let entry = |_| Entry {
-                label: label.to_owned(),
-                checked: false,
-            };
-            (0..count).map(entry).collect()
-        };
-
-        let fits = Sheet::new(&entries(22, "npm downloads, at least 6 MB"), 24, 80);
-        let pages = Sheet::new(&entries(23, "npm downloads, at least 6 MB"), 24, 80);
-        let tall = Sheet::new(&entries(12, &"a-long-name/".repeat(8)), 24, 80);
+        let fits = sheet(22, SHORT, [24, 80]).unwrap();
+        let pages = sheet(23, SHORT, [24, 80]).unwrap();
+        let tall = sheet(12, LONG, [24, 80]).unwrap();
 
         assert_eq!((fits.prompt.as_str(), fits.per_page), (CHOOSE, 22));
-        assert_eq!(fits.labels[0], "npm downloads, at least 6 MB");
+        assert_eq!(fits.labels[0], SHORT);
         assert_eq!((pages.prompt.lines().count(), pages.per_page), (2, 21));
         assert_eq!((tall.labels[0].lines().count(), tall.per_page), (2, 10));
+    }
+
+    /// Whether a page of `count` entries is on the screen with the cursor below it, and no line
+    /// is wider than the terminal.
+    fn fits(sheet: &Sheet, count: usize, [rows, columns]: [usize; 2]) -> bool {
+        let shown = count.min(sheet.per_page);
+        let height = sheet.prompt.lines().count() + shown * sheet.labels[0].lines().count();
+        let behind = if shown < count {
+            ": [Page 10/10] "
+        } else {
+            ":"
+        };
+        let label = format!("> [x] {}", sheet.labels[0]);
+        let prompt = format!("{}{behind}", sheet.prompt);
+        let mut lines = label.lines().chain(prompt.lines());
+        height < rows && lines.all(|line| line.len() <= columns)
+    }
+
+    #[test]
+    fn a_list_that_is_shown_fits_the_terminal() {
+        let sizes = (0..40).flat_map(|rows| (0..130).map(move |columns| [rows, columns]));
+        for size in sizes {
+            for (count, label) in [(1, SHORT), (30, SHORT), (1, LONG), (30, LONG)] {
+                let sheet = sheet(count, label, size);
+                let is_right = sheet.is_none_or(|sheet| fits(&sheet, count, size));
+                assert!(is_right, "{size:?}, {count}, {label}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_terminal_too_small_for_one_entry_gets_no_list() {
+        for size in [[0, 0], [1, 80], [2, 80], [24, 1], [90, 19], [3, 60]] {
+            assert!(sheet(1, SHORT, size).is_none(), "{size:?}");
+        }
+        assert!(sheet(1, SHORT, [3, 80]).is_some());
+        // Here the prompt needs a second row for the number of the page.
+        assert!(sheet(2, SHORT, [3, 80]).is_none());
+        assert!(sheet(2, SHORT, [4, 80]).is_some());
     }
 
     #[test]
