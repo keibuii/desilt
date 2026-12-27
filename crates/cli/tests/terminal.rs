@@ -438,12 +438,17 @@ mod tests {
             fake.file(&format!("code/{project}/target/CACHEDIR.TAG"), 1);
             fake.file(&format!("code/{project}/target/debug/app"), size);
         }
+        at_the_list_of(fake)
+    }
+
+    /// A session that has reached the list of the build folders in `~/code`.
+    fn at_the_list_of(fake: Fake) -> Session {
         let code = fake.home.join("code");
         let arguments = ["--projects", code.to_str().unwrap()];
         let session = Session::start_with(fake, &arguments);
         session.go();
         session.shows(LIST);
-        session.shows("Space turns a line on or off, Enter shows the plan, Esc cancels");
+        session.shows("Esc cancels");
         session
     }
 
@@ -496,6 +501,77 @@ mod tests {
             session.was_cancelled();
             assert_eq!(are_there(&session), [true, true]);
             assert!(!session.fake.home.join("Library/Logs").exists());
+        }
+    }
+
+    /// The rows of a terminal with 80 columns after everything in `screen` was written to it.
+    /// Knows only what the list uses.
+    fn rows(screen: &str) -> Vec<String> {
+        let mut rows = vec![String::new()];
+        let mut row = 0;
+        let mut parts = screen.split("\x1b[");
+        write(&mut rows, &mut row, parts.next().unwrap_or_default());
+        for part in parts {
+            let end = part.find(|c: char| c.is_ascii_alphabetic()).unwrap();
+            let count = part[..end].parse().unwrap_or(1);
+            match &part[end..=end] {
+                "A" => row = row.saturating_sub(count),
+                "B" => row += count,
+                "K" => rows[row].clear(),
+                _ => {}
+            }
+            write(&mut rows, &mut row, &part[end + 1..]);
+        }
+        rows
+    }
+
+    /// Every text of the list starts in the first column or goes on where the last one ended.
+    fn write(rows: &mut Vec<String>, row: &mut usize, text: &str) {
+        for c in text.chars().filter(|&c| c != '\r') {
+            let is_full = rows
+                .get(*row)
+                .is_some_and(|text| text.chars().count() == 80);
+            if c == '\n' || is_full {
+                *row += 1;
+            }
+            rows.resize(rows.len().max(*row + 1), String::new());
+            if c != '\n' {
+                rows[*row].push(c);
+            }
+        }
+    }
+
+    // What the list does not count as a line stays above it, with an old mark.
+    #[test]
+    fn a_list_with_long_paths_leaves_no_old_lines() {
+        // The second does not fit on one page.
+        for projects in [2, 30] {
+            let fake = Fake::new();
+            for number in 10..10 + projects {
+                let project = format!("code/{}/project-{number}", "a-long-name".repeat(5));
+                fake.file(&format!("{project}/Cargo.toml"), 1);
+                fake.file(&format!("{project}/target/CACHEDIR.TAG"), 1);
+            }
+            let mut session = at_the_list_of(fake);
+
+            session.types("\x1b[B \x1b[A \x1b[B");
+            thread::sleep(Duration::from_millis(500));
+            let list = rows(&session.screen());
+            session.types("\r");
+            session.shows(QUESTION);
+            let after = rows(&session.screen());
+
+            let count = |rows: &[String], part: &str| {
+                let found = rows.iter().filter(|row| row.contains(part));
+                found.count()
+            };
+            assert_eq!(count(&list, LIST), 1, "{list:#?}");
+            assert_eq!(count(&list, "[x]"), 2, "{list:#?}");
+            assert_eq!(count(&list, "> ["), 1, "{list:#?}");
+            assert_eq!(count(&after, LIST), 0, "{after:#?}");
+            assert_eq!(count(&after, "[x]"), 0, "{after:#?}");
+            session.types("\r");
+            session.was_cancelled();
         }
     }
 }
