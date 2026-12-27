@@ -132,7 +132,7 @@ Nothing is selected for you.     Next: desilt clean --projects ~/code
 Một thư mục được liệt kê khi nó mang tên mà công cụ dùng, và có file của công cụ đó ở cạnh (`Cargo.toml`, `package.json`, `pom.xml`, v.v.). Môi trường Python không cần file nào ở cạnh, nhưng bên trong phải có `pyvenv.cfg`. Nó chỉ chọn được khi đúng cả bốn điều sau:
 
 1. **Xét theo tên thì do công cụ tạo ra, và không có gì lạ bên trong.** Trong thư mục có dấu của công cụ (`node_modules` không cần, vì tên này do Node đặt ra). Với `target` và môi trường Python, mọi thứ ở tầng đầu phải mang tên mà công cụ được biết là dùng. Chỉ tên được xét, nên file của chính bạn nằm dưới một tên như vậy, ví dụ `target/doc` hay `.venv/lib`, được coi là của công cụ. `node_modules` và `.next` không bị xét từng mục.
-2. **Có thứ để tạo lại nó.** Gói đã cài cần có danh sách ở ngay cạnh thư mục: một lockfile, hoặc `requirements.txt` với Python. `desilt` chỉ thấy là file đó có ở đấy. Nó không đọc file, nên file rỗng hay đã cũ vẫn qua. Với `node_modules`, bên trong còn phải cho thấy chính công cụ của lockfile đó đã cài, trừ Bun vì nó không để lại dấu như vậy. Thứ do build tạo ra thì chỉ cần file của dự án.
+2. **Có thứ để tạo lại nó.** Gói đã cài cần có danh sách ở ngay cạnh thư mục: một lockfile, hoặc `requirements.txt` với Python. `desilt` chỉ thấy là file đó có ở đấy. Nó không đọc file, nên file rỗng hay đã cũ vẫn qua. Với `node_modules`, bên trong còn phải cho thấy chính công cụ của lockfile đó đã cài, trừ Bun vì nó không để lại dấu như vậy. Khi các file ở cạnh là của nhiều công cụ, và công cụ nào trong số đó cũng có thể đã cài, thì thư mục bị giữ lại, vì lệnh của nhầm công cụ có thể chạy lỗi. Thứ do build tạo ra thì chỉ cần file của dự án.
 3. **Git không thấy gì trong đó.** Không có gì trong đó đã commit hay đã stage, và không có gì mới mà lại không bị bỏ qua. Git không trả lời được thì thư mục bị giữ lại. Dự án không dùng Git thì qua, và dòng của nó ghi `not in Git`.
 4. **Không đang được dùng.** Không chương trình nào chạy từ trong thư mục hay được gọi kèm đường dẫn của nó, và không công cụ cùng loại, như `cargo` hay `node`, đang làm việc trong dự án. Terminal đang mở ở đó thì không tính.
 
@@ -155,6 +155,7 @@ Với thư mục build, những điều chưa làm được:
 
 - Documents, Desktop, Downloads và các thư mục được bảo vệ khác bị từ chối, nên dự án để trong đó chưa dọn được. Thư mục bạn chỉ định phải nằm trong home, và không được là chính home.
 - Trong monorepo chỉ `node_modules` có lockfile ở cạnh mới chọn được, thường là cái ở gốc. Cái của các gói con bị giữ lại, và được đếm chung trong một dòng.
+- Dự án dùng uv mà còn giữ `requirements.txt` thì bị giữ lại, vì pip cũng có thể đã cài vào `.venv` của nó, và `desilt` không biết được là công cụ nào.
 - File lạ nằm sâu hơn tầng đầu thì không thấy, và thứ bạn tự thêm vào trong `node_modules` hay `.next` cũng vậy. Đây là một lý do để giữ cách đưa vào Thùng rác.
 - Thư mục build bạn đặt chỗ khác hoặc đặt tên khác (`CARGO_TARGET_DIR`, `distDir`) thì không tìm thấy.
 - Dự án Maven đã đóng gói bị giữ lại, vì `desilt` không phân biệt được file `.jar` của nó với file bạn để vào. `target` của dự án dùng sbt 2 cũng bị giữ lại, còn `target` trong thư mục `project` của nó thì chọn được.
