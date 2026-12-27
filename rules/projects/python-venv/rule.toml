@@ -1,0 +1,56 @@
+id = "python-venv"
+
+# Python itself puts `pyvenv.cfg` into each environment, so nothing has to be beside it.
+#
+# `src` is not known: it may hold clones that somebody works in. Nor are `share`, `etc` and `man`,
+# which packages fill, but people as well.
+[folder]
+names = [".venv", "venv"]
+marks = ["pyvenv.cfg"]
+known = [
+    "bin/", "lib/", "include/", "pyvenv.cfg", ".gitignore", "CACHEDIR.TAG", ".lock", ".Python",
+    ".project",
+]
+
+# The Python of a framework runs as `Python`, which only `python` stands for.
+[safety]
+running = ["python", "python3", "uv"]
+
+[text]
+name = "Python environment"
+made_by = "Python or uv"
+recreated_by = "uv, pip, Poetry or Pipenv installs what the file beside it lists again"
+cost = "The project does not run until its packages are installed again, which takes a network connection. Packages that were added by hand and are written down in no file are gone. A `requirements.txt` may name no versions, and then other ones may be installed"
+
+[[again]]
+command = "uv sync"
+file = "uv.lock"
+folder = ".venv"
+source = "https://docs.astral.sh/uv/concepts/projects/sync/"
+verified = "pending"
+
+[[again]]
+command = "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"
+file = "requirements.txt"
+folder = ".venv"
+source = "https://pip.pypa.io/en/stable/user_guide/"
+verified = "pending"
+
+[[again]]
+command = "python3 -m venv venv && venv/bin/pip install -r requirements.txt"
+file = "requirements.txt"
+folder = "venv"
+source = "https://pip.pypa.io/en/stable/user_guide/"
+verified = "pending"
+
+[[again]]
+command = "poetry install"
+file = "poetry.lock"
+source = "https://python-poetry.org/docs/cli/"
+verified = "pending"
+
+[[again]]
+command = "pipenv sync"
+file = "Pipfile.lock"
+source = "https://pipenv.pypa.io/en/latest/commands.html"
+verified = "pending"

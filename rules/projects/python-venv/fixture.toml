@@ -1,0 +1,44 @@
+# Paths below a made-up home, with one project for each way to make an environment again.
+#
+# What stays: `uv sync` never makes a `venv`, so `uv.lock` does not speak for the one in `renamed`.
+# `src` in `edited` may be a clone that somebody works in. `meeting` has no environment at all.
+must_go = [
+    "code/uv-app/.venv/pyvenv.cfg",
+    "code/uv-app/.venv/.gitignore",
+    "code/uv-app/.venv/.lock",
+    "code/uv-app/.venv/CACHEDIR.TAG",
+    "code/uv-app/.venv/bin/python",
+    "code/uv-app/.venv/lib/python3.14/site-packages/six.py",
+    "code/pip-app/.venv/pyvenv.cfg",
+    "code/pip-app/.venv/bin/pip",
+    "code/pip-app/.venv/include/python3.14/greenlet/greenlet.h",
+    "code/old-pip-app/venv/pyvenv.cfg",
+    "code/old-pip-app/venv/.Python",
+    "code/old-pip-app/venv/bin/pip",
+    "code/poetry-app/.venv/pyvenv.cfg",
+    "code/poetry-app/.venv/bin/python",
+    "code/pipenv-app/.venv/pyvenv.cfg",
+    "code/pipenv-app/.venv/.project",
+    "code/pipenv-app/.venv/bin/python",
+]
+must_stay = [
+    "code/uv-app/pyproject.toml",
+    "code/uv-app/uv.lock",
+    "code/uv-app/app.py",
+    "code/pip-app/requirements.txt",
+    "code/old-pip-app/requirements.txt",
+    "code/poetry-app/pyproject.toml",
+    "code/poetry-app/poetry.lock",
+    "code/pipenv-app/Pipfile",
+    "code/pipenv-app/Pipfile.lock",
+    "code/renamed/uv.lock",
+    "code/renamed/venv/pyvenv.cfg",
+    "code/renamed/venv/bin/python",
+    "code/edited/requirements.txt",
+    "code/edited/.venv/pyvenv.cfg",
+    "code/edited/.venv/src/six/six.py",
+    "code/unrecorded/pyproject.toml",
+    "code/unrecorded/.venv/pyvenv.cfg",
+    "code/meeting/requirements.txt",
+    "code/meeting/venv/agenda.txt",
+]
