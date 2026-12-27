@@ -23,4 +23,4 @@ cost = "The next build takes longer. The reports of earlier test runs do not com
 [[again]]
 command = "mvn compile"
 source = "https://maven.apache.org/guides/getting-started/index.html"
-verified = "pending"
+verified = "Maven 3.10.3, macOS 26.7.3, 2026-12-27"
