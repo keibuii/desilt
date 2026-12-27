@@ -157,7 +157,8 @@ Với thư mục build, những điều chưa làm được:
 - Trong monorepo chỉ `node_modules` có lockfile ở cạnh mới chọn được, thường là cái ở gốc. Cái của các gói con bị giữ lại, và được đếm chung trong một dòng.
 - File lạ nằm sâu hơn tầng đầu thì không thấy, và thứ bạn tự thêm vào trong `node_modules` hay `.next` cũng vậy. Đây là một lý do để giữ cách đưa vào Thùng rác.
 - Thư mục build bạn đặt chỗ khác hoặc đặt tên khác (`CARGO_TARGET_DIR`, `distDir`) thì không tìm thấy.
-- Dự án Maven đã đóng gói bị giữ lại, vì `desilt` không phân biệt được file `.jar` của nó với file bạn để vào. Thứ sbt 2 build ra cũng vậy.
+- Dự án Maven đã đóng gói bị giữ lại, vì `desilt` không phân biệt được file `.jar` của nó với file bạn để vào. `target` của dự án dùng sbt 2 cũng bị giữ lại, còn `target` trong thư mục `project` của nó thì chọn được.
+- Ngoài Git, `desilt` không thấy Maven đang chạy ở thư mục bao quanh một module.
 - Không biết được mã nguồn của bạn còn build được hay không.
 
 ## Dữ liệu của bạn được bảo vệ thế nào

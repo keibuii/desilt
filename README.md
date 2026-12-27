@@ -157,7 +157,8 @@ What it cannot do with build folders:
 - In a monorepo only a `node_modules` with a lockfile beside it can be selected, usually the one at the top. Those of the packages inside are held, and counted in one line.
 - A foreign file deeper than the first level is not seen, and neither is anything that you added inside `node_modules` or `.next`. This is a reason to leave the Trash on.
 - A build folder that you put somewhere else, or named otherwise (`CARGO_TARGET_DIR`, `distDir`), is not found.
-- A packaged Maven project is held, as `desilt` cannot tell its `.jar` from one that you put there. So is what sbt 2 builds.
+- A packaged Maven project is held, as `desilt` cannot tell its `.jar` from one that you put there. So is the `target` of an sbt 2 project, but the `target` in its folder `project` can be selected.
+- Outside of Git, `desilt` does not see that Maven is working in the folder around a module.
 - It cannot tell whether your source still builds.
 
 ## What protects your files
