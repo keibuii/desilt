@@ -213,6 +213,7 @@ flowchart LR
 | Hai mục trỏ vào cùng một thư mục, hoặc thư mục này nằm trong thư mục kia | Cả hai bị giữ lại với lý do `Overlaps`: không đếm dung lượng hai lần, và không xoá nhầm cache của ứng dụng đang chạy. Trừ hai lệnh của cùng một chương trình trên đúng một thư mục, khi đúng một lệnh chỉ dọn một phần |
 | Đường dẫn bị thay bằng thứ khác sau khi quét | `Skipped(ChangedSinceScan)`, không xoá |
 | Ứng dụng vừa được mở, hoặc một chương trình vừa chạy từ trong cache | `Skipped(AppRunning)` hoặc `Skipped(InUse)`, không xoá |
+| Có một chương trình đang chạy mà không xem được | `UseUnknown` kèm lỗi, cho mọi mục đáng lẽ chọn được. Lúc xoá là `Skipped(UseUnknown)`, không xoá |
 | Không ghi được log | `Failed`, không xoá |
 | Một bước xoá lỗi | `Failed`, các bước sau vẫn chạy |
 | Lỗi khiến cả lệnh không chạy được | `Err` đi thẳng lên `main` |

@@ -47,6 +47,9 @@ pub enum Hold {
     GitUnknown(PortError),
     /// A program that the rule names works in the project of a build folder.
     ProjectInUse,
+    /// Nobody could see all running programs, so one of them may use the cache, or the build
+    /// folder or its project.
+    UseUnknown(PortError),
     /// A build folder is made again with another command now than the one that was shown.
     WayBackChanged,
 }
@@ -385,7 +388,8 @@ fn precedence(hold: &Hold) -> u8 {
         Hold::AppRunning => 14,
         Hold::InUse => 15,
         Hold::ProjectInUse => 16,
-        Hold::WayBackChanged => 17,
+        Hold::UseUnknown(_) => 17,
+        Hold::WayBackChanged => 18,
     }
 }
 

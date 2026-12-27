@@ -165,6 +165,7 @@ fn reason(hold: &Hold) -> &'static str {
         Hold::SeenByGit => "seen_by_git",
         Hold::GitUnknown(_) => "git_unknown",
         Hold::ProjectInUse => "project_in_use",
+        Hold::UseUnknown(_) => "use_unknown",
         Hold::WayBackChanged => "way_back_changed",
     }
 }
@@ -297,6 +298,16 @@ verified = "pending"
         ]
     }
 
+    fn unseen_programs() -> (Hold, &'static str, &'static str) {
+        let text = "cannot see what process 7 runs: odd\u{1b}[2J";
+        (
+            Hold::UseUnknown(PortError::Other(text.to_owned())),
+            "skipped: could not see whether a program uses it: \
+             cannot see what process 7 runs: odd\\u{1b}[2J",
+            "use_unknown",
+        )
+    }
+
     fn others() -> Vec<(Hold, &'static str, &'static str)> {
         let overlaps = |id: &str| Hold::Overlaps(RuleId(id.to_owned()));
         vec![
@@ -310,6 +321,7 @@ verified = "pending"
                 "skipped while a program runs from this folder",
                 "in_use",
             ),
+            unseen_programs(),
             (
                 Hold::Unreadable(PortError::Denied),
                 "skipped: not everything in it could be read",
@@ -444,6 +456,7 @@ verified = "pending"
     #[test]
     fn writes_every_hold_of_a_build_folder_with_its_sentence_and_reason() {
         let shared = refusals().into_iter().chain([
+            unseen_programs(),
             (
                 Hold::InUse,
                 "skipped while a program runs from this folder",

@@ -211,6 +211,7 @@ fn hold_message(hold: &Hold, found: &Found<'_>) -> String {
             let programs = named_programs(found.running());
             return format!("skipped while {programs} is working in this project");
         }
+        Hold::UseUnknown(error) => return use_message(error),
         Hold::WayBackChanged => "skipped: the command to get it back has changed since the scan",
     };
     fixed.to_owned()
@@ -226,6 +227,11 @@ fn foreign_message(name: &str, maker: &str) -> String {
 fn git_message(error: &PortError) -> String {
     let cause = printable(&failure_cause("git", error));
     format!("skipped: Git could not say whether it ignores this: {cause}")
+}
+
+fn use_message(error: &PortError) -> String {
+    let cause = printable(&error.to_string());
+    format!("skipped: could not see whether a program uses it: {cause}")
 }
 
 /// Each check has its own sentence, so that a new one cannot borrow another's.

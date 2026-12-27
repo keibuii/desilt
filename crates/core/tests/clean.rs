@@ -446,21 +446,27 @@ fn skips_a_path_that_cannot_be_read_right_before_removal() {
 
 #[test]
 fn skips_an_app_opened_after_the_scan() {
-    for answer in [Ok(true), Err(PortError::Denied)] {
+    for (answer, hold) in [(Ok(true), Hold::AppRunning), unseen()] {
         let rule = trash_rule("a");
         let opened = |fakes: &mut Fakes| {
             fakes.answers_running(&trash_rule("a"), answer.clone());
         };
-        assert_skipped_early(rule, opened, skipped(Hold::AppRunning));
+        assert_skipped_early(rule, opened, skipped(hold));
     }
+}
+
+/// The answer when a running program could not be looked at, and what comes of it.
+fn unseen() -> (Result<bool, PortError>, Hold) {
+    let denied = PortError::Denied;
+    (Err(denied.clone()), Hold::UseUnknown(denied))
 }
 
 #[test]
 fn skips_a_program_started_from_the_cache_after_the_scan() {
-    for answer in [Ok(true), Err(PortError::Denied)] {
+    for (answer, hold) in [(Ok(true), Hold::InUse), unseen()] {
         for rule in [trash_rule("a"), npm_rule()] {
             let change = |fakes: &mut Fakes| fakes.system.in_use = Some(answer.clone());
-            assert_skipped_early(rule, change, skipped(Hold::InUse));
+            assert_skipped_early(rule, change, skipped(hold.clone()));
         }
     }
 }

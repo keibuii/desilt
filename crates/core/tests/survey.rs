@@ -100,7 +100,7 @@ fn holds_when_it_cannot_tell_whether_the_app_is_running() {
         fakes.answers_running(&trash_rule("a"), Err(PortError::Denied));
     });
 
-    assert_eq!(item.hold, Some(Hold::AppRunning));
+    assert_eq!(item.hold, Some(Hold::UseUnknown(PortError::Denied)));
 }
 
 /// The folders that the survey asked about, one list for each time it asked.
@@ -133,7 +133,23 @@ fn holds_when_it_cannot_tell_whether_a_program_runs_from_it() {
         fakes.system.in_use = Some(Err(PortError::Denied));
     });
 
-    assert_eq!(item.hold, Some(Hold::InUse));
+    assert_eq!(item.hold, Some(Hold::UseUnknown(PortError::Denied)));
+}
+
+// What is known says more than that something is not.
+#[test]
+fn a_program_that_was_seen_is_reported_before_one_that_was_not() {
+    for (app, from_it, hold) in [
+        (Ok(true), Err(PortError::Denied), Hold::AppRunning),
+        (Err(PortError::Denied), Ok(true), Hold::InUse),
+    ] {
+        let (item, _) = one(trash_rule("a"), |fakes| {
+            fakes.answers_running(&trash_rule("a"), app);
+            fakes.system.in_use = Some(from_it);
+        });
+
+        assert_eq!(item.hold, Some(hold));
+    }
 }
 
 #[test]

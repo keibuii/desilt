@@ -151,6 +151,7 @@ fn reason(hold: &Hold) -> String {
         Hold::SeenByGit => "seen_by_git".to_owned(),
         Hold::GitUnknown(error) => format!("git_unknown: {error}"),
         Hold::ProjectInUse => "project_in_use".to_owned(),
+        Hold::UseUnknown(error) => format!("use_unknown: {error}"),
         Hold::WayBackChanged => "way_back_changed".to_owned(),
     }
 }
@@ -307,12 +308,14 @@ mod tests {
             Hold::PrecheckFailed(Precheck::UvLinkModeNotSymlink),
             Hold::NotVerified,
             Hold::InUse,
+            Hold::UseUnknown(PortError::Denied),
         ];
         let mut reasons: Vec<String> = holds.iter().map(super::reason).collect();
         assert_eq!(reasons[10], "refused: outside_projects");
         assert_eq!(reasons[11], "unreadable: permission denied");
         assert_eq!(reasons[12], "overlaps: other");
         assert_eq!(reasons[14], "tool_failed: uv: permission denied");
+        assert_eq!(reasons[18], "use_unknown: permission denied");
         for check in [Precheck::NoGoFuzzInputs, Precheck::Pnpm12_23OrLater] {
             let failed = Hold::PrecheckFailed(check);
             assert_eq!(super::reason(&failed), "precheck_failed");

@@ -55,12 +55,11 @@ pub(crate) fn rule_holds(rule: &Rule, read: &ReadPorts<'_>) -> impl Iterator<Ite
         .precheck
         .filter(|check| !read.prechecks.passes(*check).unwrap_or(false));
     let pending = rule.evidence.verified == Verified::Pending;
-    // Not knowing counts as running.
-    let running = read.apps.any_running(&rule.safety.running).unwrap_or(true);
+    let running = read.apps.any_running(&rule.safety.running);
     [
         failed.map(Hold::PrecheckFailed),
         pending.then_some(Hold::NotVerified),
-        running.then_some(Hold::AppRunning),
+        hold_if(running, Hold::AppRunning),
     ]
     .into_iter()
     .flatten()
@@ -71,9 +70,16 @@ pub(crate) fn use_hold(folders: &[PathBuf], read: &ReadPorts<'_>) -> Option<Hold
     if folders.is_empty() {
         return None;
     }
-    // Not knowing counts as in use.
-    let in_use = read.apps.any_running_from(folders).unwrap_or(true);
-    in_use.then_some(Hold::InUse)
+    hold_if(read.apps.any_running_from(folders), Hold::InUse)
+}
+
+/// `hold` when a program was seen. Not knowing holds as well, with a reason that claims no
+/// program.
+fn hold_if(seen: Result<bool, PortError>, hold: Hold) -> Option<Hold> {
+    match seen {
+        Ok(is_seen) => is_seen.then_some(hold),
+        Err(error) => Some(Hold::UseUnknown(error)),
+    }
 }
 
 /// Whether Git sees something in one of the build folders, which lie in `repository`.
@@ -116,9 +122,8 @@ pub(crate) fn project_hold(
     project: &Path,
     read: &ReadPorts<'_>,
 ) -> Option<Hold> {
-    // Not knowing counts as in use.
-    let in_use = read.apps.any_working_in(programs, project).unwrap_or(true);
-    in_use.then_some(Hold::ProjectInUse)
+    let works_there = read.apps.any_working_in(programs, project);
+    hold_if(works_there, Hold::ProjectInUse)
 }
 
 /// Why a cache that could not be located is held.

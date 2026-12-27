@@ -341,13 +341,13 @@ pub fn pieces_from_git_and_programs() -> Vec<Piece> {
         piece(Step::Use, Hold::InUse, |site| {
             site.fakes.system.used.insert(build(), Ok(true));
         }),
-        piece(Step::Use, Hold::InUse, |site| {
+        piece(Step::Use, Hold::UseUnknown(odd()), |site| {
             site.fakes.system.used.insert(build(), Err(odd()));
         }),
         piece(Step::Project, Hold::ProjectInUse, |site| {
             site.fakes.system.working.insert(app(), Ok(true));
         }),
-        piece(Step::Project, Hold::ProjectInUse, |site| {
+        piece(Step::Project, Hold::UseUnknown(odd()), |site| {
             site.fakes.system.working.insert(app(), Err(odd()));
         }),
         piece(

@@ -1159,14 +1159,17 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
 
     #[test]
     fn holds_only_the_folder_that_a_program_runs_from() {
-        for answer in [Ok(true), Err(odd())] {
+        for (answer, hold) in [
+            (Ok(true), Hold::InUse),
+            (Err(odd()), Hold::UseUnknown(odd())),
+        ] {
             let mut site = monorepo();
             let used = code("mono/b/build");
             site.fakes.system.used.insert(used, answer);
 
             let expected = [
                 ("mono/a", None),
-                ("mono/b", Some(Hold::InUse)),
+                ("mono/b", Some(hold)),
                 ("mono/c", None),
                 ("solo", None),
             ];
