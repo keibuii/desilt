@@ -9,7 +9,7 @@ use std::time::SystemTime;
 use desilt_core::APP_NAME;
 use desilt_core::guard::Refusal;
 use desilt_core::ports::PortError;
-use desilt_core::projects::{BuildFolder, ProjectSurvey, Repository, RootProblem};
+use desilt_core::projects::{BuildFolder, ProjectSurvey, RootProblem};
 use desilt_core::rule::ProjectRule;
 use desilt_core::survey::Hold;
 use desilt_core::usage::Usage;
@@ -17,7 +17,9 @@ use desilt_platform::RootError;
 
 use super::clean::nothing_now;
 use super::lines::size_notes;
-use super::{Found, hold_message, printable, refusal_reason, shown, steers, unread_count};
+use super::{
+    Found, NOT_IN_GIT, hold_message, printable, refusal_reason, shown, steers, unread_count,
+};
 
 /// The narrowest column of paths.
 const PATH_WIDTH: usize = 27;
@@ -255,8 +257,8 @@ fn notes(folder: &BuildFolder, search: &Search<'_>) -> Vec<String> {
     if !matches!(folder.hold, Some(Hold::Unreadable(_))) {
         notes.extend(unread_count(found.unreadable()));
     }
-    if folder.repository == Repository::None {
-        notes.push("not in Git".to_owned());
+    if found.is_outside_git() {
+        notes.push(NOT_IN_GIT.to_owned());
     }
     notes
 }
@@ -375,6 +377,7 @@ mod tests {
     use std::ffi::OsStr;
     use std::time::Duration;
 
+    use desilt_core::projects::Repository;
     use desilt_core::usage::{Bytes, CloneInfo, FileRecord};
 
     use super::super::samples::{HOME, ROOT, alone, folder};

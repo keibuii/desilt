@@ -52,6 +52,7 @@ Các con số và tên trên là ví dụ.
 | `explain cargo-target` | Như với các luật khác |
 
 - Muốn dọn đúng một dự án thì chỉ định thư mục của dự án đó.
+- Kế hoạch gom theo luật. Cái giá phải trả nói một lần cho mọi thư mục của luật, rồi từng thư mục có đường dẫn, dung lượng, lệnh tạo lại, và `not in Git` nếu có. Nhắc lại ở từng thư mục thì các đường dẫn chìm mất, mà đây là màn hình cuối trước khi xoá.
 - Mục lớn nhất xếp trước. Mục bị giữ lại vẫn hiện, kèm lý do, nhưng không làm mã thoát thành `3`: trong một thư mục nhiều dự án thì gần như lúc nào cũng có. Mã `3` chỉ dành cho mục đã chọn mà không dọn được.
 - `last changed` là lần gần nhất một file hoặc thư mục bên trong bị sửa, tức lần build hoặc cài gần nhất. Tính cả thư mục, vì pnpm và uv chép file kèm thời gian cũ từ kho của chúng. Đó không phải lần dùng gần nhất, nên chỉ để người dùng tham khảo, không phải lý do để tool tự chọn.
 - Thư mục được chỉ định phải nằm trong home, và không được là chính home. Documents, Desktop, iCloud Drive và các thư mục được bảo vệ khác vẫn bị từ chối như README đã hứa, kèm câu nói rõ vì sao. Dự án để trong đó thì bản này chưa dọn được.

@@ -200,9 +200,9 @@ IN YOUR PROJECTS                 at least   last changed
 
 Will delete for good
   Cargo folder: frees at least 2 MB
-    {}
     Cost: The next build takes longer
-    To get it back: run `cargo build` in the project
+    {}
+      at least 2 MB; to get it back, run `cargo build` in the project
 
 In all: frees at least 2 MB
 
@@ -214,6 +214,78 @@ Free space ",
             below(&fake, "code/two/target")
         );
         assert!(ran.printed.starts_with(&expected), "{}", ran.printed);
+    }
+
+    /// Six folders of two rules, the sizes of both mixed. Four are in no repository, and pnpm
+    /// installed one of those with packages.
+    fn six_folders() -> (Fake, Vec<ProjectRule>) {
+        let fake = Fake::new();
+        fake.real_git();
+        for (project, folder) in [("shop", "node_modules"), ("engine", "target")] {
+            repository(&fake, &format!("code/{project}"), &format!("{folder}/\n"));
+        }
+        for (project, lockfile, mb) in [
+            ("shop", "package-lock.json", 6),
+            ("blog", "pnpm-lock.yaml", 4),
+            ("docs", "package-lock.json", 3),
+            ("toy", "package-lock.json", 1),
+        ] {
+            let project = format!("code/{project}");
+            fake.file(&format!("{project}/package.json"), 1);
+            fake.file(&format!("{project}/{lockfile}"), 1);
+            fake.file(&format!("{project}/node_modules/a"), mb * 1_000_000);
+        }
+        for (project, mb) in [("engine", 5), ("parser", 2)] {
+            let project = format!("code/{project}");
+            fake.file(&format!("{project}/Cargo.toml"), 1);
+            fake.file(&format!("{project}/target/CACHEDIR.TAG"), 1);
+            fake.file(&format!("{project}/target/debug/app"), mb * 1_000_000);
+        }
+        let mut rules = rules();
+        let packages = rules.iter_mut().find(|rule| rule.id.0 == "node-modules");
+        let ways = &mut packages.unwrap().again;
+        let mut pnpm = ways[0].clone();
+        pnpm.command = "pnpm install".to_owned();
+        pnpm.file = Some("pnpm-lock.yaml".to_owned());
+        ways.push(pnpm);
+        (fake, rules)
+    }
+
+    // It is the last screen before a removal, so the paths may not drown in what is said of all.
+    #[test]
+    fn says_what_holds_for_all_folders_of_a_rule_only_once() {
+        let (fake, rules) = six_folders();
+        let code = below(&fake, "code");
+
+        let ran = run(
+            &fake.app(Vec::new(), rules),
+            &["--projects", &code, "--dry-run"],
+        );
+
+        ran.exits_with(0);
+        let expected = format!(
+            "
+  npm folder, 4 folders: would free at least 14 MB
+    Cost of each folder: The next build takes longer
+    {code}/shop/node_modules
+      at least 6 MB; to get it back, run `npm ci` in the project
+    {code}/blog/node_modules
+      at least 4 MB; not in Git; to get it back, run `pnpm install` in the project
+    {code}/docs/node_modules
+      at least 3 MB; not in Git; to get it back, run `npm ci` in the project
+    {code}/toy/node_modules
+      at least 1 MB; not in Git; to get it back, run `npm ci` in the project
+  Cargo folder, 2 folders: would free at least 7 MB
+    Cost of each folder: The next build takes longer
+    {code}/engine/target
+      at least 5 MB; to get it back, run `cargo build` in the project
+    {code}/parser/target
+      at least 2 MB; not in Git; to get it back, run `cargo build` in the project
+
+In all: would free at least 21 MB
+"
+        );
+        ran.says(&expected);
     }
 
     #[test]
@@ -299,9 +371,9 @@ Free space ",
 
         let planned = |name: &str, path: &str, mb: u8, command: &str| {
             format!(
-                "  {name} folder: would free at least {mb} MB\n    {}\n    \
-                 Cost: The next build takes longer\n    \
-                 To get it back: run `{command}` in the project\n",
+                "  {name} folder: would free at least {mb} MB\n    \
+                 Cost: The next build takes longer\n    {}\n      \
+                 at least {mb} MB; to get it back, run `{command}` in the project\n",
                 below(&fake, path)
             )
         };
@@ -607,7 +679,7 @@ Nothing was changed.
         drop(script);
 
         ran.exits_with(3);
-        ran.says("To get it back: run `pip install` in the project\n");
+        ran.says("; to get it back, run `pip install` in the project\n");
         ran.says(": skipped: the command to get it back has changed since the scan\n");
         assert!(fake.home.join("code/api/.venv/pyvenv.cfg").exists());
     }

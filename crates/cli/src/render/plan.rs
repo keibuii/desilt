@@ -6,8 +6,9 @@ use std::path::PathBuf;
 
 use desilt_core::plan::{Operation, Plan, Step};
 use desilt_core::rule::OwnerCommand;
+use desilt_core::usage::Usage;
 
-use super::{Found, printable};
+use super::{Found, NOT_IN_GIT, printable};
 
 /// What the lines of a plan are written from.
 pub struct PlanView<'a> {
@@ -56,10 +57,8 @@ pub fn plan(out: &mut dyn Write, view: &PlanView<'_>) -> io::Result<()> {
             continue;
         }
         writeln!(out, "\n{}", fate.heading(view.dry_run))?;
-        for found in view.found {
-            let is_own = |step: &&Step| found.is_at(step.rule_id(), &step.target);
-            let own: Vec<&Step> = steps.iter().copied().filter(is_own).collect();
-            planned(out, found, &own, view)?;
+        for group in groups(view.found, &steps) {
+            planned(out, &group, &steps, view)?;
         }
     }
     let frees = frees(view.dry_run);
@@ -89,28 +88,93 @@ pub(super) fn not_counted(unknown: &[&str]) -> String {
     format!(", not counting {}", printable(&unknown.join(" and ")))
 }
 
-/// One entry of the plan. Nothing when it has no step here.
+/// What `steps` are about, in the order of `found`, and all of one rule together.
+fn groups<'a>(found: &'a [Found<'a>], steps: &[&Step]) -> Vec<Vec<&'a Found<'a>>> {
+    let has_step = |found: &&Found<'_>| {
+        let mut steps = steps.iter();
+        steps.any(|step| found.is_at(step.rule_id(), &step.target))
+    };
+    let mut groups: Vec<Vec<&Found<'_>>> = Vec::new();
+    for found in found.iter().filter(has_step) {
+        let is_own = |group: &&mut Vec<&Found<'_>>| {
+            let first = group.first();
+            first.is_some_and(|first| first.rule_id() == found.rule_id())
+        };
+        match groups.iter_mut().find(is_own) {
+            Some(group) => group.push(found),
+            None => groups.push(vec![found]),
+        }
+    }
+    groups
+}
+
+/// One entry of the plan: a cache, or all build folders of one rule.
 fn planned(
+    out: &mut dyn Write,
+    group: &[&Found<'_>],
+    steps: &[&Step],
+    view: &PlanView<'_>,
+) -> io::Result<()> {
+    match group {
+        [cache] if matches!(cache, Found::Cache(..)) => planned_cache(out, cache, steps, view),
+        folders => planned_folders(out, folders, view.dry_run),
+    }
+}
+
+/// What holds for all of these folders is said once, and then of each what differs.
+fn planned_folders(out: &mut dyn Write, folders: &[&Found<'_>], dry_run: bool) -> io::Result<()> {
+    let Some(first) = folders.first() else {
+        return Ok(());
+    };
+    // Merged, as folders can share data that only removing both frees.
+    let mut usage = Usage::default();
+    let targets = folders.iter().flat_map(|found| found.targets());
+    targets.for_each(|target| usage.merge(&target.usage));
+    let (count, of_each) = match folders.len() {
+        1 => (String::new(), ""),
+        many => (format!(", {many} folders"), " of each folder"),
+    };
+    let (name, frees) = (printable(first.name()), frees(dry_run));
+    let size = usage.reclaimable().at_least;
+    writeln!(out, "  {name}{count}: {frees} at least {size}")?;
+    writeln!(out, "    Cost{of_each}: {}", printable(first.cost()))?;
+    let mut folders = folders.iter();
+    folders.try_for_each(|folder| planned_folder(out, folder))
+}
+
+fn planned_folder(out: &mut dyn Write, folder: &Found<'_>) -> io::Result<()> {
+    for target in folder.targets() {
+        let path = target.path.as_path().display().to_string();
+        writeln!(out, "    {}", printable(&path))?;
+    }
+    let size = folder.size();
+    let size = size.map(|size| format!("at least {}", size.at_least));
+    let outside = folder.is_outside_git().then(|| NOT_IN_GIT.to_owned());
+    let notes = size.into_iter().chain(outside).chain(folder.afterwards());
+    let notes: Vec<String> = notes.collect();
+    writeln!(out, "      {}", printable(&notes.join("; ")))
+}
+
+fn planned_cache(
     out: &mut dyn Write,
     found: &Found<'_>,
     steps: &[&Step],
     view: &PlanView<'_>,
 ) -> io::Result<()> {
-    let Some(first) = steps.first() else {
-        return Ok(());
-    };
+    let is_own = |step: &&Step| found.is_at(step.rule_id(), &step.target);
+    let steps: Vec<&Step> = steps.iter().copied().filter(is_own).collect();
     let frees = frees(view.dry_run);
     let size = match found.size() {
         Some(size) => format!("{frees} at least {}", size.at_least),
         None => format!("what it {frees} is known only after cleaning"),
     };
     writeln!(out, "  {}: {size}", printable(found.name()))?;
-    for step in steps {
+    for step in &steps {
         let path = step.target.as_path().display().to_string();
         writeln!(out, "    {}", printable(&path))?;
     }
     covers(out, found, view)?;
-    if let Operation::Command(command) = &first.operation {
+    if let Some(Operation::Command(command)) = steps.first().map(|step| &step.operation) {
         runs(out, command, view.tools)?;
     }
     consequences(out, found)

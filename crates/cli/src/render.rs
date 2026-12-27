@@ -18,7 +18,7 @@ use std::path::Path;
 use desilt_core::APP_NAME;
 use desilt_core::guard::{ApprovedPath, Refusal};
 use desilt_core::ports::PortError;
-use desilt_core::projects::BuildFolder;
+use desilt_core::projects::{BuildFolder, Repository};
 use desilt_core::rule::{Precheck, Rule, RuleId, Tier};
 use desilt_core::survey::{Hold, Item, Target};
 use desilt_core::usage::Reclaimable;
@@ -41,6 +41,9 @@ pub use projects::{
 
 /// The most programs that the sentence about running ones names.
 const NAMED_AT_MOST: usize = 3;
+
+/// What is said of a build folder that Git was not asked about.
+const NOT_IN_GIT: &str = "not in Git";
 
 /// What the lines of one scan share.
 pub struct Layout<'a> {
@@ -105,7 +108,7 @@ impl Found<'_> {
         }
     }
 
-    /// What the person runs once it is removed, as a line of the plan. `None` when it is nothing.
+    /// What the person runs once it is removed, as the plan says it. `None` when it is nothing.
     fn afterwards(&self) -> Option<String> {
         match self {
             Found::Cache(item, _) => {
@@ -115,7 +118,7 @@ impl Found<'_> {
             // Nothing is planned without one.
             Found::Build(folder) => folder.recipe.as_ref().map(|recipe| {
                 let command = &recipe.command;
-                format!("To get it back: run `{command}` in the project")
+                format!("to get it back, run `{command}` in the project")
             }),
         }
     }
@@ -132,6 +135,14 @@ impl Found<'_> {
     fn is_at(&self, rule: &RuleId, path: &ApprovedPath) -> bool {
         let mut targets = self.targets().iter();
         self.rule_id() == rule && targets.any(|target| target.path.as_path() == path.as_path())
+    }
+
+    /// Whether it is a build folder with no repository around it. Of a cache it is not asked.
+    fn is_outside_git(&self) -> bool {
+        match self {
+            Found::Cache(..) => false,
+            Found::Build(folder) => folder.repository == Repository::None,
+        }
     }
 
     /// Whether cleaning keeps a part of it, which is then not measured.
