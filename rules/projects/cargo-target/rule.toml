@@ -1,12 +1,14 @@
 id = "cargo-target"
 
+# rust-analyzer has Cargo check the code, and writes what it said into `flycheck0`. A second folder
+# that is open in the same editor has `flycheck1`.
 [folder]
 names = ["target"]
 beside = [["Cargo.toml"]]
 marks = ["CACHEDIR.TAG", ".rustc_info.json"]
 known = [
     "CACHEDIR.TAG", ".rustc_info.json", ".rustdoc_fingerprint.json", ".future-incompat-report.json",
-    "debug/", "release/", "doc/", "package/", "tmp/", "cargo-timings/",
+    "debug/", "release/", "doc/", "package/", "tmp/", "cargo-timings/", "flycheck0/", "flycheck1/",
 ]
 known_folders_with = [".cargo-lock", "CACHEDIR.TAG"]
 

@@ -504,7 +504,8 @@ Only beside           `Cargo.toml`
 Only with             `CACHEDIR.TAG` or `.rustc_info.json` in it
 Nothing in it but     `CACHEDIR.TAG`, `.rustc_info.json`, `.rustdoc_fingerprint.json`, \
 `.future-incompat-report.json`, `debug/`, `release/`, `doc/`, `package/`, `tmp/`, \
-`cargo-timings/`, `.DS_Store`, or a folder with `.cargo-lock` or `CACHEDIR.TAG` in it
+`cargo-timings/`, `flycheck0/`, `flycheck1/`, `.DS_Store`, or a folder with `.cargo-lock` or \
+`CACHEDIR.TAG` in it
 Comes back            Cargo builds it again
 Cost                  The next build takes much longer. Programs you built are in it too, \
 such as target/release/<name>

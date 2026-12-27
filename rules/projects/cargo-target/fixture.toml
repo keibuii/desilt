@@ -15,6 +15,8 @@ must_go = [
     "code/engine/target/package/engine-0.1.0.crate",
     "code/engine/target/tmp/scratch",
     "code/engine/target/cargo-timings/cargo-timing.html",
+    "code/engine/target/flycheck0/stdout",
+    "code/engine/target/flycheck1/stdout",
     "code/engine/target/bench-fast/.cargo-lock",
     "code/engine/target/x86_64-apple-darwin/CACHEDIR.TAG",
 ]
