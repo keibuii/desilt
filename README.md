@@ -96,7 +96,7 @@ In the list, the arrow keys move, Space turns a line on or off, `a` turns all on
 | uv unused cache entries | `uv-cache-unused` | REBUILD | `uv cache prune` | The next run of a `uvx` tool or script takes longer. Packages added by hand to an environment in the cache are gone |
 | Xcode derived data | `xcode-derived-data` | REBUILD | Trash | The next build takes much longer. Logs and test results of past runs do not come back |
 
-With `--projects <FOLDER>`, `desilt` also looks for these build folders in your projects, but none of them can be cleaned yet, because removing them has not been tried.
+With `--projects <FOLDER>`, `desilt` looks for these build folders in your projects instead of caches, but none of them can be cleaned yet, because removing them has not been tried.
 
 | Item | Id | Folder | Can be cleaned | What it costs you |
 |---|---|---|---|---|

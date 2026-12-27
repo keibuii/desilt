@@ -96,7 +96,7 @@ Nhóm **SAFE** tự quay lại và được chọn sẵn. Nhóm **REBUILD** có 
 | Phần uv không còn dùng | `uv-cache-unused` | REBUILD | `uv cache prune` | Lần chạy sau của tool `uvx` hay script lâu hơn. Gói bạn tự cài thêm vào môi trường nằm trong cache sẽ mất |
 | Dữ liệu build của Xcode | `xcode-derived-data` | REBUILD | Thùng rác | Lần build sau lâu hơn nhiều. Log và kết quả test cũ không quay lại |
 
-Với `--projects <THƯ MỤC>`, `desilt` tìm thêm các thư mục build sau đây trong dự án của bạn, nhưng chưa dọn được mục nào, vì việc xoá chúng chưa được thử.
+Với `--projects <THƯ MỤC>`, `desilt` không quét cache mà tìm các thư mục build sau đây trong dự án của bạn, nhưng chưa dọn được mục nào, vì việc xoá chúng chưa được thử.
 
 | Mục | Id | Thư mục | Dọn được chưa | Bạn mất gì |
 |---|---|---|---|---|
