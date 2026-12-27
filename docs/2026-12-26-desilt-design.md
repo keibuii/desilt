@@ -19,8 +19,11 @@ Người dùng đầu tiên: người quen dùng terminal, nhất là lập trì
 
 | Phép đo | Kết quả |
 |---|---|
-| Quét 8 dự án giả, 651.000 file, cache ấm, mỗi bên 6 lượt xen kẽ | Trung vị 8,6 giây (7,0 đến 11,7), ngang với `du`: 8,6 giây (6,2 đến 13,5) |
+| Quét 3 dự án giả có `node_modules`, 256.000 file | Trung vị 1,5 giây (1,4 đến 1,6). `du`: 3,5 giây (3,4 đến 4,6) |
+| Quét 40 kho Git nhỏ, 44.000 file, có hỏi Git | Trung vị 1,3 giây (1,1 đến 1,4) |
 | Cache `uv` 0.13.15, 7.000 file, một dự án đang dùng chung dữ liệu | `du` báo 538 MB. `desilt` báo lấy lại được ít nhất 215 MB. Xoá xong, dung lượng trống tăng 216 MB |
+
+Hai dòng đầu: cache ấm, mỗi bên 5 lượt xen kẽ. Trước khi đo nhiều thư mục và hỏi nhiều kho Git cùng lúc, và trước khi bỏ bớt câu hỏi về dung lượng riêng (mục 5.4), hai lần quét đó mất 4,0 và 3,9 giây trên cùng máy.
 
 Thử công thức trên một ổ APFS ảo, file 100 MB, so với dung lượng trống thật sau khi xoá:
 
