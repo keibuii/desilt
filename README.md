@@ -163,8 +163,8 @@ What it cannot do with build folders:
 - A build folder that you put somewhere else, or named otherwise (`CARGO_TARGET_DIR`, `distDir`), is not found.
 - A packaged Maven project is held, as `desilt` cannot tell its `.jar` from one that you put there. So is the `target` of an sbt 2 project, but the `target` in its folder `project` can be selected.
 - Git is the only version control that is asked. A project under Subversion, Mercurial or a Jujutsu without `.git`, or a work tree kept apart from its repository, as some do for dotfiles, counts as `not in Git`, so what is committed in the folder is not seen.
-- Outside of Git, `desilt` does not see that Maven is working in the folder around a module.
-- A program that uses the folder may not be seen when it was given a relative path and has changed its own folder since, when it has written over its arguments, or when it only has a file in the folder open.
+- Outside of Git, `desilt` does not see that Maven is working in the folder around a module. In a submodule it does not see a tool that works in the outer project.
+- A program that uses the folder may not be seen when it was given a relative path and has changed its own folder since, when that path is glued to an option (`-dtarget/doc`) or any path goes through a link, when it has written over its arguments, when it only has a file in the folder open, or when it runs in a container or a virtual machine.
 - It cannot tell whether your source still builds.
 
 ## What protects your files

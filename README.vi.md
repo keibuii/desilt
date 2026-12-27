@@ -163,8 +163,8 @@ Với thư mục build, những điều chưa làm được:
 - Thư mục build bạn đặt chỗ khác hoặc đặt tên khác (`CARGO_TARGET_DIR`, `distDir`) thì không tìm thấy.
 - Dự án Maven đã đóng gói bị giữ lại, vì `desilt` không phân biệt được file `.jar` của nó với file bạn để vào. `target` của dự án dùng sbt 2 cũng bị giữ lại, còn `target` trong thư mục `project` của nó thì chọn được.
 - Git là hệ quản lý phiên bản duy nhất được hỏi. Dự án dùng Subversion, Mercurial hay Jujutsu không kèm `.git`, hoặc cây làm việc để tách khỏi repo của nó như một số người làm với dotfiles, được coi là `not in Git`, nên thứ đã commit trong thư mục thì không thấy.
-- Ngoài Git, `desilt` không thấy Maven đang chạy ở thư mục bao quanh một module.
-- Một chương trình đang dùng thư mục có thể không được nhìn thấy khi nó được gọi với đường dẫn tương đối rồi sau đó đã đổi thư mục hiện hành, khi nó đã ghi đè lên các tham số của mình, hoặc khi nó chỉ mở một file trong thư mục đó.
+- Ngoài Git, `desilt` không thấy Maven đang chạy ở thư mục bao quanh một module. Trong một submodule, nó không thấy công cụ đang làm việc ở dự án bên ngoài.
+- Một chương trình đang dùng thư mục có thể không được nhìn thấy khi nó được gọi với đường dẫn tương đối rồi sau đó đã đổi thư mục hiện hành, khi đường dẫn đó viết liền với một tuỳ chọn (`-dtarget/doc`) hay một đường dẫn bất kỳ đi qua liên kết, khi nó đã ghi đè lên các tham số của mình, khi nó chỉ mở một file trong thư mục đó, hoặc khi nó chạy trong container hay máy ảo.
 - Không biết được mã nguồn của bạn còn build được hay không.
 
 ## Dữ liệu của bạn được bảo vệ thế nào
