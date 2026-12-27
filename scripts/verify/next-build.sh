@@ -31,7 +31,7 @@ serving() {
   shift
   "$@" --port "$port" &
   server=$!
-  until grep -q "it works" < <(curl --fail --silent "http://localhost:$port"); do
+  until grep -q "it works" < <(curl --fail --silent "http://localhost:$port" || true); do
     kill -0 "$server" 2> /dev/null || fail "the server has ended"
     [ "$looks" -lt 120 ] || fail "the server does not answer"
     sleep 0.5
