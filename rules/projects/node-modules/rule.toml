@@ -53,9 +53,10 @@ mark = ".yarn-state.yml"
 source = "https://yarnpkg.com/cli/install"
 verified = "pending"
 
-# Only in a workspace does Bun leave something inside that its documentation speaks of: `.bun/`,
-# see https://bun.com/docs/pm/isolated-installs. So its ways have no mark, and count only when no
-# mark of another tool is there and no lockfile of another one is beside the folder.
+# Only with isolated installs does Bun leave something inside that its documentation speaks of:
+# `.bun/`, see https://bun.com/docs/pm/isolated-installs. They are the default for new workspaces,
+# and can be switched on elsewhere. So its ways have no mark, and count only when no mark of
+# another tool is there and no lockfile of another one is beside the folder.
 [[again]]
 command = "bun install --frozen-lockfile"
 file = "bun.lock"
