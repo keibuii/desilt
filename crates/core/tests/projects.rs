@@ -213,6 +213,7 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
         assert_eq!(only.target.unwrap().path.as_path(), approved);
         let (project, just_it) = (code("real"), vec![approved.clone()]);
         let expected = [
+            Call::Entries(ROOT.into()),
             Call::Find(ROOT.into()),
             Call::Facts(build()),
             Call::Measure(approved.clone()),
@@ -656,6 +657,8 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
         for root in &site.policy.project_roots {
             let nothing = Ok(FoundFolders::default());
             site.fakes.disk.found.insert(root.clone(), nothing);
+            let listing = site.fakes.disk.entries.entry(root.clone());
+            listing.or_insert(Ok(Vec::new()));
         }
     }
 
@@ -806,6 +809,23 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
 
         assert_eq!(root, Path::new("/Users/u/work"));
         assert_eq!(problem, RootProblem::Unreadable(PortError::NotFound));
+    }
+
+    #[test]
+    fn searches_nothing_when_a_later_root_cannot_be_searched() {
+        for (root, problem) in [
+            ("/Users/u/code/app/build", RootProblem::InBuildFolder),
+            ("/Users/u/work", RootProblem::Unreadable(PortError::Denied)),
+        ] {
+            let mut site = Site::ready();
+            name_roots(&mut site, &["/Users/u/code/other", root]);
+            site.cannot_list(Path::new("/Users/u/work"), PortError::Denied);
+
+            let error = site.survey().unwrap_err();
+
+            assert_eq!(error, (PathBuf::from(root), problem));
+            assert!(searched(&site).is_empty(), "{root}");
+        }
     }
 
     // Nothing is prepared for the folder around home, so a look there would panic.

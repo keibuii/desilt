@@ -95,6 +95,8 @@ impl Site {
         };
         let nothing = Ok(FoundFolders::default());
         fakes.disk.found.insert(PathBuf::from(ROOT), nothing);
+        let listing = Ok(Vec::new());
+        fakes.disk.entries.insert(PathBuf::from(ROOT), listing);
         Site {
             fakes,
             rules: vec![tool()],
@@ -350,10 +352,10 @@ pub fn with_custom(inside: &[Named]) -> Site {
     site
 }
 
-/// The folders that were listed, in order.
+/// The folders that were listed, in order, without the ones that the user named.
 pub fn listed(site: &Site) -> Vec<PathBuf> {
     let listed = |call| match call {
-        Call::Entries(dir) => Some(dir),
+        Call::Entries(dir) if !site.policy.project_roots.contains(&dir) => Some(dir),
         _ => None,
     };
     site.fakes.calls().into_iter().filter_map(listed).collect()

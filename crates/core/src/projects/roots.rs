@@ -10,21 +10,21 @@ use crate::rule::{FolderSigns, ProjectRule};
 
 /// Everything found in the project roots of `policy`, which have to have passed
 /// [`check_project_root`](crate::guard::check_project_root). The error names the first one that
-/// cannot be searched.
+/// cannot be searched. All of them are looked at before the first search, which can take long.
 pub(super) fn search(
     rules: &[ProjectRule],
     policy: &Policy,
     read: &ReadPorts<'_>,
 ) -> Result<FoundFolders, (PathBuf, RootProblem)> {
     let signs: Vec<FolderSigns> = rules.iter().map(|rule| rule.folder.clone()).collect();
+    let roots = outermost(&policy.project_roots);
+    for &root in &roots {
+        check(rules, root, policy, read).map_err(|problem| (root.to_owned(), problem))?;
+    }
     let mut total = FoundFolders::default();
-    for root in outermost(&policy.project_roots) {
-        let fail = |problem| (root.to_owned(), problem);
-        let unreadable = |error| fail(RootProblem::Unreadable(error));
-        if is_in_build_folder(rules, root, policy, read).map_err(unreadable)? {
-            return Err(fail(RootProblem::InBuildFolder));
-        }
-        let found = read.projects.find(root, &signs).map_err(unreadable)?;
+    for root in roots {
+        let found = read.projects.find(root, &signs);
+        let found = found.map_err(|error| (root.to_owned(), RootProblem::Unreadable(error)))?;
         total.folders.extend(found.folders);
         total.unreadable = total.unreadable.saturating_add(found.unreadable);
     }
@@ -42,6 +42,20 @@ fn outermost(roots: &[PathBuf]) -> Vec<&Path> {
         kept.push(root);
     }
     kept
+}
+
+/// Fails when `root` is in a build folder or cannot be listed.
+fn check(
+    rules: &[ProjectRule],
+    root: &Path,
+    policy: &Policy,
+    read: &ReadPorts<'_>,
+) -> Result<(), RootProblem> {
+    if is_in_build_folder(rules, root, policy, read).map_err(RootProblem::Unreadable)? {
+        return Err(RootProblem::InBuildFolder);
+    }
+    let listed = read.projects.entries(root);
+    listed.map(|_| ()).map_err(RootProblem::Unreadable)
 }
 
 /// Whether `root`, or a folder around it below home, is itself a build folder. What is in there
