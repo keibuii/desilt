@@ -21,4 +21,4 @@ cost = "The application has to be built again before `next start` can run it. Th
 [[again]]
 command = "npx next build"
 source = "https://nextjs.org/docs/app/api-reference/config/next-config-js/distDir"
-verified = "pending"
+verified = "Next.js 16.5.3, macOS 26.7.3, 2026-12-27"

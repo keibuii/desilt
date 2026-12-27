@@ -106,6 +106,7 @@ fn try_it(recipe: &mut Recipe) {
 const UNLOCKED: &[[&str; 4]] = &[
     ["cargo-target", "", "", ""],
     ["maven-target", "", "", ""],
+    ["next-build", "", "", ""],
     ["sbt-target", "", "", ""],
 ];
 
