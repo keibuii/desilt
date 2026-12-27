@@ -34,7 +34,7 @@ mod tests {
     use crate::person::{Ran, Screen, Script};
     use crate::projects::{
         LOOKING, below, date, days_ago, like_the_design, project_rule, refused, repository, rules,
-        scan,
+        scan, untried,
     };
 
     /// Two projects in `~/code`, each in its repository, and a cache that nobody asks about. What
@@ -832,19 +832,20 @@ Nothing was changed.
         fake.file("code/Cargo.toml", 1);
         fake.file("code/target/CACHEDIR.TAG", 1);
         let before = contents(&fake);
+        let app = fake.app(Vec::new(), rules().into_iter().map(untried).collect());
         let code = below(&fake, "code");
-        let mut arguments = vec!["clean", "--projects", &code, "--permanent"];
+        let mut arguments = vec!["--projects", &code, "--permanent"];
         arguments.extend(["--only", "cargo-target", "--yes"]);
 
-        let output = fake.output(&arguments);
+        let ran = run(&app, &arguments);
 
         let expected = format!(
-            "{LOOKING}Left alone: Cargo build folder: none that was found can be chosen.\n\
+            "{LOOKING}Left alone: Cargo folder: none that was found can be chosen.\n\
              Nothing to clean now. `desilt scan --projects ~/code` shows what was found and why \
              it is left alone.\n"
         );
-        assert_eq!(text(&output.stdout), expected);
-        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(ran.printed, expected);
+        ran.exits_with(0);
         assert_eq!(contents(&fake), before);
     }
 

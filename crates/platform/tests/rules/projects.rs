@@ -99,6 +99,32 @@ fn try_it(recipe: &mut Recipe) {
     recipe.evidence.verified = Verified::On("only in this test".to_owned());
 }
 
+/// The ways to make a folder again that removing was tried with on a throwaway machine, and that
+/// are therefore unlocked as shipped. Each is a rule and what its `rule.toml` says of the way: its
+/// `file`, `folder` and `mark`, empty where it has none. Whoever unlocks a way, or locks one again,
+/// has to say so here as well.
+const UNLOCKED: &[[&str; 4]] = &[];
+
+/// `recipe` as [`UNLOCKED`] names it.
+fn way<'r>(rule: &'r ProjectRule, recipe: &'r Recipe) -> [String; 4] {
+    let text = |text: &'r Option<String>| text.clone().unwrap_or_default();
+    let mark = recipe.mark.as_ref().map(|mark| match mark.kind {
+        SignKind::File => mark.pattern.clone(),
+        SignKind::Folder => format!("{}/", mark.pattern),
+    });
+    let mark = mark.unwrap_or_default();
+    [
+        rule.id.0.clone(),
+        text(&recipe.file),
+        text(&recipe.folder),
+        mark,
+    ]
+}
+
+fn is_unlocked(way: &[String; 4]) -> bool {
+    UNLOCKED.iter().any(|known| way == known)
+}
+
 /// The folder with a name of the rule that `below` lies in, and what comes after it.
 fn split<'p>(rule: &ProjectRule, below: &'p str) -> Option<(&'p str, &'p str)> {
     rule.folder.names.iter().find_map(|name| {
@@ -254,28 +280,51 @@ fn exactly_what_must_go_can_be_selected() {
 }
 
 #[test]
-fn nothing_can_be_selected_with_the_rules_as_they_are_shipped() {
+fn exactly_the_ways_that_were_tried_are_unlocked_as_shipped() {
+    let cases = shipped();
+    let ways = cases
+        .iter()
+        .flat_map(|(rule, _)| rule.again.iter().map(move |recipe| (rule, recipe)));
+    let tried = ways.filter(|(_, recipe)| recipe.evidence.verified != Verified::Pending);
+    let mut tried: Vec<_> = tried.map(|(rule, recipe)| way(rule, recipe)).collect();
+    let mut expected: Vec<_> = UNLOCKED.iter().map(|way| way.map(str::to_owned)).collect();
+    tried.sort();
+    expected.sort();
+
+    assert_eq!(tried, expected);
+}
+
+#[test]
+fn only_what_an_unlocked_way_makes_can_be_selected_as_shipped() {
     let cases = shipped();
     let rules: Vec<ProjectRule> = cases.iter().map(|(rule, _)| rule.clone()).collect();
     let home = Home::of(&cases);
-
-    // Trying a rule on a throwaway machine is what changes this.
-    assert_eq!(home.selectable(&rules), []);
     let found = home.surveyed(&rules);
     for (rule, fixture) in &cases {
         for (folder, _) in fixture.must_go.iter().filter_map(|path| split(rule, path)) {
             let mut same = found
                 .iter()
                 .filter(|one| one.path == home.path.join(folder));
-            let hold = same.next().map(|one| one.hold.clone());
-            assert_eq!(hold, Some(Some(Hold::NotVerified)), "{folder}");
+            let one = same.next().unwrap_or_else(|| panic!("{folder}"));
+            // Also of a folder that is held because nobody tried it, this is the way it would be.
+            let way = way(rule, one.recipe.as_ref().unwrap());
+            let hold = (!is_unlocked(&way)).then_some(Hold::NotVerified);
+            assert_eq!(one.hold, hold, "{folder}: {way:?}");
         }
+    }
+    let free = found.iter().filter(|one| one.hold.is_none());
+    for one in free {
+        let way = way(&one.rule, one.recipe.as_ref().unwrap());
+        assert!(is_unlocked(&way), "{}: {way:?}", one.path.display());
     }
 }
 
 /// The rule as if removing had been tried with this one of its recipes and no other.
 fn with_one_tried(rule: &ProjectRule, at: usize) -> ProjectRule {
     let mut rule = rule.clone();
+    for recipe in &mut rule.again {
+        recipe.evidence.verified = Verified::Pending;
+    }
     try_it(&mut rule.again[at]);
     rule
 }

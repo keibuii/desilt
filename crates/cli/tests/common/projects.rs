@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
-use desilt_core::rule::{self, ProjectRule};
+use desilt_core::rule::{self, ProjectRule, Verified};
 
 use crate::common::{Fake, printed, snapshot, text};
 
@@ -66,6 +66,14 @@ marks = ["pyvenv.cfg"]"#;
         project_rule("next-build", next, "Next.js", r#"command = "next build""#),
         project_rule("python-venv", venv, "Python", uv),
     ]
+}
+
+/// The rule as if nobody had tried it, whatever it says itself.
+pub fn untried(mut rule: ProjectRule) -> ProjectRule {
+    for way in &mut rule.again {
+        way.evidence.verified = Verified::Pending;
+    }
+    rule
 }
 
 /// Makes a repository in `folder`, which ignores what `ignored` says.

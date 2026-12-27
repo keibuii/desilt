@@ -28,7 +28,9 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::common::{Fake, printed, snapshot, text};
-    use crate::projects::{LOOKING, below, like_the_design, refused, repository, rules, scan};
+    use crate::projects::{
+        LOOKING, below, like_the_design, refused, repository, rules, scan, untried,
+    };
 
     fn seconds(time: SystemTime) -> u64 {
         time.duration_since(UNIX_EPOCH).unwrap().as_secs()
@@ -515,8 +517,9 @@ Next: desilt clean --projects ~/code/shop --projects ~/code/engine
         fake.real_git();
         fake.file("code/Cargo.toml", 1);
         fake.file("code/target/CACHEDIR.TAG", 1);
+        let app = fake.app(Vec::new(), rules().into_iter().map(untried).collect());
 
-        let output = fake.output(&["scan", "--projects", &below(&fake, "code")]);
+        let printed = printed(&app, &["scan", "--projects", &below(&fake, "code")]);
 
         let expected = format!(
             "{LOOKING}
@@ -527,13 +530,16 @@ shown only: removing it has not been tested yet
 Nothing is selected for you.
 "
         );
-        assert_eq!(text(&output.stdout), expected);
-        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(printed, expected);
     }
 
+    // The words of the shipped rule. Whether it was tried is not what is looked at here.
     #[test]
     fn explains_the_rule_about_what_cargo_builds() {
-        let output = Fake::new().output(&["explain", "cargo-target"]);
+        let shipped = rule::embedded_projects().into_iter();
+        let app = Fake::new().app(Vec::new(), shipped.map(untried).collect());
+
+        let printed = printed(&app, &["explain", "cargo-target"]);
 
         let expected = "\
 Cargo build folder (cargo-target)
@@ -555,7 +561,7 @@ Made again by         `cargo build`
 Tested                not tested yet, so it is only shown
 Source                https://doc.rust-lang.org/cargo/commands/cargo-clean.html
 ";
-        assert_eq!(text(&output.stdout), expected);
+        assert_eq!(printed, expected);
     }
 
     /// A rule with everything that a rule for build folders can say.
