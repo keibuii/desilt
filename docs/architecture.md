@@ -36,6 +36,7 @@ desilt/
 │   │   ├── rule/               kiểu của luật, phép kiểm tra, đọc TOML
 │   │   ├── guard.rs            chốt chặn an toàn
 │   │   ├── evidence.rs         thư mục build có đủ bằng chứng không, và `Proof`
+│   │   ├── evidence/           lockfile của công cụ khác ở các thư mục phía trên dự án
 │   │   ├── usage.rs            tính "at least" và "likely"
 │   │   ├── checks.rs           các câu hỏi quyết định có được xoá không, dùng chung cho survey và clean
 │   │   ├── survey.rs           use case: khảo sát cache

@@ -253,11 +253,11 @@ pub enum RootProblem { Unreadable(PortError), InBuildFolder }
 pub fn survey(rules: &[ProjectRule], policy: &Policy, read: &ReadPorts<'_>) -> Result<ProjectSurvey, (PathBuf, RootProblem)>;
 ```
 
-**Thứ tự xét,** lý do đầu tiên được báo: chốt chặn từ chối → không đọc được → `NoMark` → `Foreign` → `NoRecord` → `OtherRecord` → `SeveralRecords` → `NotVerified` → `GitUnknown`, `SeenByGit` → `InUse`, `ProjectInUse` → bên trong có repo Git khác hoặc phần không đọc được. Bước sau chỉ hỏi cho thư mục đã qua bước trước, nhưng mọi thư mục được chốt chặn duyệt đều được đo để hiện dung lượng.
+**Thứ tự xét,** lý do đầu tiên được báo: chốt chặn từ chối → không đọc được → `NoMark` → `Foreign` → `NoRecord` → `OtherRecord` → `SeveralRecords` → `NotVerified` → `GitUnknown` → `SeveralRecords` hoặc không đọc được, xét theo các thư mục phía trên → `SeenByGit` → `InUse`, `ProjectInUse` → bên trong có repo Git khác hoặc phần không đọc được. Bước sau chỉ hỏi cho thư mục đã qua bước trước, nhưng mọi thư mục được chốt chặn duyệt đều được đo để hiện dung lượng.
 
 - **Nhiều luật cùng khớp** (`Cargo.toml` và `pom.xml` cạnh cùng một `target`): lấy luật đầu tiên có dấu ở trong, không có thì luật đầu tiên. Mục lạ của công cụ kia sẽ giữ nó lại.
 - **Mục lạ:** `.DS_Store` luôn được bỏ qua. Có nhiều thì nói tên đứng đầu theo thứ tự chữ cái. `known_folders_with` chỉ liệt kê những thư mục chưa nhận ra tên.
-- **Cách tạo lại:** `Recipe` hợp khi có `file` ở cạnh (là file thường) và `mark` ở trong. Trong các cách hợp, lấy cách đã thử trước; không có thì `NotVerified`. Có `file` mà thiếu `mark` ở mọi cách: `OtherRecord`. Nhiều cách có `file` ở cạnh, có lệnh khác nhau và đều có thể đã tạo ra thư mục (không có `mark`, hoặc `mark` ở trong), kể cả cách chưa thử: `SeveralRecords`. Cách không có `mark` thì không hợp khi bên trong có `mark` của một cách khác trong cùng luật. Không có `file` nào: `NoRecord`.
+- **Cách tạo lại:** `Recipe` hợp khi có `file` ở cạnh (là file thường) và `mark` ở trong. Trong các cách hợp, lấy cách đã thử trước; không có thì `NotVerified`. Có `file` mà thiếu `mark` ở mọi cách: `OtherRecord`. Nhiều cách có `file` ở cạnh, có lệnh khác nhau và đều có thể đã tạo ra thư mục (`mark` ở trong; có một cách không có `mark` thì tính mọi cách), kể cả cách chưa thử: `SeveralRecords`. Trong repo Git, `file` của một cách có lệnh khác nằm ở thư mục phía trên dự án, tới gốc của repo, cũng là `SeveralRecords`. Cách không có `mark` thì không hợp khi bên trong có `mark` của một cách khác trong cùng luật. Không có `file` nào: `NoRecord`.
 - **Git:** mỗi repo hỏi một lần cho mọi thư mục còn lại. Trả lời `false` thì tất cả qua. Trả lời `true` hoặc lỗi thì hỏi lại từng thư mục, để chỉ giữ đúng cái có vấn đề.
 - **Dự án** để hỏi `any_working_in` là `repository`, không có thì là thư mục cha.
 - **Thư mục gốc:** bỏ cái trùng và cái nằm trong cái khác. Nếu chính nó, hoặc một thư mục quanh nó bên dưới home, là thư mục build theo `is_candidate` thì là `InBuildFolder`.
@@ -341,7 +341,7 @@ pub projects: Vec<PathBuf>,
 | `Foreign` | ``skipped: it also holds `samples`, which desilt does not know as something Cargo makes`` |
 | `NoRecord` | `skipped: nothing here says which packages to install again` |
 | `OtherRecord` | `skipped: nothing in it shows that the tool of the lockfile beside it installed it` |
-| `SeveralRecords` | `skipped: the files beside it are of more than one tool, and any of these could have installed it` |
+| `SeveralRecords` | `skipped: the files beside it or in a folder above are of more than one tool, and any of these could have installed it` |
 | `SeenByGit` | `skipped: Git does not ignore everything in it` |
 | `GitUnknown` | `skipped: Git could not say whether it ignores this: <lý do>` |
 | `ProjectInUse` | `skipped while cargo or rustc is working in this project` |
@@ -391,6 +391,9 @@ Nội dung lấy từ bảng 4.1 của thiết kế. Danh sách `known` lấy t�
 | `yarn.lock` | `.yarn-state.yml` | `yarn install --immutable` |
 | `bun.lock` | | `bun install --frozen-lockfile` |
 | `bun.lockb` | | `bun install --frozen-lockfile` |
+| `deno.lock` | `.deno/` | `deno ci` |
+
+`mark` viết như `marks` của luật: có `/` ở cuối là thư mục, không có là file. Nó phải là một tên trơn, không có `*`.
 
 `Recipe` có thêm `folder` (không bắt buộc): tên thư mục mà lệnh tạo ra. Có `folder` thì cách đó chỉ tính cho thư mục mang đúng tên ấy, nếu không thì coi như không có. `folder` phải là một trong `names` của luật, và hai cách chỉ trùng nhau khi `file`, `mark` và `folder` đều giống.
 
@@ -402,6 +405,7 @@ Nội dung lấy từ bảng 4.1 của thiết kế. Danh sách `known` lấy t�
 | `requirements.txt` | `.venv` | `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt` |
 | `requirements.txt` | `venv` | `python3 -m venv venv && venv/bin/pip install -r requirements.txt` |
 | `poetry.lock` | `.venv` | `POETRY_VIRTUALENVS_IN_PROJECT=true poetry install` |
+| `pdm.lock` | `.venv` | `pdm sync` |
 | `Pipfile.lock` | `.venv` | `PIPENV_VENV_IN_PROJECT=1 pipenv sync` |
 
 Danh sách `known`:

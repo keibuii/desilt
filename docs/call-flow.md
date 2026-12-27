@@ -148,6 +148,8 @@ sequenceDiagram
     loop từng thư mục chưa bị giữ
         S->>R: git.repository_of
     end
+    S->>E: Above: lockfile của công cụ khác ở phía trên, tới gốc repo
+    E->>R: projects.entries, một lần cho mỗi thư mục
     S->>E: git_hold, một lần cho mỗi repo
     E->>R: git.sees_any
     S->>E: use_hold, gộp mọi thư mục
@@ -177,7 +179,9 @@ sequenceDiagram
     K->>R: apps: chạy từ trong thư mục, làm việc trong dự án
     K->>E: prove(rule, folder)
     E->>R: projects.entries: file ở cạnh, dấu, mục lạ, lockfile
-    E->>R: git.repository_of, git.sees_any
+    E->>R: git.repository_of
+    E->>R: projects.entries: các thư mục phía trên, tới gốc repo
+    E->>R: git.sees_any
     E-->>K: Proof
     K->>R: apps: hỏi lại, vì Git có thể mất vài giây
     K->>W: journal.started, không ghi được thì không xoá
