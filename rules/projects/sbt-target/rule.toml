@@ -5,7 +5,7 @@ id = "sbt-target"
 # a name, so what it made is left alone.
 #
 # A folder such as `scala-2.13` is known by what sbt puts into it, not by its name: somebody may
-# have a `scala-notes`.
+# have a `scala-notes`. `sbt-1.0` is spelled out, as a clone may well be called `sbt-assembly`.
 [folder]
 names = ["target"]
 beside = [["build.sbt", "project/build.properties"]]
@@ -14,7 +14,7 @@ known = [
     "streams/", "global-logging/", "task-temp-directory/", "config-classes/", "test-reports/",
     "bg-jobs/", ".history3", "active.json",
 ]
-known_folders_with = ["zinc/", "sbt-*/"]
+known_folders_with = ["zinc/", "sbt-1.0/"]
 
 [safety]
 running = ["java", "sbt", "sbtn"]

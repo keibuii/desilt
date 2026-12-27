@@ -3,7 +3,8 @@
 # What stays: `core` in `ledger` has no `build.sbt` of its own. Beside the `target` of `bare` there
 # is none either, and `settings` is not called `project`. In `empty-ledger` nothing shows that sbt
 # was there, and the `scala-notes` in `lecture` and `annotated` are somebody's own. sbt 2 builds
-# into `out`, a name that anybody may use. `darts` is no project.
+# into `out`, a name that anybody may use. `darts` is no project. In `plugins`, somebody has a clone
+# whose name only begins like the folder that sbt makes.
 must_go = [
     "code/ledger/target/scala-3.7.4/classes/Main.class",
     "code/ledger/target/scala-3.7.4/zinc/inc_compile_3.zip",
@@ -38,6 +39,9 @@ must_stay = [
     "code/new-ledger/target/streams/_global/_global/out",
     "code/new-ledger/target/out/jvm/scala-3.7.4/ledger/classes/Main.class",
     "code/darts/target/score.txt",
+    "code/plugins/build.sbt",
+    "code/plugins/target/streams/_global/_global/out",
+    "code/plugins/target/forks/sbt-assembly/README.md",
 ]
 
 [commands]

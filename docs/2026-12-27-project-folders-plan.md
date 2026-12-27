@@ -409,7 +409,7 @@ Danh sách `known`:
 |---|---|
 | `python-venv` | `bin/`, `lib/`, `include/`, `pyvenv.cfg`, `.gitignore`, `CACHEDIR.TAG`, `.lock`, `.project`. Không có `.Python`: virtualenv tạo nó dưới dạng liên kết, mà liên kết thì không bao giờ được coi là quen |
 | `maven-target` | `classes/`, `test-classes/`, `generated-sources/`, `generated-test-sources/`, `maven-status/`, `maven-archiver/`, `surefire-reports/`, `failsafe-reports/`, `surefire/`. Không có `.jar` và `.war` |
-| `sbt-target` | thư mục có `zinc/` hoặc `sbt-*/` ở trong, `streams/`, `global-logging/`, `task-temp-directory/`, `config-classes/`, `test-reports/`, `bg-jobs/`, `.history3`, `active.json`. Không có `out/` |
+| `sbt-target` | thư mục có `zinc/` hoặc `sbt-1.0/` ở trong, `streams/`, `global-logging/`, `task-temp-directory/`, `config-classes/`, `test-reports/`, `bg-jobs/`, `.history3`, `active.json`. Không có `out/` |
 
 - [ ] **Bước 1: Test fixture** cho luật dự án, cùng kiểu với cache: `must_go`, `must_stay`, thêm `ignored` (nội dung `.gitignore`). Mỗi fixture có một thư mục **trùng tên nhưng không phải của công cụ**. Test: đúng những gì phải mất nằm trong thư mục chọn được; mọi lockfile của `again` đều có mặt trong một fixture; bỏ dấu hoặc file ở cạnh thì không còn chọn được; các luật dùng chung một tên thư mục đều có `known`; `target` của Cargo có thêm một mục lạ (`samples/x`) thì bị giữ.
 - [ ] **Bước 2: Viết năm luật,** mỗi luật một commit `rule(<id>): add ...`, thân commit nói nguồn. `cost` nói phần không quay lại đúng như mục 4.1.
