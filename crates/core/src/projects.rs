@@ -3,8 +3,8 @@
 //!
 //! One missing, unclear or unreadable piece of evidence holds a folder. The first reason is
 //! reported, and what is held is asked nothing further: the guard, the size, the names in and
-//! around the folder, Git, the running programs. Only what the measuring saw inside is told
-//! last, when nothing else holds the folder.
+//! around the folder, those above its project, Git, the running programs. Only what the measuring
+//! saw inside is told last, when nothing else holds the folder.
 
 mod roots;
 
@@ -15,7 +15,7 @@ use std::slice;
 use std::time::SystemTime;
 
 use crate::checks::{git_hold, inside_hold, project_hold, project_of, use_hold};
-use crate::evidence::{judge, rule_about};
+use crate::evidence::{Above, Judged, judge, rule_about};
 use crate::guard::{ApprovedPath, Policy, approve_build_folder};
 use crate::ports::{Measurement, PortError, ReadPorts};
 use crate::rule::{ProjectRule, Recipe};
@@ -93,6 +93,8 @@ pub fn survey(
     let found = roots::search(rules, policy, read)?;
     let inspect = |path: &PathBuf| inspect(path, rules, policy, read);
     let mut inspected: Vec<Inspected> = found.folders.iter().filter_map(inspect).collect();
+    find_repositories(&mut inspected, read);
+    hold_by_records_above(&mut inspected, read);
     hold_by_git(&mut inspected, read);
     hold_by_programs(&mut inspected, read);
     let mut folders: Vec<_> = inspected.into_iter().map(Inspected::finish).collect();
@@ -188,17 +190,44 @@ fn unheld(inspected: &mut [Inspected]) -> impl Iterator<Item = &mut BuildFolder>
     folders.filter(|folder| folder.hold.is_none())
 }
 
-/// Finds the repository of each folder, and asks Git about all the folders in one together.
+fn find_repositories(inspected: &mut [Inspected], read: &ReadPorts<'_>) {
+    for folder in unheld(inspected) {
+        match read.git.repository_of(&folder.path) {
+            Ok(Some(repository)) => folder.repository = Repository::At(repository),
+            Ok(None) => folder.repository = Repository::None,
+            Err(error) => folder.hold = Some(Hold::GitUnknown(error)),
+        }
+    }
+}
+
+/// Holds each folder that another tool may have filled, going by the folders above its project.
+/// Outside of Git nothing says where a project ends, so nothing is looked for there.
+fn hold_by_records_above(inspected: &mut [Inspected], read: &ReadPorts<'_>) {
+    let mut above = Above::new(read);
+    for folder in unheld(inspected) {
+        let Some(repository) = folder.repository.path() else {
+            continue;
+        };
+        let judged = Judged {
+            rule: &folder.rule,
+            recipe: folder.recipe.as_ref(),
+            hold: None,
+        };
+        if let Some(hold) = above.hold(&judged, &folder.path, repository) {
+            folder.hold = Some(hold);
+            // It may be the wrong one.
+            folder.recipe = None;
+        }
+    }
+}
+
+/// Asks Git about all the folders in one repository together.
 fn hold_by_git(inspected: &mut [Inspected], read: &ReadPorts<'_>) {
     let mut by_repository: BTreeMap<PathBuf, Vec<&mut BuildFolder>> = BTreeMap::new();
     for folder in unheld(inspected) {
-        match read.git.repository_of(&folder.path) {
-            Ok(None) => folder.repository = Repository::None,
-            Ok(Some(repository)) => {
-                folder.repository = Repository::At(repository.clone());
-                by_repository.entry(repository).or_default().push(folder);
-            }
-            Err(error) => folder.hold = Some(Hold::GitUnknown(error)),
+        if let Some(repository) = folder.repository.path() {
+            let repository = repository.to_owned();
+            by_repository.entry(repository).or_default().push(folder);
         }
     }
     for (repository, folders) in by_repository {

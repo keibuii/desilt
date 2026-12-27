@@ -152,6 +152,21 @@ impl Site {
         self.fakes.system.working.insert(parent, Ok(false));
     }
 
+    /// Has `folder` lie in this repository, with nothing in the folders between the two but these.
+    pub fn move_into(&mut self, repository: &Path, folder: &Path) {
+        let disk = &mut self.fakes.disk;
+        let around = Ok(Some(repository.to_owned()));
+        disk.repositories.insert(folder.to_owned(), around);
+        for above in folder.ancestors().skip(2) {
+            if above.starts_with(repository) {
+                let nothing = Ok(Vec::new());
+                disk.entries.entry(above.to_owned()).or_insert(nothing);
+            }
+        }
+        let working = &mut self.fakes.system.working;
+        working.insert(repository.to_owned(), Ok(false));
+    }
+
     pub fn find(&mut self, folder: &Path) {
         let found = self.fakes.disk.found.get_mut(Path::new(ROOT)).unwrap();
         found.as_mut().unwrap().folders.push(folder.to_owned());
@@ -406,10 +421,8 @@ pub fn monorepo() -> Site {
     let mut site = Site::empty();
     for project in ["mono/a", "mono/b", "mono/c"] {
         let build = site.add(project);
-        let mono = Ok(Some(code("mono")));
-        site.fakes.disk.repositories.insert(build, mono);
+        site.move_into(&code("mono"), &build);
     }
-    site.fakes.system.working.insert(code("mono"), Ok(false));
     site.add("solo");
     site
 }

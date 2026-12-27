@@ -4,6 +4,8 @@
 //! A name counts only with its case and for what it is on the disk: a link stands for nothing.
 //! When something is missing, unknown or cannot be read, the folder is held.
 
+mod above;
+
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::slice;
@@ -15,6 +17,8 @@ use crate::rule::{
     FolderSigns, Known, ProjectRule, Recipe, Sign, SignKind, Verified, level_matches,
 };
 use crate::survey::Hold;
+
+pub(crate) use above::Above;
 
 /// What Finder leaves in any folder that it shows. It may be in a build folder of every rule.
 pub const LEFT_BY_FINDER: &str = ".DS_Store";
@@ -83,8 +87,8 @@ impl Proof {
 }
 
 /// Asks for all evidence about one build folder anew: the names in and around it, a way to make
-/// it again that was tried, and Git. Nothing that was asked before is taken, not even which
-/// repository the folder is in.
+/// it again that was tried, the records above its project, and Git. Nothing that was asked before
+/// is taken, not even which repository the folder is in.
 ///
 /// Only `rule` is asked about, the one that the scan chose. A folder that another tool took over
 /// since then has lost the mark of this one, or holds something foreign to it.
@@ -101,6 +105,11 @@ pub(crate) fn prove(
     }
     let folder = folder.to_owned();
     let repository = read.git.repository_of(&folder).map_err(Hold::GitUnknown)?;
+    let around = repository.as_deref();
+    let mut above = Above::new(read);
+    if let Some(hold) = around.and_then(|around| above.hold(&judged, &folder, around)) {
+        return Err(hold);
+    }
     let ask = |repository: PathBuf| git_hold(&repository, slice::from_ref(&folder), read);
     if let Some(hold) = repository.and_then(ask) {
         return Err(hold);
@@ -266,11 +275,11 @@ fn weigh_recipes<'r>(
         return held(rule, Hold::NoRecord);
     }
     let would_do = |recipe: &&Recipe| filled(recipe, rule, inside);
-    let would_do: Vec<&Recipe> = recorded.iter().copied().filter(would_do).collect();
+    let would_do: Vec<&Recipe> = recorded.into_iter().filter(would_do).collect();
     let Some(&first) = would_do.first() else {
         return held(rule, Hold::OtherRecord);
     };
-    if are_of_several_tools(&recorded, inside) {
+    if are_of_several_tools(rule, folder, beside, inside) {
         return held(rule, Hold::SeveralRecords);
     }
     let tried = would_do.into_iter().find(|recipe| was_tried(recipe));
@@ -291,23 +300,35 @@ fn filled(recipe: &Recipe, rule: &ProjectRule, inside: &[Named]) -> bool {
     !marks.any(|mark| may_have(&mark.pattern, inside))
 }
 
-/// Whether ways with different commands could have filled the folder, out of those that are
-/// recorded beside it. One without a mark always could: when it takes the place of another tool,
-/// the mark of that one may stay. Whether a way was tried says nothing about it.
-fn are_of_several_tools(recorded: &[&Recipe], inside: &[Named]) -> bool {
-    let could_have = |recipe: &&&Recipe| {
-        let mark = recipe.mark.as_ref();
-        mark.is_none_or(|mark| may_have(&mark.pattern, inside))
+/// Whether ways with different commands could have filled `folder`, out of those that are recorded
+/// beside it. One without a mark always could: when it takes the place of another tool, the mark
+/// of that one may stay. As nothing inside speaks for such a way, it has to be the only one beside
+/// the folder: the other tool may have left no mark. Whether a way was tried says nothing about it.
+fn are_of_several_tools(
+    rule: &ProjectRule,
+    folder: &Path,
+    beside: &[Named],
+    inside: &[Named],
+) -> bool {
+    let is_recorded = |way: &&Recipe| {
+        let file = way.file.as_ref();
+        makes(way, folder) && file.is_none_or(|file| may_have(file, beside))
+    };
+    let recorded: Vec<&Recipe> = rule.again.iter().filter(is_recorded).collect();
+    let is_any_unmarked = recorded.iter().any(|way| way.mark.is_none());
+    let could_have = |way: &&&Recipe| {
+        let mut mark = way.mark.iter();
+        is_any_unmarked || mark.any(|mark| may_have(&mark.pattern, inside))
     };
     let mut commands = recorded.iter().filter(could_have).map(|way| &way.command);
     let first = commands.next();
     commands.any(|command| Some(command) != first)
 }
 
-/// Whether something inside may be the mark of another tool. The spelling and the kind do not
-/// matter, as nothing is taken for granted from it.
-fn may_have(mark: &str, inside: &[Named]) -> bool {
-    inside.iter().any(|named| level_matches(mark, &named.name))
+/// Whether the listing may have the record or the mark of another tool. The spelling and the kind
+/// do not matter, as nothing is taken for granted from it.
+fn may_have(name: &str, listing: &[Named]) -> bool {
+    listing.iter().any(|named| level_matches(name, &named.name))
 }
 
 /// Whether what the command makes is called like `folder`.

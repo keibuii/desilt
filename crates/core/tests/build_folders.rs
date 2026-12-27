@@ -24,8 +24,8 @@ mod tests {
     use desilt_core::usage::{Bytes, CloneInfo, FileRecord, Usage};
 
     use crate::site::{
-        Site, Step, app, asked_projects, build, builds, built_by_sbt, code, file, folder, listed,
-        monorepo, pieces, tool, with_custom,
+        ROOT, Site, Step, app, asked_projects, build, builds, built_by_sbt, code, file, folder,
+        listed, monorepo, pieces, tool, with_custom,
     };
     use crate::support::Call;
 
@@ -205,6 +205,7 @@ mod tests {
             Call::Entries(parent),
             Call::Entries(build.clone()),
             Call::RepositoryOf(build.clone()),
+            Call::Entries(repository.to_owned()),
             Call::SeesAny(repository.to_owned(), just_it.clone()),
             Call::RepositoryOf(build.clone()),
             Call::AnyRunningFrom(just_it),
@@ -316,6 +317,29 @@ mod tests {
         for piece in pieces() {
             assert_skipped(&piece.hold, piece.step == Step::Approve, piece.lose);
         }
+    }
+
+    /// `app` turns out to be a part of a repository around it, which holds `other.lock` or not.
+    fn joins_a_workspace(site: &mut Site, with_a_record: bool) {
+        site.move_into(Path::new(ROOT), &build());
+        if with_a_record {
+            site.listing(Path::new(ROOT)).push(file("other.lock"));
+        }
+    }
+
+    #[test]
+    fn leaves_a_folder_alone_when_a_folder_above_has_a_record_of_another_tool_by_now() {
+        for removal in BOTH {
+            let (status, _) = after_scan(removal, |site| joins_a_workspace(site, false));
+            assert_eq!(status, Status::Done);
+        }
+        assert_skipped(&Hold::SeveralRecords, false, |site| {
+            joins_a_workspace(site, true);
+        });
+        assert_skipped(&Hold::Unreadable(PortError::Denied), false, |site| {
+            joins_a_workspace(site, false);
+            site.cannot_list(Path::new(ROOT), PortError::Denied);
+        });
     }
 
     const CHANGED: Hold = Hold::Refused(Refusal::ChangedSinceScan);

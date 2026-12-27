@@ -24,11 +24,11 @@ mod tests {
     use desilt::args::Args;
     use desilt::prompt::Terminal;
     use desilt_core::ports::{PortError, RunningApps};
-    use desilt_core::rule;
+    use desilt_core::rule::{self, Verified};
     use serde_json::{Value, json};
 
     use crate::common::{Fake, printed, snapshot, text};
-    use crate::projects::{LOOKING, below, like_the_design, refused, rules, scan};
+    use crate::projects::{LOOKING, below, like_the_design, refused, repository, rules, scan};
 
     fn seconds(time: SystemTime) -> u64 {
         time.duration_since(UNIX_EPOCH).unwrap().as_secs()
@@ -121,6 +121,46 @@ Nothing is selected for you.     Next: desilt clean --projects ~/code
         let seen = told(&document, "/code/old-tool/node_modules");
         assert_eq!(seen["in_git"], true);
         assert_eq!(seen["hold"]["reason"], "seen_by_git");
+    }
+
+    /// What is said about the packages of `code/mono/apps/shop`, which npm installed, when
+    /// `lockfile` is at the top of `code/mono`: the command, and why the folder is held.
+    fn said_below(lockfile: &str, is_in_git: bool) -> (Value, Value) {
+        let mut rule = rule::embedded_projects();
+        rule.retain(|rule| rule.id.0 == "node-modules");
+        for way in &mut rule[0].again {
+            way.evidence.verified = Verified::On("made up for this test".to_owned());
+        }
+        let fake = Fake::new();
+        fake.real_git();
+        if is_in_git {
+            repository(&fake, "code/mono", "node_modules/\n");
+        }
+        fake.file(&format!("code/mono/{lockfile}"), 1);
+        for file in [
+            "package.json",
+            "package-lock.json",
+            "node_modules/.package-lock.json",
+        ] {
+            fake.file(&format!("code/mono/apps/shop/{file}"), 1);
+        }
+        let package = "code/mono/apps/shop/node_modules/left-pad/index.js";
+        fake.file(package, 1_000_000);
+        let code = below(&fake, "code");
+        let arguments = ["scan", "--projects", &code, "--json"];
+        let printed = printed(&fake.app(Vec::new(), rule), &arguments);
+        let document = serde_json::from_str(&printed).unwrap();
+        let told = told(&document, "/apps/shop/node_modules");
+        (told["make_again"].clone(), told["hold"]["reason"].clone())
+    }
+
+    #[test]
+    fn holds_packages_that_the_workspace_around_them_may_have_installed_anew() {
+        let held = (Value::Null, json!("records_of_several_tools"));
+        assert_eq!(said_below("pnpm-lock.yaml", true), held);
+        let offered = (json!("npm ci"), Value::Null);
+        assert_eq!(said_below("package-lock.json", true), offered);
+        assert_eq!(said_below("pnpm-lock.yaml", false), offered);
     }
 
     #[test]

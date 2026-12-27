@@ -388,7 +388,7 @@ verified = "pending"
             ),
             (
                 Hold::SeveralRecords,
-                "skipped: the files beside it are of more than one tool, and any of these could have installed it",
+                "skipped: the files beside it or in a folder above are of more than one tool, and any of these could have installed it",
                 "records_of_several_tools",
             ),
         ]

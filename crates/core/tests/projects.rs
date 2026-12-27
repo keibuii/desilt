@@ -24,7 +24,7 @@ mod tests {
 
     use crate::site::{
         Piece, ROOT, Site, Step, TRIED, again, app, asked_projects, build, builds, built_by_sbt,
-        code, file, folder, listed, monorepo, odd, pieces, rule, tool, with_custom,
+        code, denied, file, folder, listed, monorepo, odd, pieces, rule, tool, with_custom,
     };
     use crate::support::{Call, Fakes, facts, measurement};
 
@@ -673,6 +673,213 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
         assert_eq!(packages_made_again(all, &lockfiles, &marks), offered);
     }
 
+    /// The rule for packages as if each of its ways had been tried.
+    fn packages_rule() -> ProjectRule {
+        shipped("node-modules", |_| true)
+    }
+
+    const PACKAGE: &str = "mono/apps/shop";
+
+    /// `mono/apps/shop`, which npm installed before it became a part of the repository `mono`.
+    /// The repository holds `top`.
+    fn package_in_a_workspace(rule: ProjectRule, top: &[&str]) -> Site {
+        let mut site = Site::empty();
+        site.rules = vec![rule];
+        let packages = code(PACKAGE).join("node_modules");
+        let beside = [file("package.json"), file("package-lock.json")];
+        site.put(&packages, &beside, &[file(".package-lock.json")]);
+        site.move_into(&code("mono"), &packages);
+        let top = top.iter().map(|name| file(name));
+        site.listing(&code("mono")).extend(top);
+        site
+    }
+
+    fn answer(site: &Site) -> Answer {
+        let found = site.only();
+        (found.recipe.map(|recipe| recipe.command), found.hold)
+    }
+
+    fn with_npm() -> Answer {
+        (Some("npm ci".to_owned()), None)
+    }
+
+    // pnpm puts its mark only at the top, and leaves the one of npm in the package.
+    #[test]
+    fn holds_a_package_in_a_workspace_of_another_tool() {
+        let lockfiles = ["pnpm-lock.yaml", "yarn.lock", "bun.lock", "deno.lock"];
+        let at_the_top =
+            lockfiles.map(|name| answer(&package_in_a_workspace(packages_rule(), &[name])));
+        assert_eq!(at_the_top, lockfiles.map(|_| several()));
+
+        let between = lockfiles.map(|name| {
+            let mut site = package_in_a_workspace(packages_rule(), &[]);
+            site.listing(&code("mono/apps")).push(file(name));
+            answer(&site)
+        });
+        assert_eq!(between, lockfiles.map(|_| several()));
+    }
+
+    #[test]
+    fn a_way_above_that_was_not_tried_is_a_doubt_as_well() {
+        let only_npm = shipped("node-modules", |at| at == 0);
+        let site = package_in_a_workspace(only_npm, &["pnpm-lock.yaml"]);
+        assert_eq!(answer(&site), several());
+    }
+
+    #[test]
+    fn a_workspace_of_the_same_tool_is_no_doubt() {
+        for top in [
+            &["package.json"][..],
+            &["package-lock.json"],
+            &["npm-shrinkwrap.json"],
+        ] {
+            let site = package_in_a_workspace(packages_rule(), top);
+            assert_eq!(answer(&site), with_npm(), "{top:?}");
+        }
+    }
+
+    // Both kinds of Yarn have the same lockfile, so the one above may be of the other kind.
+    #[test]
+    fn holds_what_yarn_installed_below_another_lockfile_of_yarn() {
+        let mut site = package_in_a_workspace(packages_rule(), &["yarn.lock"]);
+        let packages = code(PACKAGE).join("node_modules");
+        *site.listing(&code(PACKAGE)) = vec![file("package.json"), file("yarn.lock")];
+        *site.listing(&packages) = vec![file(".yarn-integrity")];
+        assert_eq!(answer(&site), several());
+    }
+
+    // What lies around the repository is another project.
+    #[test]
+    fn looks_no_further_up_than_the_repository() {
+        let mut site = Site::empty();
+        site.rules = vec![packages_rule()];
+        let top = code("mono/node_modules");
+        let beside = [file("package.json"), file("pnpm-lock.yaml")];
+        site.put(&top, &beside, &[file(".modules.yaml")]);
+        site.listing(Path::new(ROOT))
+            .push(file("package-lock.json"));
+        let with_pnpm = (Some("pnpm install --frozen-lockfile".to_owned()), None);
+        assert_eq!(answer(&site), with_pnpm);
+
+        // One that is nested in another ends at its own top.
+        let mut nested = package_in_a_workspace(packages_rule(), &["pnpm-lock.yaml"]);
+        let packages = code(PACKAGE).join("node_modules");
+        let own = Ok(Some(code(PACKAGE)));
+        nested.fakes.disk.repositories.insert(packages, own);
+        nested.fakes.system.working.insert(code(PACKAGE), Ok(false));
+        assert_eq!(answer(&nested), with_npm());
+    }
+
+    // Nothing says where a project ends there. A question about a folder above would panic.
+    #[test]
+    fn looks_at_nothing_above_a_project_outside_of_git() {
+        let mut site = package_in_a_workspace(packages_rule(), &["pnpm-lock.yaml"]);
+        let packages = code(PACKAGE).join("node_modules");
+        site.fakes.disk.repositories.insert(packages, Ok(None));
+        for above in ["mono", "mono/apps"] {
+            site.fakes.disk.entries.remove(&code(above));
+        }
+        site.fakes.system.working.insert(code(PACKAGE), Ok(false));
+        assert_eq!(answer(&site), with_npm());
+    }
+
+    #[test]
+    fn holds_a_package_when_a_folder_above_cannot_be_read() {
+        for above in ["mono", "mono/apps"] {
+            let mut site = package_in_a_workspace(packages_rule(), &[]);
+            site.cannot_list(&code(above), PortError::Denied);
+            assert_eq!(answer(&site), (None, Some(denied())), "{above}");
+        }
+    }
+
+    // As for a mark: nothing is taken for granted from it.
+    #[test]
+    fn a_record_with_another_spelling_or_kind_is_a_doubt_as_well() {
+        let odd = || {
+            [
+                file("PNPM-lock.yaml"),
+                folder("pnpm-lock.yaml"),
+                link("pnpm-lock.yaml"),
+            ]
+        };
+        let above = odd().map(|record| {
+            let mut site = package_in_a_workspace(packages_rule(), &[]);
+            site.listing(&code("mono")).push(record);
+            answer(&site)
+        });
+        assert_eq!(above, [several(), several(), several()]);
+
+        let beside = odd().map(|record| {
+            let mut site = package_in_a_workspace(packages_rule(), &[]);
+            site.listing(&code(PACKAGE)).push(record);
+            let packages = code(PACKAGE).join("node_modules");
+            site.listing(&packages).push(file(".modules.yaml"));
+            answer(&site)
+        });
+        assert_eq!(beside, [several(), several(), several()]);
+    }
+
+    #[test]
+    fn a_way_above_counts_only_for_the_folder_that_it_makes() {
+        let environment = |name: &str| {
+            let mut site = Site::empty();
+            site.rules = vec![shipped("python-venv", |_| true)];
+            let folder = code("mono/api").join(name);
+            site.put(&folder, &[file("requirements.txt")], &[file("pyvenv.cfg")]);
+            site.move_into(&code("mono"), &folder);
+            site.listing(&code("mono")).push(file("uv.lock"));
+            answer(&site)
+        };
+        assert_eq!(environment(".venv"), several());
+        let pip = "python3 -m venv venv && venv/bin/pip install -r requirements.txt";
+        assert_eq!(environment("venv"), (Some(pip.to_owned()), None));
+    }
+
+    #[test]
+    fn asks_git_about_no_folder_that_a_record_above_holds() {
+        let mut site = package_in_a_workspace(packages_rule(), &["pnpm-lock.yaml"]);
+        site.fakes.disk.seen_by_git.clear();
+        let found = site.only();
+        assert_eq!(found.hold, Some(Hold::SeveralRecords));
+        assert_eq!(found.repository, Repository::At(code("mono")));
+    }
+
+    #[test]
+    fn lists_a_folder_above_once_for_all_that_lie_below_it() {
+        let site = monorepo();
+        site.holds();
+        let times = listed(&site)
+            .iter()
+            .filter(|dir| **dir == code("mono"))
+            .count();
+        assert_eq!(times, 1);
+    }
+
+    // npm 6 leaves no mark. So that none is there does not say that it was Bun.
+    #[test]
+    fn a_way_without_a_mark_needs_to_be_the_only_one() {
+        let beside_bun = |lockfile: &str, marks: &[Named]| {
+            packages_made_again(packages_rule(), &["bun.lock", lockfile], marks)
+        };
+        let lockfiles = [
+            "package-lock.json",
+            "npm-shrinkwrap.json",
+            "pnpm-lock.yaml",
+            "yarn.lock",
+            "deno.lock",
+        ];
+        assert_eq!(
+            lockfiles.map(|name| beside_bun(name, &[])),
+            lockfiles.map(|_| several())
+        );
+
+        let bun = (Some("bun install --frozen-lockfile".to_owned()), None);
+        assert_eq!(beside_bun("bun.lockb", &[]), bun);
+        // The mark of a third tool speaks against both.
+        let nothing = (None, Some(Hold::OtherRecord));
+        assert_eq!(beside_bun("yarn.lock", &[file(".modules.yaml")]), nothing);
+    }
+
     #[test]
     fn knows_what_deno_installed_by_the_folder_that_it_keeps_inside() {
         let of_deno = [folder(".deno")];
@@ -698,11 +905,6 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
             (command.as_deref(), hold),
             (Some("deno ci"), Some(Hold::NotVerified))
         );
-    }
-
-    /// The rule for packages as if each of its ways had been tried.
-    fn packages_rule() -> ProjectRule {
-        shipped("node-modules", |_| true)
     }
 
     #[test]
@@ -836,8 +1038,7 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
     fn takes_the_repository_for_the_project_or_else_the_folder_around() {
         let mut site = Site::empty();
         let inside = site.add("mono/apps/shop");
-        let mono = Ok(Some(code("mono")));
-        site.fakes.disk.repositories.insert(inside, mono);
+        site.move_into(&code("mono"), &inside);
         let alone = site.add("alone");
         site.fakes.disk.repositories.insert(alone, Ok(None));
         site.fakes.system.working.clear();

@@ -38,8 +38,8 @@ pub enum Hold {
     /// Something beside a build folder does, but nothing inside shows that the tool which wrote
     /// it also filled the folder.
     OtherRecord,
-    /// What is beside a build folder is of more than one tool, and any of these could have filled
-    /// it. So the command of one may be the wrong one.
+    /// What is beside a build folder, or above its project in the same repository, is of more than
+    /// one tool, and any of these could have filled it. So the command of one may be the wrong one.
     SeveralRecords,
     /// Git tracks something in a build folder, or does not ignore all of it.
     SeenByGit,
