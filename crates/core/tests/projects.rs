@@ -1003,6 +1003,29 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
         }
     }
 
+    // Each question would be waited for as long again. Another repository may be well.
+    #[test]
+    fn does_not_ask_again_when_git_did_not_answer_in_time() {
+        let mut site = monorepo();
+        let slow = PortError::TimedOut("git".to_owned());
+        let seen = &mut site.fakes.disk.seen_by_git;
+        seen.insert(code("mono/b/build"), Err(slow.clone()));
+
+        let holds = site.holds();
+
+        let unknown = || Some(Hold::GitUnknown(slow.clone()));
+        let expected = [
+            ("mono/a", unknown()),
+            ("mono/b", unknown()),
+            ("mono/c", unknown()),
+            ("solo", None),
+        ];
+        assert_eq!(holds, held(&expected));
+        let together = (code("mono"), builds(&["mono/a", "mono/b", "mono/c"]));
+        let alone = (code("solo"), builds(&["solo"]));
+        assert_eq!(asked_git(&site), [together, alone]);
+    }
+
     #[test]
     fn does_not_ask_git_twice_about_the_only_folder_of_a_repository() {
         let mut site = Site::ready();

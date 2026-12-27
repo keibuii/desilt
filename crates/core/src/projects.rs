@@ -245,15 +245,17 @@ fn hold_by_programs(inspected: &mut [Inspected], read: &ReadPorts<'_>) {
 }
 
 /// Asks about all folders at once. When that does not clear them, asks about each alone, so that
-/// only the ones with a fault of their own are held.
-fn hold_each(mut folders: Vec<&mut BuildFolder>, ask: &dyn Fn(&[PathBuf]) -> Option<Hold>) {
+/// only the ones with a fault of their own are held. Not after a question that was waited for in
+/// vain: it was about all of them, and each alone could take as long again.
+fn hold_each(folders: Vec<&mut BuildFolder>, ask: &dyn Fn(&[PathBuf]) -> Option<Hold>) {
     let paths: Vec<PathBuf> = folders.iter().map(|folder| folder.path.clone()).collect();
-    let together = ask(&paths);
-    if together.is_none() {
+    let Some(together) = ask(&paths) else {
         return;
-    }
-    if let [only] = folders.as_mut_slice() {
-        only.hold = together;
+    };
+    if folders.len() == 1 || matches!(together, Hold::GitUnknown(PortError::TimedOut(_))) {
+        for folder in folders {
+            folder.hold = Some(together.clone());
+        }
         return;
     }
     for (folder, path) in folders.into_iter().zip(&paths) {

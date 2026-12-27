@@ -162,7 +162,7 @@ sequenceDiagram
     C->>C: render::projects
 ```
 
-Thư mục đã có lý do giữ lại thì không bị hỏi thêm. Thư mục bị chốt chặn từ chối thì không được đo. Thư mục qua được chốt chặn thì được đo để hiện dung lượng, kể cả khi bị giữ vì lý do khác. `git.sees_any` được hỏi một lần cho mọi thư mục trong cùng repo, và `any_running_from` một lần cho mọi thư mục. Câu trả lời gộp không sạch thì hỏi lại từng thư mục, để chỉ giữ đúng thư mục có lỗi. `any_working_in` thì hỏi riêng cho từng thư mục.
+Thư mục đã có lý do giữ lại thì không bị hỏi thêm. Thư mục bị chốt chặn từ chối thì không được đo. Thư mục qua được chốt chặn thì được đo để hiện dung lượng, kể cả khi bị giữ vì lý do khác. `git.sees_any` được hỏi một lần cho mọi thư mục trong cùng repo, và `any_running_from` một lần cho mọi thư mục. Câu trả lời gộp không sạch thì hỏi lại từng thư mục, để chỉ giữ đúng thư mục có lỗi. Riêng khi Git không trả lời kịp thì không hỏi lại: mọi thư mục trong câu hỏi đó đều bị giữ với lý do này, vì mỗi câu hỏi nữa có thể phải chờ lâu như vậy. `any_working_in` thì hỏi riêng cho từng thư mục.
 
 ## Xoá một thư mục build: `clean --projects`
 
