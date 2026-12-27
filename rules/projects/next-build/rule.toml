@@ -14,7 +14,7 @@ running = ["node", "npm", "pnpm", "yarn", "bun", "bun.exe", "deno"]
 name = "Next.js build folder"
 made_by = "Next.js"
 recreated_by = "Next.js builds it again"
-cost = "The application has to be built again before `next start` can run it, and the next build takes longer. Pages and data that it stored while it ran do not come back as they were"
+cost = "The application has to be built again before `next start` can run it. That build takes longer, and needs the packages of the project installed first. Pages and data that it stored while it ran do not come back as they were"
 
 # The page speaks of `next build`. As `next` is not on the PATH, `npx` has to run the one that the
 # project installed: https://docs.npmjs.com/cli/v11/commands/npx

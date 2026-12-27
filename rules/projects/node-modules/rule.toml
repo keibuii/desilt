@@ -12,7 +12,7 @@ running = ["node", "npm", "pnpm", "yarn", "bun", "bun.exe", "deno"]
 name = "Installed packages"
 made_by = "npm, pnpm, Yarn, Bun or Deno"
 recreated_by = "npm, pnpm, Yarn, Bun or Deno installs what the lockfile lists again"
-cost = "The project does not run until its packages are installed again, which takes a network connection. Changes made by hand in a package are gone, and so are packages that were linked (`npm link`) or installed without being saved. Code that a tool generated into a package after the install does not come back by itself. A package that its server no longer has, or that needs a login, may not install again"
+cost = "The project does not run until its packages are installed again, over the network. You lose changes made by hand in a package, packages that were linked (`npm link`) or not saved, and anything of your own in the folder. Code that a tool generated into a package later does not come back by itself. A package that is gone from its server, or needs a login, may not install again. `npm ci` needs the flags the lockfile was made with, such as `--legacy-peer-deps`"
 
 # One lockfile may be left over from another tool, so what is inside has to be of the same one.
 # When it could be of more than one tool, the folder is held.
