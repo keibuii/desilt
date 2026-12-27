@@ -4,6 +4,7 @@
 //! about this one alone. The slow walk comes first, so that the answers that decide are as fresh
 //! as they can be.
 
+use std::path::PathBuf;
 use std::slice;
 
 use super::{Run, Status, refused, unreadable};
@@ -47,14 +48,18 @@ impl Run<'_> {
     }
 
     /// Reads the folder, clears it with the proof and removes it. Nothing may come between the
-    /// last two.
-    pub(super) fn remove_build_folder(&self, step: &Step, proof: Proof) -> Result<(), Status> {
+    /// last two. Returns where it lies in the Trash now, if the system says so.
+    pub(super) fn remove_build_folder(
+        &self,
+        step: &Step,
+        proof: Proof,
+    ) -> Result<Option<PathBuf>, Status> {
         let fresh = self.facts(step.target.as_path())?;
         let cleared = clear_build_folder(&step.target, fresh, proof, self.policy);
         let cleared = cleared.map_err(refused)?;
         let removed = match way(&step.operation) {
             Removal::Trash => self.write.remover.trash_folder(cleared),
-            Removal::Permanent => self.write.remover.delete_folder(cleared),
+            Removal::Permanent => self.write.remover.delete_folder(cleared).map(|()| None),
         };
         removed.map_err(Status::Failed)
     }

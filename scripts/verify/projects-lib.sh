@@ -224,18 +224,23 @@ content_of() {
   (cd "$1" && fingerprint .)
 }
 
-# All of them can be called `target` in the Trash, so each goes where the same content was.
+# All of them can be called `target` in the Trash, so each is looked for where the log says it lies.
+# What is there has to be what was removed.
 put_back() {
   local item at
-  while IFS= read -r item; do
-    content_of "$HOME/.Trash/$item" > "$WORK/content"
-    for at in "${!CACHE[@]}"; do
-      cmp -s "$WORK/content" "$WORK/content.$at" || continue
-      mv -v "$HOME/.Trash/$item" "${CACHE[at]}"
-      continue 2
-    done
-    fail "the Trash has something else than what was removed: $item"
-  done < "$WORK/trash.new"
+  for at in "${!CACHE[@]}"; do
+    item=$(moved_to "${CACHE[at]}")
+    [ "${item%/*}" = "$HOME/.Trash" ] && grep -qxF "${item##*/}" "$WORK/trash.new" ||
+      fail "the log says that ${CACHE[at]} lies in $item, which is nothing new in the Trash"
+    content_of "$item" > "$WORK/content"
+    same "$WORK/content.$at" "$WORK/content" "what the log says is ${CACHE[at]}"
+    mv -v "$item" "${CACHE[at]}"
+  done
+}
+
+# Where a folder lies in the Trash, by what the last cleaning wrote into the log.
+moved_to() {
+  jq -r --arg path "$1" 'select(.event == "finished" and .path == $path).moved_to' "$WORK/logged"
 }
 
 # for_good [little|nothing]: removes the build folders for good, and proves that they gave what was

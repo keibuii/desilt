@@ -140,7 +140,7 @@ Thư mục cũng bị giữ lại khi nó chứa một repo Git, không đọc �
 
 Không có code nào trong dự án của bạn được chạy. Chương trình duy nhất được hỏi về chúng là Git, và nó không được ghi hay dùng mạng.
 
-**Ngay trước khi xoá một thư mục, mọi điều được hỏi lại** cho riêng thư mục đó. Có gì đã đổi thì nó bị bỏ qua. Cả thư mục vào Thùng rác thành một mục, để bạn kéo ngược ra được. Với `--permanent` thì xoá thẳng.
+**Ngay trước khi xoá một thư mục, mọi điều được hỏi lại** cho riêng thư mục đó. Có gì đã đổi thì nó bị bỏ qua. Cả thư mục vào Thùng rác thành một mục, để bạn kéo ngược ra được. Vì nhiều thư mục trùng tên nhau ở đó, log `~/Library/Logs/desilt/operations.jsonl` ghi mỗi cái nằm ở đâu (`moved_to`). Với `--permanent` thì xoá thẳng.
 
 | Mục | Id | Thư mục | Bạn mất gì |
 |---|---|---|---|

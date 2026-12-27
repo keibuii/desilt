@@ -168,7 +168,7 @@ Khác với luật cache, chương trình đang chạy ở dự án **khác** kh
 - **Chọn theo thư mục, không theo luật.** Kế hoạch hiện nay nhận danh sách id của luật. Ở đây một luật có nhiều thư mục, nên lựa chọn phải là từng thư mục.
 - **Quyết định vẫn nằm trong `core`.** `platform` chỉ đọc bằng chứng và trả về, `core` xét. `scan` và `--dry-run` vẫn không có đường tới phần xoá.
 - **Đo.** Dùng đúng cách tính "at least" hiện nay. `node_modules` của pnpm có thể chỉ lấy lại được rất ít dù trông rất lớn, và con số phải nói đúng điều đó.
-- **Xoá.** Cả thư mục vào Thùng rác thành **một** mục, không phải từng file con như với cache, để kéo ngược ra được. `--permanent` thì xoá thẳng. Không chạy lệnh nào của công cụ.
+- **Xoá.** Cả thư mục vào Thùng rác thành **một** mục, không phải từng file con như với cache, để kéo ngược ra được. Nhiều thư mục trùng tên nhau ở đó, nên nhật ký ghi mỗi cái nằm ở đâu. `--permanent` thì xoá thẳng. Không chạy lệnh nào của công cụ.
 - **Ngay trước khi xoá,** đọc lại toàn bộ bằng chứng: file ở cạnh, dấu, mục lạ, lockfile, Git, chương trình đang chạy, và thư mục vẫn là thư mục đã quét. Khác đi thì bỏ qua. Nhật ký ghi trước như hiện nay.
 
 ## 6. Không làm trong đợt này

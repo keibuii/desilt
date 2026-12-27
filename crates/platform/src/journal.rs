@@ -110,6 +110,9 @@ impl Journal for FileJournal {
         if let Some(reason) = reason {
             event["reason"] = reason.into();
         }
+        if let Some(moved_to) = &outcome.moved_to {
+            event["moved_to"] = moved_to.to_string_lossy().into();
+        }
         // The removal is over, and nothing can be undone: there is nobody to tell.
         let _ = self.append(&event);
     }
@@ -217,6 +220,7 @@ mod tests {
             rule: step.rule_id().clone(),
             target: step.target.clone(),
             status,
+            moved_to: None,
         }
     }
 
@@ -283,6 +287,28 @@ mod tests {
             json!({"event": "finished", "rule": "pnpm-store", "path": pnpm,
                 "status": "failed", "reason": "`pnpm` failed: no"}),
         ]
+    }
+
+    // Twenty of them can be called `node_modules` there.
+    #[test]
+    fn says_where_in_the_trash_a_folder_lies_when_it_is_known() {
+        let home = Home::new();
+        let plan = home.plan(Removal::Trash);
+        let (_temp, logs) = folder();
+        let journal = FileJournal::open(&logs).unwrap();
+        let mut moved = outcome(&plan.steps()[0], Status::Done);
+        journal.finished(&moved);
+        moved.moved_to = Some(home.path(".Trash/target 18.22.31"));
+        journal.finished(&moved);
+
+        let [unknown, known] = &lines(&logs)[..] else {
+            panic!("not two lines");
+        };
+
+        assert_eq!(unknown.get("moved_to"), None);
+        let there = home.path(".Trash/target 18.22.31");
+        assert_eq!(known["moved_to"], there.to_str().unwrap());
+        assert_eq!(known["path"], unknown["path"]);
     }
 
     #[test]

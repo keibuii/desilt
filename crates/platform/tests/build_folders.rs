@@ -15,7 +15,7 @@ mod tests {
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::path::{Path, PathBuf};
 
-    use desilt_core::clean::{Status, execute};
+    use desilt_core::clean::{Outcome, Status, execute};
     use desilt_core::guard::{ClearedFolder, ClearedPath};
     use desilt_core::plan::{Removal, build_for_projects};
     use desilt_core::ports::{PortError, Remover, RunningApps, WritePorts};
@@ -23,6 +23,7 @@ mod tests {
     use desilt_core::rule::parse_project;
     use desilt_platform::MacPlatform;
     use desilt_platform::remover::FsRemover;
+    use serde_json::Value;
     use tempfile::TempDir;
 
     use super::support::ApfsImage;
@@ -82,7 +83,7 @@ verified = "Tool 1, macOS 27.3, 2026-12-27"
             panic!("a build folder was taken for a cache");
         }
 
-        fn trash_folder(&self, target: ClearedFolder) -> Result<(), PortError> {
+        fn trash_folder(&self, target: ClearedFolder) -> Result<Option<PathBuf>, PortError> {
             (self.0)();
             FsRemover.trash_folder(target)
         }
@@ -141,6 +142,10 @@ verified = "Tool 1, macOS 27.3, 2026-12-27"
         /// Looks for build folders, chooses the one of `app` and removes it. `meanwhile` is
         /// called after the last check of the core.
         fn remove(&self, removal: Removal, meanwhile: impl Fn()) -> Status {
+            self.remove_with(removal, &Meanwhile(meanwhile)).status
+        }
+
+        fn remove_with(&self, removal: Removal, remover: &dyn Remover) -> Outcome {
             let platform = MacPlatform::new(&self.0, OsString::new()).unwrap();
             let platform = platform.with_apps(Box::new(NothingRuns));
             let named = [self.0.join("code")];
@@ -156,11 +161,11 @@ verified = "Tool 1, macOS 27.3, 2026-12-27"
             let roots = &policy.project_roots;
             let writers = platform.open_project_writers(roots).unwrap();
             let write = WritePorts {
-                remover: &Meanwhile(meanwhile),
+                remover,
                 ..writers.ports()
             };
             let mut outcomes = execute(plan, writers.policy(), &read, &write);
-            outcomes.remove(0).status
+            outcomes.remove(0)
         }
 
         fn delete(&self) -> Status {
@@ -339,6 +344,53 @@ verified = "Tool 1, macOS 27.3, 2026-12-27"
         assert_whole(&home.0.join("aside"));
     }
 
+    /// Stands in for the Trash: what goes there is moved to this place, which is told or not.
+    struct MadeUpTrash {
+        place: PathBuf,
+        is_told: bool,
+    }
+
+    impl Remover for MadeUpTrash {
+        fn trash_contents(&self, _: ClearedPath) -> Result<(), PortError> {
+            panic!("a build folder was taken for a cache");
+        }
+
+        fn delete_contents(&self, _: ClearedPath) -> Result<(), PortError> {
+            panic!("a build folder was taken for a cache");
+        }
+
+        #[expect(clippy::disallowed_methods, reason = "moves the test's own folder")]
+        fn trash_folder(&self, target: ClearedFolder) -> Result<Option<PathBuf>, PortError> {
+            fs::rename(target.as_path(), &self.place).unwrap();
+            Ok(self.is_told.then(|| self.place.clone()))
+        }
+
+        fn delete_folder(&self, _: ClearedFolder) -> Result<(), PortError> {
+            panic!("a folder for the Trash was deleted");
+        }
+    }
+
+    #[test]
+    fn the_log_says_where_in_the_trash_a_folder_lies() {
+        for is_told in [true, false] {
+            let (_temp, home) = home();
+            let place = home.0.join("build 18.22.31");
+            let trash = MadeUpTrash { place, is_told };
+
+            let outcome = home.remove_with(Removal::Trash, &trash);
+
+            assert_eq!(outcome.status, Status::Done);
+            assert_whole(&trash.place);
+            let log = home.0.join("Library/Logs/desilt/operations.jsonl");
+            let log = fs::read_to_string(log).unwrap();
+            let last: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+            assert_eq!(last["status"], "done");
+            assert_eq!(last["path"], home.build().to_str().unwrap());
+            let place = is_told.then(|| trash.place.to_str().unwrap());
+            assert_eq!(last.get("moved_to").and_then(Value::as_str), place);
+        }
+    }
+
     // It is mounted after the last check of the core, which would see it.
     #[test]
     #[ignore = "makes an APFS disk image, which has left a hung formatter on a Mac; CI runs it"]
@@ -374,7 +426,8 @@ verified = "Tool 1, macOS 27.3, 2026-12-27"
         assert_eq!(device(&home.build()), device(image.path()));
         assert_ne!(device(&home.build()), device(&std::env::temp_dir()));
 
-        assert_eq!(home.remove(Removal::Trash, || {}), Status::Done);
+        let outcome = home.remove_with(Removal::Trash, &FsRemover);
+        assert_eq!(outcome.status, Status::Done);
 
         home.assert_the_rest_stays();
         let user = fs::metadata(&home.0).unwrap().uid();
@@ -384,5 +437,11 @@ verified = "Tool 1, macOS 27.3, 2026-12-27"
         items.retain(|name| name != OsStr::new(".DS_Store"));
         assert_eq!(items, ["build"]);
         assert_whole(&trash.join("build"));
+        // The system may spell the way to the volume otherwise.
+        let real = |path: &Path| fs::canonicalize(path).unwrap();
+        let said = outcome
+            .moved_to
+            .expect("the system did not say where it is");
+        assert_eq!(real(&said), real(&trash.join("build")));
     }
 }

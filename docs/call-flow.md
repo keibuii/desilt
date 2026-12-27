@@ -189,12 +189,13 @@ sequenceDiagram
     K->>G: clear_build_folder(approved, fresh, proof, policy)
     G-->>K: ClearedFolder
     K->>W: remover.trash_folder hoặc delete_folder
+    W-->>K: chỗ của thư mục trong Thùng rác, nếu hệ thống có nói
     K->>W: journal.finished
 ```
 
 `shown` là cách tạo lại mà người dùng đã đọc trong kế hoạch. Nếu nay một lệnh khác mới tạo lại được thư mục, nó bị giữ với lý do `WayBackChanged`.
 
-Sai ở bước nào thì thư mục đó bị bỏ qua hoặc báo lỗi, và các thư mục khác vẫn chạy. Cả thư mục vào Thùng rác thành một mục. Không lệnh nào của công cụ được chạy.
+Sai ở bước nào thì thư mục đó bị bỏ qua hoặc báo lỗi, và các thư mục khác vẫn chạy. Cả thư mục vào Thùng rác thành một mục, và dòng `finished` của log ghi nó nằm ở đâu (`moved_to`). Không lệnh nào của công cụ được chạy.
 
 ## `explain`
 

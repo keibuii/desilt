@@ -24,14 +24,17 @@ impl Remover for FsRemover {
         // First of all, so that nothing is moved when it refuses.
         #[cfg(debug_assertions)]
         refuse_the_accounts_volume(target.as_path())?;
-        empty(&target, |entry, _| Ok(trash::move_to_trash(entry)?))
+        empty(&target, |entry, _| {
+            trash::move_to_trash(entry)?;
+            Ok(())
+        })
     }
 
     fn delete_contents(&self, target: ClearedPath) -> Result<(), PortError> {
         empty(&target, delete)
     }
 
-    fn trash_folder(&self, target: ClearedFolder) -> Result<(), PortError> {
+    fn trash_folder(&self, target: ClearedFolder) -> Result<Option<PathBuf>, PortError> {
         // First of all, as above.
         #[cfg(debug_assertions)]
         refuse_the_accounts_volume(target.as_path())?;
@@ -165,10 +168,11 @@ impl Tried {
 
 /// Removes the cleared folder itself with `remove`, as one entry of the folder it is in. One
 /// that is not there any more is a failure: it may have been moved, and nothing was removed.
-fn remove_whole(
+/// Returns what `remove` does.
+fn remove_whole<T>(
     target: &ClearedFolder,
-    remove: impl Fn(&Path, &Metadata) -> Result<(), Stuck>,
-) -> Result<(), PortError> {
+    remove: impl Fn(&Path, &Metadata) -> Result<T, Stuck>,
+) -> Result<T, PortError> {
     // Asked last of all, as the walk for other volumes takes a while in a big folder.
     let remove = |folder: &Path, metadata: &Metadata| {
         if !leads_to_cleared(target)? {
@@ -207,11 +211,11 @@ fn remove_entry(
 }
 
 /// Removes what is at `path`, unless a part of it is on another volume than `volume`.
-fn remove_on(
+fn remove_on<T>(
     volume: u64,
     path: &Path,
-    remove: impl Fn(&Path, &Metadata) -> Result<(), Stuck>,
-) -> Result<(), Stuck> {
+    remove: impl Fn(&Path, &Metadata) -> Result<T, Stuck>,
+) -> Result<T, Stuck> {
     let metadata = fs::symlink_metadata(path)?;
     if metadata.is_dir() {
         check_one_volume(path, volume, device_of)?;

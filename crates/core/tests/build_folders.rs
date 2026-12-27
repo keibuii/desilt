@@ -548,6 +548,23 @@ mod tests {
     }
 
     #[test]
+    fn tells_where_in_the_trash_a_folder_lies_when_the_system_says() {
+        let there = PathBuf::from("/Users/u/.Trash/build 18.22.31");
+        for known in [Some(there), None] {
+            let mut site = Site::ready();
+            let trashed = known.iter().map(|there| (build(), there.clone()));
+            site.fakes.system.trashed.extend(trashed);
+
+            for (removal, moved_to) in [(Removal::Trash, known), (Removal::Permanent, None)] {
+                let outcomes = carry_out(&site, planned(&site.folders(), removal));
+
+                assert_eq!(outcomes[0].status, Status::Done);
+                assert_eq!(outcomes[0].moved_to, moved_to);
+            }
+        }
+    }
+
+    #[test]
     fn one_folder_that_cannot_be_removed_does_not_stop_the_rest() {
         let mut site = monorepo();
         let folders = site.folders();

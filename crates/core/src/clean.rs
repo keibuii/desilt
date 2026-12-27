@@ -30,6 +30,9 @@ pub struct Outcome {
     pub rule: RuleId,
     pub target: ApprovedPath,
     pub status: Status,
+    /// Where a build folder lies in the Trash now. `None` when it did not go there, or when the
+    /// system did not say.
+    pub moved_to: Option<PathBuf>,
 }
 
 /// Removes what the plan names, one step after another, and returns one outcome for each.
@@ -72,15 +75,17 @@ enum Checked {
 impl Run<'_> {
     /// A step is logged from the moment nothing but the last look at its path is left.
     fn run_step(&self, step: Step) -> Outcome {
-        match self.start(&step) {
-            Err(status) => outcome(step, status),
-            Ok(checked) => {
-                let status = self.remove(&step, checked).err().unwrap_or(Status::Done);
-                let outcome = outcome(step, status);
-                self.write.journal.finished(&outcome);
-                outcome
-            }
-        }
+        let checked = match self.start(&step) {
+            Ok(checked) => checked,
+            Err(status) => return outcome(step, status, None),
+        };
+        let (status, moved_to) = match self.remove(&step, checked) {
+            Ok(moved_to) => (Status::Done, moved_to),
+            Err(status) => (status, None),
+        };
+        let outcome = outcome(step, status, moved_to);
+        self.write.journal.finished(&outcome);
+        outcome
     }
 
     /// Checks the step and then logs it.
@@ -136,9 +141,10 @@ impl Run<'_> {
         }
     }
 
-    fn remove(&self, step: &Step, checked: Checked) -> Result<(), Status> {
+    /// Returns where a build folder lies in the Trash now, if the system says so.
+    fn remove(&self, step: &Step, checked: Checked) -> Result<Option<PathBuf>, Status> {
         match checked {
-            Checked::Cache(folder) => self.clean_cache(step, &folder),
+            Checked::Cache(folder) => self.clean_cache(step, &folder).map(|()| None),
             Checked::Build(proof) => self.remove_build_folder(step, proof),
         }
     }
@@ -179,10 +185,11 @@ fn unreadable(error: PortError) -> Hold {
     Hold::Unreadable(error)
 }
 
-fn outcome(step: Step, status: Status) -> Outcome {
+fn outcome(step: Step, status: Status, moved_to: Option<PathBuf>) -> Outcome {
     Outcome {
         rule: step.rule_id().clone(),
         target: step.target,
         status,
+        moved_to,
     }
 }

@@ -491,6 +491,7 @@ mod tests {
                 rule: RuleId("a".to_owned()),
                 target: folder(),
                 status,
+                moved_to: None,
             }],
             in_trash: vec![in_trash],
             free: space.free,

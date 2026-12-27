@@ -181,8 +181,10 @@ pub trait Remover {
     fn trash_contents(&self, target: ClearedPath) -> Result<(), PortError>;
     /// Deletes what is in a cache folder for good. The folder itself stays.
     fn delete_contents(&self, target: ClearedPath) -> Result<(), PortError>;
-    /// Moves a build folder itself to the Trash, as one item.
-    fn trash_folder(&self, target: ClearedFolder) -> Result<(), PortError>;
+    /// Moves a build folder itself to the Trash, as one item. Returns where it lies now: many can
+    /// have the same name, and macOS gives one another when it is taken. `None` when the system
+    /// does not say, which is no failure.
+    fn trash_folder(&self, target: ClearedFolder) -> Result<Option<PathBuf>, PortError>;
     /// Deletes a build folder for good, with all that it holds.
     fn delete_folder(&self, target: ClearedFolder) -> Result<(), PortError>;
 }

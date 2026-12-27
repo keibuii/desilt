@@ -140,7 +140,7 @@ A folder is also held when it holds a Git repository, cannot be read completely 
 
 No code of your projects is run. The only program that is asked about them is Git, which may not write or use the network.
 
-**Right before a folder is removed, everything is asked again** about that one folder. When something changed, it is skipped. The whole folder goes to the Trash as one item, so that you can put it back. With `--permanent` it is deleted.
+**Right before a folder is removed, everything is asked again** about that one folder. When something changed, it is skipped. The whole folder goes to the Trash as one item, so that you can put it back. As many of them have the same name there, the log `~/Library/Logs/desilt/operations.jsonl` says of each where it lies (`moved_to`). With `--permanent` it is deleted.
 
 | Item | Id | Folder | What it costs you |
 |---|---|---|---|

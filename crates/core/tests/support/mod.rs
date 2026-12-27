@@ -205,6 +205,8 @@ pub struct System {
     pub log: Result<(), PortError>,
     /// The folders whose removal fails, by path.
     pub stuck: HashMap<PathBuf, PortError>,
+    /// Where a build folder lies in the Trash afterwards, by the folder.
+    pub trashed: HashMap<PathBuf, PathBuf>,
 }
 
 pub struct Fakes {
@@ -233,6 +235,7 @@ impl Fakes {
                 available: None,
                 log: Ok(()),
                 stuck: HashMap::new(),
+                trashed: HashMap::new(),
             },
             locations: Vec::new(),
             calls: RefCell::default(),
@@ -464,9 +467,10 @@ impl Remover for Fakes {
         self.remove(Call::Delete(path.to_owned()), path)
     }
 
-    fn trash_folder(&self, target: ClearedFolder) -> Result<(), PortError> {
+    fn trash_folder(&self, target: ClearedFolder) -> Result<Option<PathBuf>, PortError> {
         let path = target.as_path();
-        self.remove(Call::TrashFolder(path.to_owned()), path)
+        self.remove(Call::TrashFolder(path.to_owned()), path)?;
+        Ok(self.system.trashed.get(path).cloned())
     }
 
     fn delete_folder(&self, target: ClearedFolder) -> Result<(), PortError> {
