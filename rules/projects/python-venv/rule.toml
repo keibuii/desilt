@@ -29,21 +29,21 @@ command = "uv sync"
 file = "uv.lock"
 folder = ".venv"
 source = "https://docs.astral.sh/uv/concepts/projects/sync/"
-verified = "pending"
+verified = "uv 0.14.0, macOS 26.7.3, 2026-12-27"
 
 [[again]]
 command = "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"
 file = "requirements.txt"
 folder = ".venv"
 source = "https://pip.pypa.io/en/stable/user_guide/"
-verified = "pending"
+verified = "pip 26.3, macOS 26.7.3, 2026-12-27"
 
 [[again]]
 command = "python3 -m venv venv && venv/bin/pip install -r requirements.txt"
 file = "requirements.txt"
 folder = "venv"
 source = "https://pip.pypa.io/en/stable/user_guide/"
-verified = "pending"
+verified = "pip 26.3, macOS 26.7.3, 2026-12-27"
 
 # Unless told so, Poetry and Pipenv make a new environment elsewhere. Their pages about it:
 # https://python-poetry.org/docs/configuration/

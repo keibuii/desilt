@@ -123,6 +123,9 @@ const UNLOCKED: &[[&str; 4]] = &[
     ["node-modules", "pnpm-lock.yaml", "", ".modules.yaml"],
     ["node-modules", "yarn.lock", "", ".yarn-integrity"],
     ["node-modules", "yarn.lock", "", ".yarn-state.yml"],
+    ["python-venv", "requirements.txt", ".venv", ""],
+    ["python-venv", "requirements.txt", "venv", ""],
+    ["python-venv", "uv.lock", ".venv", ""],
     ["sbt-target", "", "", ""],
 ];
 
