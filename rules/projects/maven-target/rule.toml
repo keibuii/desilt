@@ -22,5 +22,5 @@ cost = "The next build takes longer. The reports of earlier test runs do not com
 
 [[again]]
 command = "mvn compile"
-source = "https://maven.apache.org/plugins/maven-clean-plugin/"
+source = "https://maven.apache.org/guides/getting-started/index.html"
 verified = "pending"
