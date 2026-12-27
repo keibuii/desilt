@@ -5,158 +5,28 @@
 
 #[cfg(test)]
 mod common;
+#[cfg(test)]
+#[path = "common/person.rs"]
+mod person;
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
     use std::fs::{self, Permissions};
-    use std::io::{self, Write};
+    use std::io;
     use std::os::unix::fs::{PermissionsExt, symlink};
-    use std::process::{ExitCode, Stdio};
-    use std::rc::Rc;
+    use std::process::Stdio;
     use std::time::{Duration, Instant};
 
-    use clap::Parser;
-    use desilt::args::Args;
-    use desilt::prompt::{Entry, Prompt};
-    use desilt::{AppError, Console, render};
+    use desilt::prompt::Entry;
+    use desilt::{AppError, render};
     use desilt_core::rule::{self, Rule, Verified};
 
     use crate::common::{Fake, npm_rule, parsed, pnpm_rule, snapshot, text, trash_rule};
+    use crate::person::{Ran, Screen, Script};
 
-    type Answer<T> = io::Result<Option<T>>;
-    type Choose<'a> = Box<dyn FnMut(&[Entry]) -> Answer<Vec<usize>> + 'a>;
-    type Confirm<'a> = Box<dyn FnMut() -> Answer<bool> + 'a>;
-
-    /// Answers as the test says, and fails the test when asked what it did not expect.
-    #[derive(Default)]
-    struct Script<'a> {
-        choose: Option<Choose<'a>>,
-        confirm: Option<Confirm<'a>>,
-        /// How often it was asked to confirm.
-        confirmed: usize,
-        /// The last question.
-        question: String,
-        /// Where the output of the run goes.
-        screen: Screen,
-    }
-
-    impl<'a> Script<'a> {
-        fn saying(answer: Option<bool>) -> Script<'a> {
-            Script {
-                confirm: Some(Box::new(move || Ok(answer))),
-                ..Script::default()
-            }
-        }
-
-        fn choosing(mut self, choose: impl FnMut(&[Entry]) -> Answer<Vec<usize>> + 'a) -> Self {
-            self.choose = Some(Box::new(choose));
-            self
-        }
-    }
-
-    impl Prompt for Script<'_> {
-        fn choose(&mut self, entries: &[Entry]) -> Answer<Vec<usize>> {
-            let choose = self.choose.as_mut().expect("not to be asked to choose");
-            choose(entries)
-        }
-
-        fn confirm(&mut self, question: &str) -> Answer<bool> {
-            self.confirmed += 1;
-            self.question = question.to_owned();
-            let confirm = self.confirm.as_mut().expect("not to be asked to confirm");
-            confirm()
-        }
-    }
-
-    struct Ran {
-        result: Result<ExitCode, AppError>,
-        printed: String,
-    }
-
-    impl Ran {
-        fn code(&self) -> String {
-            match &self.result {
-                Ok(code) => format!("{code:?}"),
-                Err(error) => panic!("{error:?}\n{}", self.printed),
-            }
-        }
-
-        #[track_caller]
-        fn exits_with(&self, code: u8) {
-            let expected = format!("{:?}", ExitCode::from(code));
-            assert_eq!(self.code(), expected, "{}", self.printed);
-        }
-
-        #[track_caller]
-        fn says(&self, part: &str) {
-            assert!(self.printed.contains(part), "{part:?}:\n{}", self.printed);
-        }
-
-        #[track_caller]
-        fn never_says(&self, part: &str) {
-            assert!(!self.printed.contains(part), "{part:?}:\n{}", self.printed);
-        }
-    }
-
-    /// Where the output goes. Once `closed_after` has been written, whatever follows fails, as
-    /// on a pipe whose reader has gone.
-    #[derive(Clone, Default)]
-    struct Screen {
-        printed: Rc<RefCell<Vec<u8>>>,
-        closed_after: Option<&'static str>,
-    }
-
-    impl Screen {
-        fn closed_after(text: &'static str) -> Screen {
-            Screen {
-                closed_after: Some(text),
-                ..Screen::default()
-            }
-        }
-
-        fn text(&self) -> String {
-            String::from_utf8(self.printed.borrow().clone()).unwrap()
-        }
-
-        fn check_open(&self) -> io::Result<()> {
-            match self.closed_after {
-                Some(last) if self.text().contains(last) => Err(io::ErrorKind::BrokenPipe.into()),
-                _ => Ok(()),
-            }
-        }
-    }
-
-    impl Write for Screen {
-        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            self.check_open()?;
-            self.printed.borrow_mut().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    /// Runs `clean` through the whole of `desilt::run`.
+    /// Runs `clean` through the whole of `desilt::run`, with these rules for caches.
     fn clean(fake: &Fake, rules: Vec<Rule>, arguments: &[&str], script: &mut Script<'_>) -> Ran {
-        let mut screen = script.screen.clone();
-        let harmless = ["--permanent", "--dry-run"];
-        let is_harmless = arguments.iter().any(|a| harmless.contains(a));
-        assert!(is_harmless, "a test may not move files to the Trash");
-        let app = fake.app(rules, Vec::new());
-        let args = Args::parse_from([&["desilt", "clean"], arguments].concat());
-        let mut console = Console {
-            out: &mut screen,
-            interactive: true,
-            prompt: script,
-        };
-        let result = desilt::run(args, &app, &mut console);
-        Ran {
-            result,
-            printed: screen.text(),
-        }
+        script.clean(&fake.app(rules, Vec::new()), arguments)
     }
 
     /// Runs `clean` where nobody is asked anything.
