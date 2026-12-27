@@ -523,6 +523,17 @@ mod tests {
         }
     }
 
+    // `npm install --global bun` puts the program there under this name, also on a Mac.
+    #[test]
+    fn bun_from_npm_working_in_a_project_holds_what_can_be_made_with_it() {
+        let rules = desilt_core::rule::embedded_projects();
+        for id in ["node-modules", "next-build"] {
+            let rule = desilt_core::rule::find_project(&rules, id).unwrap();
+            let stands = |name: &String| is_named_or_versioned(b"bun.exe", name);
+            assert!(rule.running.iter().any(stands), "{id}");
+        }
+    }
+
     /// A process of the test's own, stopped by its handle.
     struct Started(Child);
 

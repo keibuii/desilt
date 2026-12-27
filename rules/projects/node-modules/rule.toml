@@ -5,7 +5,8 @@ names = ["node_modules"]
 beside = [["package.json"]]
 
 [safety]
-running = ["node", "npm", "pnpm", "yarn", "bun", "deno"]
+# `bun.exe` is what Bun is called when npm has installed it, also on a Mac.
+running = ["node", "npm", "pnpm", "yarn", "bun", "bun.exe", "deno"]
 
 [text]
 name = "Installed packages"
