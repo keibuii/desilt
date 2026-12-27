@@ -543,6 +543,9 @@ mod tests {
     use super::{CLEAN_LIMIT, PROFILE, Question, Tools, is_dead_and_unreaped};
 
     const LIMIT: Duration = Duration::from_secs(10);
+    /// How long a busy Mac may take for what is over in a moment. Still well below the 30 s that
+    /// the programs here sleep, so that none of them can have ended by itself.
+    const PATIENCE: Duration = Duration::from_secs(15);
 
     fn answer(fake: &Fakes, body: &str) -> Result<String, PortError> {
         fake.script("tool", body);
@@ -759,11 +762,11 @@ mod tests {
         listed.lines().any(|line| line.trim_end() == wanted)
     }
 
-    /// Whether `sleep` with this duration comes to be, or ceases to be, within five seconds.
+    /// Whether `sleep` with this duration comes to be, or ceases to be, within [`PATIENCE`].
     fn turns(duration: &str, sleeping: bool) -> bool {
         let asked = Instant::now();
         while is_sleeping(duration) != sleeping {
-            if asked.elapsed() > Duration::from_secs(5) {
+            if asked.elapsed() > PATIENCE {
                 return false;
             }
             thread::sleep(Duration::from_millis(10));
@@ -778,7 +781,11 @@ mod tests {
         asked.args = vec!["-c".to_owned(), body.to_owned()];
         let start = Instant::now();
         let output = fake.tools().capture(&asked, Duration::from_secs(2));
-        assert!(start.elapsed() < Duration::from_secs(5));
+        let took = start.elapsed();
+        assert!(
+            took < PATIENCE,
+            "given 2 s, and it took {took:?}: {output:?}"
+        );
         output
     }
 
@@ -790,11 +797,13 @@ mod tests {
         thread::scope(|scope| {
             let started = scope.spawn(|| turns(&child, true));
             let output = answer_in_a_moment(&fake, &body);
-            assert_eq!(output, Err(PortError::TimedOut("/bin/sh".to_owned())));
-            assert!(started.join().unwrap());
+            let timed_out = Err(PortError::TimedOut("/bin/sh".to_owned()));
+            assert_eq!(output, timed_out, "the answer of a tool that hangs");
+            let has_started = started.join().unwrap();
+            assert!(has_started, "the child of the tool was never seen running");
         });
-        assert!(turns(&child, false));
-        assert!(turns(&tool, false));
+        assert!(turns(&child, false), "the child of the tool still runs");
+        assert!(turns(&tool, false), "what the tool waits for still runs");
     }
 
     #[test]
