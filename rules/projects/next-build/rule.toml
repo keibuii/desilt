@@ -15,7 +15,9 @@ made_by = "Next.js"
 recreated_by = "Next.js builds it again"
 cost = "The application has to be built again before `next start` can run it, and the next build takes longer. Pages and data that it stored while it ran do not come back as they were"
 
+# The page speaks of `next build`. As `next` is not on the PATH, `npx` has to run the one that the
+# project installed: https://docs.npmjs.com/cli/v11/commands/npx
 [[again]]
-command = "next build"
+command = "npx next build"
 source = "https://nextjs.org/docs/app/api-reference/config/next-config-js/distDir"
 verified = "pending"

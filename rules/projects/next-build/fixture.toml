@@ -28,6 +28,6 @@ must_stay = [
 ]
 
 [commands]
-site = "next build"
-shop = "next build"
-blog = "next build"
+site = "npx next build"
+shop = "npx next build"
+blog = "npx next build"
