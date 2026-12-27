@@ -45,6 +45,44 @@ mod tests {
         assert!(!printed.contains(fake.home.to_str().unwrap()), "{printed}");
     }
 
+    // Written before there was `--projects`, which must change nothing here.
+    #[test]
+    fn scan_without_projects_prints_to_the_letter_what_it_always_did() {
+        let fake = Fake::new();
+        fake.file("Library/Caches/alpha/data", 2_000_000);
+        fake.file("Library/Caches/beta/data", 3_000_000);
+        fake.file("Library/Caches/colima/data", 101_000_000);
+        // A project with a build folder, which such a scan does not look for.
+        fake.file("code/engine/Cargo.toml", 1);
+        fake.file("code/engine/target/CACHEDIR.TAG", 1);
+        let rules = || {
+            vec![
+                trash_rule("beta", "rebuild"),
+                trash_rule("alpha", "safe"),
+                npm_rule(),
+            ]
+        };
+
+        let expected = "\
+SAFE: comes back by itself    at least
+  [x] The alpha cache         2 MB
+
+REBUILD: you may have to download or build again
+  [ ] The beta cache          3 MB
+
+NOT RECOGNIZED: shown only, never deleted
+      ~/Library/Caches/colima 101 MB
+
+Selected: at least 2 MB        Next: desilt clean
+Not checked, not installed: npm
+";
+        assert_eq!(fake.run(rules(), &["scan"]), expected);
+        let printed = fake.run(rules(), &["scan", "--json"]);
+        let json: Value = serde_json::from_str(&printed).unwrap();
+        let fields: Vec<&String> = json.as_object().unwrap().keys().collect();
+        assert_eq!(fields, ["has_snapshots", "items", "unrecognized"]);
+    }
+
     #[test]
     fn leaves_out_the_heading_of_an_empty_group() {
         let fake = Fake::new();
