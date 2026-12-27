@@ -127,6 +127,7 @@ mod tests {
             "man",
             "out",
             "samples",
+            "scala-notes",
             "made-up_name.1",
         ];
 

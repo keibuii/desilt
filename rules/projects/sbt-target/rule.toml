@@ -3,14 +3,18 @@ id = "sbt-target"
 # `project/build.properties` stands for the `target` in the folder `project`, where sbt compiles
 # the build itself. The names are those of sbt 1. sbt 2 builds into `out`, which anybody may use as
 # a name, so what it made is left alone.
+#
+# A folder such as `scala-2.13` is known by what sbt puts into it, not by its name: somebody may
+# have a `scala-notes`.
 [folder]
 names = ["target"]
 beside = [["build.sbt", "project/build.properties"]]
-marks = ["streams/", "config-classes/", "scala-*/"]
+marks = ["streams/", "config-classes/"]
 known = [
-    "scala-*/", "streams/", "global-logging/", "task-temp-directory/", "config-classes/",
-    "test-reports/", "bg-jobs/", ".history3", "active.json",
+    "streams/", "global-logging/", "task-temp-directory/", "config-classes/", "test-reports/",
+    "bg-jobs/", ".history3", "active.json",
 ]
+known_folders_with = ["zinc/", "sbt-*/"]
 
 [safety]
 running = ["java", "sbt", "sbtn"]

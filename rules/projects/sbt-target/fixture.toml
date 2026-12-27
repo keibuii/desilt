@@ -2,9 +2,11 @@
 #
 # What stays: `core` in `ledger` has no `build.sbt` of its own. Beside the `target` of `bare` there
 # is none either, and `settings` is not called `project`. In `empty-ledger` nothing shows that sbt
-# was there. sbt 2 builds into `out`, a name that anybody may use. `darts` is no project.
+# was there, and the `scala-notes` in `lecture` and `annotated` are somebody's own. sbt 2 builds
+# into `out`, a name that anybody may use. `darts` is no project.
 must_go = [
     "code/ledger/target/scala-3.7.4/classes/Main.class",
+    "code/ledger/target/scala-3.7.4/zinc/inc_compile_3.zip",
     "code/ledger/target/streams/_global/_global/out",
     "code/ledger/target/global-logging/sbt1.log",
     "code/ledger/target/task-temp-directory/scratch",
@@ -13,6 +15,7 @@ must_go = [
     "code/ledger/target/.history3",
     "code/ledger/project/target/config-classes/$0.class",
     "code/ledger/project/target/active.json",
+    "code/ledger/project/target/scala-2.12/sbt-1.0/classes/Build.class",
 ]
 must_stay = [
     "code/ledger/build.sbt",
@@ -26,6 +29,11 @@ must_stay = [
     "code/settings/target/streams/_global/_global/out",
     "code/empty-ledger/build.sbt",
     "code/empty-ledger/target/test-reports/TEST-EmptySuite.xml",
+    "code/lecture/build.sbt",
+    "code/lecture/target/scala-notes/week-1.txt",
+    "code/annotated/build.sbt",
+    "code/annotated/target/streams/_global/_global/out",
+    "code/annotated/target/scala-notes/week-1.txt",
     "code/new-ledger/build.sbt",
     "code/new-ledger/target/streams/_global/_global/out",
     "code/new-ledger/target/out/jvm/scala-3.7.4/ledger/classes/Main.class",
