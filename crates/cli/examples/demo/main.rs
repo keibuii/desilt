@@ -10,9 +10,14 @@ mod caches;
 mod home;
 #[cfg(target_os = "macos")]
 mod program;
+#[cfg(target_os = "macos")]
+mod projects;
 #[cfg(test)]
 #[cfg(target_os = "macos")]
 mod tests;
+#[cfg(test)]
+#[cfg(target_os = "macos")]
+mod tests_projects;
 
 #[cfg(target_os = "macos")]
 fn main() -> std::process::ExitCode {

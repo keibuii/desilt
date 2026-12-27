@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 use desilt::App;
 use desilt_core::ports::PortError;
-use desilt_core::rule;
 use desilt_platform::MacPlatform;
 
 use crate::caches::{
@@ -15,9 +14,10 @@ use crate::caches::{
     own_file_state, quoted,
 };
 use crate::program::unlocked;
+use crate::projects::tried;
 
 /// What the note says once everything is in place.
-const FILLED: &str = "filled\n";
+const FILLED: &str = "filled, with projects\n";
 
 /// The made-up home, the folder with the made-up tools, and the note that both are complete.
 pub(crate) struct Demo {
@@ -55,6 +55,7 @@ impl Demo {
             self.made(path)?.write_all(OWN_TEXT.as_bytes())?;
         }
         TOOLS.iter().try_for_each(|tool| self.make_tool(tool))?;
+        self.fill_projects()?;
         make_file(&self.note)?.write_all(FILLED.as_bytes())
     }
 
@@ -84,7 +85,7 @@ impl Demo {
         fs::set_permissions(&path, Permissions::from_mode(0o755))
     }
 
-    /// Prints which caches are left, and whether every file of the person is as it was.
+    /// Prints what is left, and whether every file that has to stay is as it was.
     pub(crate) fn check(&self, out: &mut dyn Write) -> io::Result<bool> {
         writeln!(out, "~ is the made-up home {}\n", self.home.display())?;
         writeln!(out, "Caches:")?;
@@ -98,15 +99,16 @@ impl Demo {
             writeln!(out, "  {state:<7}  ~/{path}")?;
         }
         let mut own_files = OWN_FILES.iter();
-        Ok(own_files.all(|path| is_kept(&self.home.join(path))))
+        let all_own = own_files.all(|path| is_kept(&self.home.join(path)));
+        Ok(self.check_projects(out)? && all_own)
     }
 
-    /// The real program, with the made-up home and tools and no rule about caches locked.
+    /// The real program, with the made-up home and tools and no rule locked.
     pub(crate) fn app(&self) -> Result<App, PortError> {
         let platform = MacPlatform::new(&self.home, self.bin.clone().into_os_string())?;
         Ok(App {
             rules: unlocked(),
-            project_rules: rule::embedded_projects(),
+            project_rules: tried(),
             platform: platform.with_apps(Box::new(OnlyFirefox)),
         })
     }

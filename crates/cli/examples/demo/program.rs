@@ -12,6 +12,7 @@ use desilt::{AppError, Console, render};
 use desilt_core::rule::{self, Rule, Verified};
 
 use crate::home::Demo;
+use crate::projects::untried_note;
 
 const PROJECT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
@@ -91,7 +92,7 @@ fn run(demo: &Demo, words: &[&str]) -> io::Result<ExitCode> {
         fill(demo)?;
     }
     // Not on stdout, where `--json` prints.
-    eprintln!("{}\n", banner(demo));
+    eprintln!("{}\n", banner(demo, &args));
     let app = demo
         .app()
         .map_err(|error| io::Error::other(format!("{error:?}")))?;
@@ -107,12 +108,26 @@ fn run(demo: &Demo, words: &[&str]) -> io::Result<ExitCode> {
     })
 }
 
-fn banner(demo: &Demo) -> String {
-    format!(
-        "DEMO: a made-up home, {}. Firefox counts as running.\n\
+fn banner(demo: &Demo, args: &Args) -> String {
+    let mut lines = vec![format!(
+        "DEMO: a made-up home, {}. Only Firefox counts as running.\n\
          Files are deleted, not moved to your Trash, whatever `explain` says of the real \
          program.\n\
          Where the text says `desilt`, type `scripts/demo.sh`.",
         demo.home.display()
-    )
+    )];
+    if is_about_projects(args) {
+        lines.push("Where it says `~/code`, type `target/demo/home/code`.".to_owned());
+        let note = untried_note(&rule::embedded_projects());
+        lines.extend(note.map(str::to_owned));
+    }
+    lines.join("\n")
+}
+
+fn is_about_projects(args: &Args) -> bool {
+    match &args.command {
+        Some(Command::Scan(scan)) => !scan.projects.is_empty(),
+        Some(Command::Clean(clean)) => !clean.projects.is_empty(),
+        Some(Command::Explain(_)) | None => false,
+    }
 }

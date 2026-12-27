@@ -15,7 +15,13 @@ use crate::caches::{CACHES, NPM, OWN_FILES, PNPM_UNUSED, PNPM_USED, UV_UNUSED, U
 use crate::home::Demo;
 use crate::program::{check, parsed, unlocked};
 
-fn filled() -> (TempDir, Demo) {
+pub(crate) fn empty() -> (TempDir, Demo) {
+    let temp = TempDir::new().unwrap();
+    let demo = Demo::new(temp.path()).unwrap();
+    (temp, demo)
+}
+
+pub(crate) fn filled() -> (TempDir, Demo) {
     let temp = TempDir::new().unwrap();
     let demo = Demo::new(temp.path()).unwrap();
     demo.fill().unwrap();
@@ -23,7 +29,7 @@ fn filled() -> (TempDir, Demo) {
 }
 
 /// What the program prints, and its exit code.
-fn output(demo: &Demo, words: &[&str]) -> (String, ExitCode) {
+pub(crate) fn output(demo: &Demo, words: &[&str]) -> (String, ExitCode) {
     let args = parsed(words).unwrap();
     let mut out = Vec::new();
     let mut console = Console {
@@ -110,7 +116,12 @@ fn the_light_rule_of_uv_keeps_what_is_used() {
 
 #[test]
 fn nothing_goes_to_the_trash() {
-    for words in [&["clean"][..], &["clean", "--yes"], &["clean", "--dry-run"]] {
+    for words in [
+        &["clean"][..],
+        &["clean", "--yes"],
+        &["clean", "--dry-run"],
+        &["clean", "--projects", "code"],
+    ] {
         match parsed(words).unwrap().command {
             Some(Command::Clean(clean)) => assert!(clean.permanent, "{words:?}"),
             other => panic!("{other:?}"),
