@@ -105,20 +105,36 @@ pub fn build_folders(
     not_searched: u64,
     search: &Search<'_>,
 ) -> io::Result<()> {
-    if folders.is_empty() {
-        return unreadable(out, not_searched);
-    }
-    let lines = lines(folders, search);
-    let longest = lines.iter().map(|line| line.name.chars().count()).max();
-    let width = longest.map_or(PATH_WIDTH, |longest| PATH_WIDTH.max(longest + 2));
+    let lines = lines(folders, |_| true, search);
+    table(out, ["IN YOUR PROJECTS", "last changed"], lines)?;
+    unreadable(out, not_searched)
+}
+
+/// The same for those of `folders` that are held, where nobody is shown the whole list.
+pub fn left_alone(
+    out: &mut dyn Write,
+    folders: &[&BuildFolder],
+    not_searched: u64,
+    search: &Search<'_>,
+) -> io::Result<()> {
+    let lines = lines(folders, |folder| folder.hold.is_some(), search);
+    table(out, ["LEFT ALONE", "why"], lines)?;
+    unreadable(out, not_searched)
+}
+
+/// Nothing at all without any line. `heading` is what stands above the paths and the notes.
+fn table(out: &mut dyn Write, heading: [&str; 2], lines: Vec<Line>) -> io::Result<()> {
+    let Some(longest) = lines.iter().map(|line| line.name.chars().count()).max() else {
+        return Ok(());
+    };
+    let width = PATH_WIDTH.max(longest + 2);
+    let [paths, notes] = heading;
     // The sizes start after the mark, which takes six columns.
-    let heading = "IN YOUR PROJECTS";
-    writeln!(out, "\n{heading:<w$}at least   last changed", w = width + 6)?;
+    writeln!(out, "\n{paths:<w$}at least   {notes}", w = width + 6)?;
     for Line { name, size, notes } in lines {
         writeln!(out, "  [ ] {name:<width$}{size:<8}   {notes}")?;
     }
-    writeln!(out)?;
-    unreadable(out, not_searched)
+    writeln!(out)
 }
 
 /// What to type to `scan` or `clean` the same folders.
@@ -164,8 +180,8 @@ pub fn build_folder_choice(folder: &BuildFolder, search: &Search<'_>) -> String 
     format!("{name}, at least {size}, {when}")
 }
 
-/// Why there is nothing to clean, and what shows more about it. `named` are the folders of the
-/// kinds that were asked for.
+/// Why there is nothing to clean. `named` are the folders of the kinds that were asked for, all
+/// of them held, which has been said of each.
 pub fn no_build_folder_to_clean(
     out: &mut dyn Write,
     found: &ProjectSurvey,
@@ -175,8 +191,10 @@ pub fn no_build_folder_to_clean(
     if found.folders.is_empty() {
         return nothing_found(out, found);
     }
-    let hold = named.iter().find_map(|folder| folder.hold.as_ref());
-    nothing_now(out, &command("scan", search), hold)
+    if !named.is_empty() {
+        return writeln!(out, "Nothing to clean now.");
+    }
+    nothing_now(out, &command("scan", search), None)
 }
 
 /// How many folders could not be looked into, when there are any.
@@ -188,8 +206,13 @@ fn unreadable(out: &mut dyn Write, count: u64) -> io::Result<()> {
     }
 }
 
-/// One line for each folder, and one for all that [`is_part_of_any`] speaks of.
-fn lines(folders: &[&BuildFolder], search: &Search<'_>) -> Vec<Line> {
+/// One line for each of `folders` that `is_listed`, and one for all of them that
+/// [`is_part_of_any`] speaks of.
+fn lines(
+    folders: &[&BuildFolder],
+    is_listed: impl Fn(&BuildFolder) -> bool,
+    search: &Search<'_>,
+) -> Vec<Line> {
     let projects: HashSet<&Path> = folders
         .iter()
         .filter(|folder| is_node_modules(folder))
@@ -198,6 +221,7 @@ fn lines(folders: &[&BuildFolder], search: &Search<'_>) -> Vec<Line> {
     let (parts, alone): (Vec<_>, Vec<_>) = folders
         .iter()
         .copied()
+        .filter(|folder| is_listed(folder))
         .partition(|folder| is_part_of_any(folder, &projects));
     let mut lines: Vec<Line> = alone.iter().map(|folder| line(folder, search)).collect();
     lines.extend(line_about_parts(&parts));

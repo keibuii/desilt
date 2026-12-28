@@ -35,8 +35,8 @@ pub use explain::{project_rule, rule};
 pub use lines::{item, survey};
 pub use plan::{PlanView, plan};
 pub use projects::{
-    Search, about_named_kinds, build_folder_choice, build_folders, no_build_folder_to_clean,
-    projects, root_error, root_problem, searching,
+    Search, about_named_kinds, build_folder_choice, build_folders, left_alone,
+    no_build_folder_to_clean, projects, root_error, root_problem, searching,
 };
 
 /// The most programs that the sentence about running ones names.

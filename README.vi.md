@@ -67,7 +67,7 @@ cargo install --locked --path crates/cli
 | `desilt clean --permanent` | Xoá thẳng thay vì đưa vào Thùng rác. Không hoàn tác được. |
 | `desilt scan <thư mục>` | Xem [thư mục build](#thư-mục-build-trong-dự-án) bên dưới một thư mục, không xem cache. Chỉ đọc. `.` là thư mục bạn đang đứng. Ghi nhiều thư mục để tìm ở tất cả. Dùng được với `--json`. |
 | `desilt clean <thư mục>` | Cho chọn trong số đó, không chọn sẵn mục nào, hiện kế hoạch, hỏi lại, rồi mới dọn. |
-| `desilt clean <thư mục> --dry-run` | Hiện kế hoạch cho mọi thư mục chọn được, không thay đổi gì. |
+| `desilt clean <thư mục> --dry-run` | Hiện kế hoạch cho mọi thư mục chọn được, và thư mục nào bị để yên, vì sao. Không thay đổi gì. |
 | `desilt clean <thư mục> --only <id>,<id>` | Chỉ đưa ra thư mục của các luật này. Bạn vẫn phải chọn. |
 | `desilt clean <thư mục> --only <id> --yes` | Lấy mọi thư mục chọn được của các luật này mà không hỏi. `--yes` mà không có `--only` thì không xoá gì. |
 

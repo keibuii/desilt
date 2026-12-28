@@ -46,12 +46,13 @@ pub(super) fn settle(
     let found = find(&typed, &policy, app)?;
     let named = named(&found, &args.only);
     if !found.folders.is_empty() {
-        let listed: &[_] = if lets_the_person_choose(args) {
-            &named
+        // What can be removed is in the plan, where nobody chooses.
+        let list = if lets_the_person_choose(args) {
+            render::build_folders
         } else {
-            &[]
+            render::left_alone
         };
-        render::build_folders(console.out, listed, found.unreadable, &search)?;
+        list(console.out, &named, found.unreadable, &search)?;
         render::about_named_kinds(console.out, &found, &app.project_rules, &args.only)?;
     }
     let Some(chosen) = choose(args, &named, &search, console)? else {

@@ -67,7 +67,7 @@ cargo install --locked --path crates/cli
 | `desilt clean --permanent` | Deletes instead of moving to the Trash. This cannot be undone. |
 | `desilt scan <folder>` | Shows the [build folders](#build-folders-in-your-projects) below a folder, and no caches. Only reads. `.` is the folder you are in. Name several to search them all. `--json` works here too. |
 | `desilt clean <folder>` | Lets you choose among them, with nothing selected, shows the plan, asks, then cleans. |
-| `desilt clean <folder> --dry-run` | Shows the plan for every folder that can be selected, and changes nothing. |
+| `desilt clean <folder> --dry-run` | Shows the plan for every folder that can be selected, and which ones are left alone and why. Changes nothing. |
 | `desilt clean <folder> --only <id>,<id>` | Offers only folders of these rules. You still choose. |
 | `desilt clean <folder> --only <id> --yes` | Takes every folder of these rules that can be selected, without asking. `--yes` without `--only` removes nothing. |
 

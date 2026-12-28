@@ -359,6 +359,15 @@ In all: would free at least 21 MB
         }
     }
 
+    /// What is held in the projects of the design.
+    const LEFT_ALONE: &str = "
+LEFT ALONE                       at least   why
+  [ ] parser/target              5 MB       skipped: it also holds `samples`, which desilt does not know as something Cargo makes
+  [ ] old-tool/node_modules      3 MB       skipped: Git does not ignore everything in it
+  [ ] api/.venv                  1 MB       skipped: nothing here says which packages to install again
+
+";
+
     #[test]
     fn dry_run_shows_the_plan_for_all_that_can_be_chosen_and_changes_nothing() {
         let fake = like_the_design();
@@ -381,9 +390,9 @@ In all: would free at least 21 MB
             planned("npm", "code/shop/node_modules", 4, "npm ci"),
             next.clone(),
         ];
-        let expected = |plans: &str, mb| {
+        let expected = |left_alone: &str, plans: &str, mb| {
             format!(
-                "{}
+                "{}{left_alone}
 Would move to the Trash (space is freed only once the Trash is emptied)
 {plans}
 In all: would free at least {mb} MB
@@ -392,13 +401,39 @@ Nothing was changed.
                 looking(&["code"])
             )
         };
-        assert_eq!(ran.printed, expected(&all.concat(), 12));
-        assert_eq!(one_kind.printed, expected(&next, 2));
+        assert_eq!(ran.printed, expected(LEFT_ALONE, &all.concat(), 12));
+        // Of the other kinds, which were not asked for, nothing is said.
+        assert_eq!(one_kind.printed, expected("", &next, 2));
         ran.exits_with(0);
         one_kind.exits_with(0);
         assert_eq!(contents(&fake), before);
         assert_eq!(times(&fake, ""), entries);
         assert!(!fake.home.join("Library").exists());
+    }
+
+    // The one at the top can be chosen, so it is in the plan and not in this list.
+    #[test]
+    fn says_in_one_line_that_the_packages_of_a_workspace_are_left_alone() {
+        let fake = Fake::new();
+        fake.file("code/mono/package.json", 1);
+        fake.file("code/mono/package-lock.json", 1);
+        fake.file("code/mono/node_modules/left-pad/index.js", 1_000_000);
+        for package in ["one", "two"] {
+            let package = format!("code/mono/packages/{package}");
+            fake.file(&format!("{package}/package.json"), 1);
+            fake.file(&format!("{package}/node_modules/dep/index.js"), 1_000_000);
+        }
+
+        let ran = unasked(&fake, &["--dry-run"]);
+
+        ran.says(
+            "
+LEFT ALONE                       at least   why
+  [ ] 2 more node_modules        2 MB       skipped: nothing beside them says which packages to install again
+
+",
+        );
+        ran.says("npm folder: would free at least 1 MB\n");
     }
 
     #[test]
@@ -453,9 +488,10 @@ Nothing was changed.
         let before = contents(&fake);
         // Something of another kind is held in this one.
         let [code, parser, more] = ["code", "code/parser", "more"].map(|path| below(&fake, path));
-        let held = "Left alone: Python folder: none that was found can be chosen.\n\
-                    Nothing to clean now. `desilt scan ~/code` shows what was found \
-                    and why it is left alone.\n";
+        let held = "  [ ] api/.venv                  1 MB       skipped: nothing here says which \
+                    packages to install again\n\n\
+                    Left alone: Python folder: none that was found can be chosen.\n\
+                    Nothing to clean now.\n";
         let absent = "Not found there: Python folder.\n\
                       Nothing to clean now. `desilt scan ~/code/parser ~/more` shows what was found.\n";
         for (mode, last) in [
@@ -477,9 +513,7 @@ Nothing was changed.
             );
             let looking = looking(&["code/parser", "more"]);
             assert_eq!(nothing.printed, format!("{looking}{absent}{last}"));
-            // Only the person who could choose sees the list.
-            let is_listed = kept.printed.contains("[ ] api/.venv");
-            assert_eq!(is_listed, mode == ["--permanent"]);
+            assert!(!kept.printed.contains("parser"), "{}", kept.printed);
         }
         assert_eq!(contents(&fake), before);
         assert!(!has_logs(&fake));
@@ -502,9 +536,10 @@ Nothing was changed.
             kept.exits_with(0);
             nothing.exits_with(0);
             kept.says(
-                "Nothing to clean now. `desilt scan ~/held` shows what was found and \
-                 why it is left alone.\n",
+                "  [ ] api/.venv                  4 KB       skipped: nothing here says which \
+                 packages to install again\n",
             );
+            kept.says("\nNothing to clean now.\n");
             let expected =
                 looking(&["empty"]) + "No build folders that desilt knows were found there.\n";
             let printed = nothing.printed.replace("Nothing was changed.\n", "");
@@ -959,9 +994,13 @@ Nothing was changed.
         let ran = run(&app, &arguments);
 
         let expected = format!(
-            "{}Left alone: Cargo folder: none that was found can be chosen.\n\
-             Nothing to clean now. `desilt scan ~/code` shows what was found and why \
-             it is left alone.\n",
+            "{}
+LEFT ALONE                       at least   why
+  [ ] target                     4 KB       shown only: removing it has not been tested yet
+
+Left alone: Cargo folder: none that was found can be chosen.
+Nothing to clean now.
+",
             looking(&["code"])
         );
         assert_eq!(ran.printed, expected);
