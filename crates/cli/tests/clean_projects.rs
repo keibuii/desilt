@@ -27,7 +27,7 @@ mod tests {
     use desilt::prompt::Entry;
     use desilt::{App, AppError, render};
     use desilt_core::ports::{PortError, RunningApps};
-    use desilt_core::rule::{self, ProjectRule};
+    use desilt_core::rule::{self, Evidence, PartSigns, ProjectRule, Sign, SignKind, Verified};
     use serde_json::{Value, json};
 
     use crate::common::{Fake, snapshot, text, trash_rule};
@@ -409,6 +409,119 @@ Nothing was changed.
         assert_eq!(contents(&fake), before);
         assert_eq!(times(&fake, ""), entries);
         assert!(!fake.home.join("Library").exists());
+    }
+
+    /// [`rules`], where the folders in a `target` that hold a `.cargo-lock` can go alone.
+    fn rules_with_parts(verified: Verified) -> Vec<ProjectRule> {
+        let mut rules = rules();
+        let lock = Sign {
+            within: None,
+            pattern: ".cargo-lock".to_owned(),
+            kind: SignKind::File,
+        };
+        rules[0].parts = Some(PartSigns {
+            with: vec![lock],
+            evidence: Evidence {
+                source: "https://example.com/parts".to_owned(),
+                verified,
+            },
+        });
+        rules
+    }
+
+    /// The projects of the design, where `parser` was built twice with Cargo.
+    fn with_two_parts() -> Fake {
+        let fake = like_the_design();
+        fake.file("code/parser/target/debug/.cargo-lock", 0);
+        fake.file("code/parser/target/release/.cargo-lock", 0);
+        fake.file("code/parser/target/release/parser", 1_000_000);
+        // The log makes it otherwise.
+        fake.folder("Library");
+        fake
+    }
+
+    fn tried() -> Verified {
+        Verified::On("Tool 1.0, macOS 27, 2026-12-27".to_owned())
+    }
+
+    /// Runs `clean` for `~/code/parser`, where parts of `target` can go.
+    fn clean_parser(fake: &Fake, verified: Verified, more: &[&str]) -> Ran {
+        let app = fake.app(Vec::new(), rules_with_parts(verified));
+        run(
+            &app,
+            &[&[below(fake, "code/parser").as_str()], more].concat(),
+        )
+    }
+
+    #[test]
+    fn the_plan_names_the_parts_and_says_that_the_rest_stays() {
+        let fake = with_two_parts();
+        let before = contents(&fake);
+
+        let ran = clean_parser(&fake, tried(), &["--dry-run"]);
+
+        let expected = format!(
+            "  Cargo folder: would free at least 6 MB\n    \
+             Cost: The next build takes longer\n    \
+             {}, only `debug` and `release`\n      \
+             at least 6 MB; everything else in it stays; to get it back, run `cargo build` in \
+             the project\n",
+            below(&fake, "code/parser/target")
+        );
+        ran.says(&expected);
+        ran.never_says("LEFT ALONE");
+        ran.exits_with(0);
+        assert_eq!(contents(&fake), before);
+    }
+
+    #[test]
+    fn removes_the_parts_and_leaves_what_is_foreign() {
+        let fake = with_two_parts();
+        let before = contents(&fake);
+        let target = "code/parser/target";
+        let parts = ["debug", "release"].map(|part| format!("{target}/{part}"));
+
+        let yes = ["--only", "cargo-target", "--yes", "--permanent"];
+        let ran = clean_parser(&fake, tried(), &yes);
+
+        ran.exits_with(0);
+        ran.says("Cleaned 2 of 2 folders.\n");
+        let expected = without(before, &fake, &parts.each_ref().map(String::as_str));
+        assert!(contents(&fake) == expected, "something else changed");
+        for kept in ["samples/one.txt", "CACHEDIR.TAG"] {
+            assert!(fake.home.join(target).join(kept).exists());
+        }
+    }
+
+    #[test]
+    fn parts_that_nobody_has_tried_to_remove_stay_and_are_shown() {
+        let fake = with_two_parts();
+        let before = contents(&fake);
+
+        let yes = ["--only", "cargo-target", "--yes", "--permanent"];
+        let ran = clean_parser(&fake, Verified::Pending, &yes);
+
+        ran.says("shown only: removing a part of it has not been tested yet; only `debug` and");
+        ran.says("Nothing to clean now.\n");
+        assert_eq!(contents(&fake), before);
+    }
+
+    // Whoever chooses has to know that not all of the folder goes.
+    #[test]
+    fn the_list_to_choose_from_names_the_parts() {
+        let fake = with_two_parts();
+        let app = fake.app(Vec::new(), rules_with_parts(tried()));
+        let mut labels = Vec::new();
+        let mut script = Script::saying(Some(false)).choosing(|entries| {
+            labels = entries.iter().map(|entry| entry.label.clone()).collect();
+            Ok(None)
+        });
+
+        script.clean(&app, &[&below(&fake, "code/parser"), "--permanent"]);
+        drop(script);
+
+        let expected = "target, only `debug` and `release`, at least 6 MB, last changed today";
+        assert_eq!(labels, [expected]);
     }
 
     // The one at the top can be chosen, so it is in the plan and not in this list.

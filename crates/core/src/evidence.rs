@@ -5,6 +5,7 @@
 //! When something is missing, unknown or cannot be read, the folder is held.
 
 mod above;
+mod parts;
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -14,11 +15,12 @@ use crate::checks::git_hold;
 use crate::guard::Refusal;
 use crate::ports::{Named, NamedKind, PortError, ReadPorts};
 use crate::rule::{
-    FolderSigns, Known, ProjectRule, Recipe, Sign, SignKind, Verified, level_matches,
+    Evidence, FolderSigns, Known, ProjectRule, Recipe, Sign, SignKind, Verified, level_matches,
 };
 use crate::survey::Hold;
 
 pub(crate) use above::Above;
+pub(crate) use parts::{find_parts, prove_part};
 
 /// What Finder leaves in any folder that it shows. It may be in a build folder of every rule.
 pub const LEFT_BY_FINDER: &str = ".DS_Store";
@@ -26,6 +28,8 @@ pub const LEFT_BY_FINDER: &str = ".DS_Store";
 /// That all evidence for one build folder was there when it was asked for anew, right before a
 /// removal. [`clear_build_folder`](crate::guard::clear_build_folder) takes it, so nothing
 /// clears a folder that nobody asked about.
+///
+/// A proof about a part of a build folder is good for that part alone, and not for the folder.
 ///
 /// Only the check right before a removal makes one, and no other crate can:
 ///
@@ -103,6 +107,19 @@ pub(crate) fn prove(
     // The rule is not about it any more.
     let changed = || Hold::Refused(Refusal::ChangedSinceScan);
     let judged = judge(slice::from_ref(rule), folder, read).ok_or_else(changed)?;
+    confirm(judged, shown, folder, read)?;
+    Ok(Proof {
+        folder: folder.to_owned(),
+    })
+}
+
+/// Everything that is asked about `folder` once its names were judged.
+fn confirm(
+    judged: Judged<'_>,
+    shown: &Recipe,
+    folder: &Path,
+    read: &ReadPorts<'_>,
+) -> Result<(), Hold> {
     if let Some(hold) = judged.hold {
         return Err(hold);
     }
@@ -111,16 +128,12 @@ pub(crate) fn prove(
     }
     let folder = folder.to_owned();
     let repository = read.git.repository_of(&folder).map_err(Hold::GitUnknown)?;
-    let around = repository.as_deref();
-    let mut above = Above::new(read);
-    if let Some(hold) = around.and_then(|around| above.hold(&judged, &folder, around)) {
-        return Err(hold);
-    }
-    let ask = |repository: PathBuf| git_hold(&repository, slice::from_ref(&folder), read);
-    if let Some(hold) = repository.and_then(ask) {
-        return Err(hold);
-    }
-    Ok(Proof { folder })
+    let Some(repository) = repository else {
+        return Ok(());
+    };
+    let hold = Above::new(read).hold(&judged, &folder, &repository);
+    let ask_git = || git_hold(&repository, slice::from_ref(&folder), read);
+    hold.or_else(ask_git).map_or(Ok(()), Err)
 }
 
 /// What the names in and around a build folder say about it.
@@ -305,7 +318,9 @@ fn weigh_recipes<'r>(
     if are_of_several_tools(rule, folder, beside, inside) {
         return held(rule, Hold::SeveralRecords);
     }
-    let tried = would_do.into_iter().find(|recipe| was_tried(recipe));
+    let tried = would_do
+        .into_iter()
+        .find(|recipe| was_tried(&recipe.evidence));
     Judged {
         rule,
         hold: tried.is_none().then_some(Hold::NotVerified),
@@ -360,8 +375,8 @@ fn makes(recipe: &Recipe, folder: &Path) -> bool {
     made.is_none_or(|made| folder.file_name() == Some(OsStr::new(made)))
 }
 
-fn was_tried(recipe: &Recipe) -> bool {
-    match recipe.evidence.verified {
+fn was_tried(evidence: &Evidence) -> bool {
+    match evidence.verified {
         Verified::On(_) => true,
         Verified::Pending => false,
     }

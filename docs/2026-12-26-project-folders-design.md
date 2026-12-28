@@ -109,7 +109,7 @@ Tất cả thuộc nhóm REBUILD.
 
 Dấu của công cụ cho biết ai tạo ra thư mục, nhưng không cho biết mọi thứ trong đó đều do công cụ tạo ra. Người ta vẫn để dữ liệu mẫu, database thử hay số đo cũ trong `target`. Git không phát hiện được, vì cả thư mục đang bị bỏ qua.
 
-Vì vậy với `cargo-target`, `python-venv`, `maven-target` và `sbt-target`, tool xem các mục **ở tầng đầu**. Có mục nào không nhận ra là của công cụ thì giữ cả thư mục lại, và nói tên mục đó. Người dùng chuyển nó đi chỗ khác, hoặc tự dọn bằng lệnh của công cụ.
+Vì vậy với `cargo-target`, `python-venv`, `maven-target` và `sbt-target`, tool xem các mục **ở tầng đầu**. Có mục nào không nhận ra là của công cụ thì giữ cả thư mục lại, và nói tên mục đó. (Từ ngày 2026-12-28, `cargo-target` có thêm cách [chỉ dọn phần chắc chắn của Cargo](2026-12-28-parts-of-target-design.md).) Người dùng chuyển nó đi chỗ khác, hoặc tự dọn bằng lệnh của công cụ.
 
 - Mỗi luật có danh sách các tên quen thuộc. Tên thay đổi theo dự án thì nhận bằng dấu: ví dụ thư mục của một profile Cargo tự đặt có `.cargo-lock` bên trong, và thư mục của một nền tảng có `CACHEDIR.TAG` (đã xem với Cargo 1.100).
 - Công cụ bên thứ ba ghi vào `target` (như số đo mốc của `criterion`) được coi là lạ. Thà giữ nhầm còn hơn xoá nhầm. Danh sách sẽ dài thêm khi có bằng chứng.

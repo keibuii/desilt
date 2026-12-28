@@ -126,7 +126,7 @@ impl Found<'_> {
     fn targets(&self) -> &[Target] {
         match self {
             Found::Cache(item, _) => &item.targets,
-            Found::Build(folder) => folder.target.as_slice(),
+            Found::Build(folder) => &folder.targets,
         }
     }
 
@@ -153,12 +153,20 @@ impl Found<'_> {
         }
     }
 
-    /// Whether only what is in its folders is removed, and they stay. A build folder goes whole,
-    /// and what a tool leaves of its cache is not known.
+    /// Whether only what is in its folders is removed, and they stay. A build folder or a part of
+    /// one goes whole, and what a tool leaves of its cache is not known.
     fn is_emptied(&self) -> bool {
         match self {
             Found::Cache(item, _) => item.rule.action == Action::Trash,
             Found::Build(_) => false,
+        }
+    }
+
+    /// Whether only parts of a build folder go, as something foreign is in it too.
+    fn goes_in_part(&self) -> bool {
+        match self {
+            Found::Cache(..) => false,
+            Found::Build(folder) => folder.foreign.is_some(),
         }
     }
 
@@ -167,8 +175,8 @@ impl Found<'_> {
         match self {
             Found::Cache(item, _) => size_of(item),
             Found::Build(folder) => {
-                let target = folder.target.as_ref();
-                target.map(|target| target.usage.reclaimable())
+                let is_known = !folder.targets.is_empty();
+                is_known.then(|| folder.usage().reclaimable())
             }
         }
     }
@@ -185,7 +193,10 @@ impl Found<'_> {
     fn unreadable(&self) -> Option<u64> {
         match self {
             Found::Cache(item, _) => item.unreadable(),
-            Found::Build(folder) => folder.target.as_ref().map(|target| target.unreadable),
+            Found::Build(folder) => {
+                let is_known = !folder.targets.is_empty();
+                is_known.then(|| folder.targets.iter().map(|target| target.unreadable).sum())
+            }
         }
     }
 
@@ -197,6 +208,21 @@ impl Found<'_> {
             Found::Build(folder) => &folder.rule.text.made_by,
         }
     }
+}
+
+/// Which parts of a build folder would go: "only `debug` and `release`". `None` when it goes
+/// whole or not at all.
+fn only_parts(folder: &BuildFolder) -> Option<String> {
+    let parts = folder.parts()?.into_iter();
+    let names = parts.filter_map(Path::file_name);
+    let names: Vec<_> = names
+        .map(|name| format!("`{}`", printable(&name.to_string_lossy())))
+        .collect();
+    let (last, others) = names.split_last()?;
+    if others.is_empty() {
+        return Some(format!("only {last}"));
+    }
+    Some(format!("only {} and {last}", others.join(", ")))
 }
 
 /// Why an item or a build folder may not be selected, in words that stay true when a check
@@ -214,6 +240,9 @@ fn hold_message(hold: &Hold, found: &Found<'_>) -> String {
             None => "skipped: not everything in it could be read",
         },
         Hold::PrecheckFailed(check) => precheck_message(*check),
+        Hold::NotVerified if found.goes_in_part() => {
+            "shown only: removing a part of it has not been tested yet"
+        }
         Hold::NotVerified => "shown only: removing it has not been tested yet",
         Hold::NoMark => {
             let maker = found.maker();

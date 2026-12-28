@@ -106,6 +106,7 @@ Nothing is selected for you.     Next: desilt clean ~/code
                 "last_changed": changed("code/engine/target"),
                 "in_git": true,
                 "make_again": "cargo build",
+                "parts": null,
                 "hold": null,
             })
         );
@@ -594,6 +595,10 @@ Comes back            Cargo builds it again
 Cost                  The next build takes much longer. Programs you built are in it too, \
 such as target/release/<name>
 Skipped while         cargo or rustc or rust-analyzer is working in the project
+
+Goes in part          when something else is in it: only each folder with `.cargo-lock` in it
+Tested                not tested yet, so it is only shown
+Source                https://doc.rust-lang.org/cargo/commands/cargo-clean.html
 
 Made again by         `cargo build`
 Tested                not tested yet, so it is only shown

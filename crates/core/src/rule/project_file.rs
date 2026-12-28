@@ -9,7 +9,9 @@ use super::check::{
     RuleError, check_identity, check_source, read_verified, refuse, require_entries, require_text,
 };
 use super::pattern::{find_name_problem, level_matches};
-use super::project::{FolderSigns, Known, ProjectRule, ProjectText, Recipe, Sign, SignKind};
+use super::project::{
+    FolderSigns, Known, PartSigns, ProjectRule, ProjectText, Recipe, Sign, SignKind,
+};
 use super::types::{Evidence, RuleId};
 
 #[derive(Deserialize)]
@@ -19,6 +21,7 @@ struct RawRule {
     folder: RawFolder,
     safety: RawSafety,
     text: RawText,
+    parts: Option<RawParts>,
     #[serde(default)]
     again: Vec<RawRecipe>,
 }
@@ -52,6 +55,14 @@ struct RawText {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields, expecting = "a `[parts]` table")]
+struct RawParts {
+    with: Vec<String>,
+    source: String,
+    verified: String,
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields, expecting = "an `[[again]]` table")]
 struct RawRecipe {
     command: String,
@@ -71,6 +82,7 @@ pub fn parse_project(folder: &str, toml: &str) -> Result<ProjectRule, RuleError>
         id: RuleId(raw.id),
         running: require_entries("safety.running", raw.safety.running)?,
         text: read_text(raw.text)?,
+        parts: raw.parts.map(|raw| read_parts(raw, &folder)).transpose()?,
         again: read_recipes(raw.again, &folder.names)?,
         folder,
     })
@@ -214,6 +226,26 @@ fn read_known(
     }))
 }
 
+fn read_parts(raw: RawParts, folder: &FolderSigns) -> Result<PartSigns, RuleError> {
+    if folder.known.is_none() {
+        let reason = "needs `folder.known`: without it nothing in the folder is foreign, and it \
+                      goes whole";
+        return Err(refuse("parts", reason));
+    }
+    if raw.with.is_empty() {
+        let reason = "needs at least one entry: a name alone does not say who made a part";
+        return Err(refuse("parts.with", reason));
+    }
+    check_source("parts.source", &raw.source)?;
+    Ok(PartSigns {
+        with: read_inside("parts.with", raw.with)?,
+        evidence: Evidence {
+            verified: read_verified("parts.verified", raw.verified)?,
+            source: raw.source,
+        },
+    })
+}
+
 fn read_text(raw: RawText) -> Result<ProjectText, RuleError> {
     Ok(ProjectText {
         name: require_text("text.name", raw.name)?,
@@ -345,6 +377,11 @@ mark = "CACHEDIR.TAG"
 folder = "target"
 source = "https://doc.rust-lang.org/cargo/commands/cargo-fetch.html"
 verified = "cargo 1.100, macOS 27, 2026-12-27"
+
+[parts]
+with = [".lock", "deps/"]
+source = "https://doc.rust-lang.org/cargo/reference/build-cache.html"
+verified = "pending"
 "#;
 
     pub fn changed(from: &str, to: &str) -> String {
@@ -439,6 +476,55 @@ mod tests {
         assert_eq!(locked.evidence.verified, Verified::On(tried));
     }
 
+    /// The table of the sample about parts.
+    const PARTS: &str = "[parts]
+with = [\".lock\", \"deps/\"]
+source = \"https://doc.rust-lang.org/cargo/reference/build-cache.html\"
+verified = \"pending\"
+";
+
+    #[test]
+    fn reads_what_shows_that_a_part_can_go_alone() {
+        let rule = parse_project("cargo-target", PROJECT).unwrap();
+
+        let expected = PartSigns {
+            with: vec![file(".lock"), sign(None, "deps", SignKind::Folder)],
+            evidence: Evidence {
+                source: "https://doc.rust-lang.org/cargo/reference/build-cache.html".to_owned(),
+                verified: Verified::Pending,
+            },
+        };
+        assert_eq!(rule.parts, Some(expected));
+        let without = parse_project("cargo-target", &changed(PARTS, "")).unwrap();
+        assert_eq!(without.parts, None);
+    }
+
+    #[test]
+    fn refuses_parts_that_say_too_little() {
+        let with = "with = [\".lock\", \"deps/\"]";
+        for bad in ["[]", "[\"*\"]", "[\"*/\"]", "[\"debug/.lock\"]", "[\"\"]"] {
+            assert_refused("parts.with", &[(with, &format!("with = {bad}"))]);
+        }
+        assert_refused("with", &[(with, "")]);
+        assert_refused("colour", &[(with, &format!("{with}\ncolour = 1"))]);
+        let source = "\"https://doc.rust-lang.org/cargo/reference/build-cache.html\"";
+        assert_refused("parts.source", &[(source, "\"http://example.com\"")]);
+        let verified = format!("source = {source}\nverified = \"pending\"");
+        let unclear = verified.replacen("pending", "yes", 1);
+        assert_refused("parts.verified", &[(&verified, &unclear)]);
+    }
+
+    // Nothing is foreign to such a folder, so its parts would never be asked about.
+    #[test]
+    fn refuses_parts_of_a_folder_that_may_hold_anything() {
+        let toml = changed("known = [\"debug/\", \"scala-*\", \"share/man/\"]\n", "");
+        let toml = toml.replacen("known_folders_with = [\".cargo-lock\"]\n", "", 1);
+
+        let refused = parse_project("cargo-target", &toml).unwrap_err();
+
+        assert!(refused.to_string().contains("`parts`"), "{refused}");
+    }
+
     #[test]
     fn a_mark_with_a_slash_at_its_end_is_a_folder() {
         let toml = changed("mark = \"CACHEDIR.TAG\"", "mark = \".deps/\"");
@@ -452,6 +538,7 @@ mod tests {
     fn a_folder_without_known_may_hold_anything() {
         let toml = changed("known = [\"debug/\", \"scala-*\", \"share/man/\"]\n", "");
         let toml = toml.replacen("known_folders_with = [\".cargo-lock\"]\n", "", 1);
+        let toml = toml.replacen(PARTS, "", 1);
 
         let rule = parse_project("cargo-target", &toml).unwrap();
 

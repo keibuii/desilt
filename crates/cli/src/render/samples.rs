@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use desilt_core::guard::{FileIdentity, PathFacts, Policy, approve_build_folder};
+use desilt_core::guard::{ApprovedPath, FileIdentity, PathFacts, Policy, approve_build_folder};
 use desilt_core::projects::{BuildFolder, Repository};
 use desilt_core::rule::{ProjectRule, parse_project};
 use desilt_core::survey::Target;
@@ -66,9 +66,25 @@ pub fn alone(bytes: u64) -> Usage {
     usage
 }
 
-/// A folder at `path` in [`ROOT`] that may be selected. It is in a repository.
-pub fn folder(path: &str, usage: Usage) -> BuildFolder {
-    let path = Path::new(ROOT).join(path);
+/// A folder at `path` in [`ROOT`] of which only `parts` may go, as `samples` is in it too. Each of
+/// them has `bytes` of its own.
+pub fn in_parts(path: &str, parts: &[(&str, u64)]) -> BuildFolder {
+    let mut whole = folder(path, Usage::default());
+    let part = |(name, bytes): &(&str, u64)| {
+        let part = folder_at(&whole.path.join(name));
+        Target {
+            path: part,
+            usage: alone(*bytes),
+            unreadable: 0,
+        }
+    };
+    whole.targets = parts.iter().map(part).collect();
+    whole.foreign = Some("samples".to_owned());
+    whole
+}
+
+/// The folder at `path` as the guard lets it pass.
+fn folder_at(path: &Path) -> ApprovedPath {
     let policy = Policy {
         home: PathBuf::from(HOME),
         home_device: 1,
@@ -78,7 +94,7 @@ pub fn folder(path: &str, usage: Usage) -> BuildFolder {
         project_roots: vec![PathBuf::from(ROOT)],
     };
     let facts = PathFacts {
-        path: path.clone(),
+        path: path.to_owned(),
         identity: FileIdentity {
             device: 1,
             inode: 1,
@@ -86,15 +102,22 @@ pub fn folder(path: &str, usage: Usage) -> BuildFolder {
         crosses_symlink: false,
         owned_by_user: true,
     };
+    approve_build_folder(facts, &policy).unwrap()
+}
+
+/// A folder at `path` in [`ROOT`] that may be selected. It is in a repository.
+pub fn folder(path: &str, usage: Usage) -> BuildFolder {
+    let path = Path::new(ROOT).join(path);
     let rule = rule(&path);
     BuildFolder {
         recipe: rule.again.first().cloned(),
         rule,
-        target: Some(Target {
-            path: approve_build_folder(facts, &policy).unwrap(),
+        targets: vec![Target {
+            path: folder_at(&path),
             usage,
             unreadable: 0,
-        }),
+        }],
+        foreign: None,
         repository: Repository::At(path.parent().unwrap().to_owned()),
         path,
         last_changed: None,

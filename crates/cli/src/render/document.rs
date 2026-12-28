@@ -1,6 +1,7 @@
 //! The whole scan as JSON, for a program to read.
 
 use std::io::{self, Write};
+use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use desilt_core::ports::PortError;
@@ -86,6 +87,9 @@ fn json_build_folder(folder: &BuildFolder, snapshots: bool) -> Value {
     let found = Found::Build(folder);
     let size = found.size();
     let likely = size.filter(|_| !snapshots);
+    let written = |part: &Path| part.to_string_lossy().into_owned();
+    let parts = folder.parts();
+    let parts: Option<Vec<String>> = parts.map(|parts| parts.into_iter().map(written).collect());
     let in_git = match folder.repository {
         Repository::Unknown => None,
         Repository::None => Some(false),
@@ -101,6 +105,7 @@ fn json_build_folder(folder: &BuildFolder, snapshots: bool) -> Value {
         "last_changed": folder.last_changed.map(unix_seconds),
         "in_git": in_git,
         "make_again": folder.recipe.as_ref().map(|recipe| recipe.command.as_str()),
+        "parts": parts,
         "hold": json_hold(folder.hold.as_ref(), &found),
     })
 }
@@ -184,7 +189,7 @@ mod tests {
     use desilt_core::guard::Refusal;
     use desilt_core::rule::{self, Precheck, Rule, RuleId};
 
-    use super::super::samples::{alone, folder};
+    use super::super::samples::{alone, folder, in_parts};
     use super::*;
 
     fn rule(id: &str, name: &str) -> Rule {
@@ -480,9 +485,23 @@ verified = "pending"
     }
 
     #[test]
+    fn writes_the_parts_only_when_the_folder_does_not_go_whole() {
+        let whole = json_build_folder(&folder("engine/target", alone(5)), false);
+        assert_eq!(whole.get("parts"), Some(&Value::Null));
+
+        let target = in_parts("engine/target", &[("debug", 5), ("release", 2)]);
+        let written = json_build_folder(&target, false);
+
+        assert_eq!(written["path"], "/Users/u/code/engine/target");
+        let parts = ["debug", "release"].map(|part| format!("/Users/u/code/engine/target/{part}"));
+        assert_eq!(written["parts"], json!(parts));
+        assert_eq!(written["at_least"], 7);
+    }
+
+    #[test]
     fn writes_null_for_what_is_not_known_of_a_build_folder() {
         let mut unknown = folder("engine/target", alone(5));
-        unknown.target = None;
+        unknown.targets.clear();
         unknown.recipe = None;
         unknown.repository = Repository::Unknown;
 

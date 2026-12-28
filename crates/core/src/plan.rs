@@ -30,6 +30,9 @@ pub enum Subject {
     /// A folder that a tool built in a project, which is removed whole, and the way to make it
     /// again that the user is shown.
     Build(ProjectRule, Recipe),
+    /// A part of such a folder, directly in it, which is removed alone. All else in the folder
+    /// around it stays.
+    Part(ProjectRule, Recipe),
 }
 
 impl Subject {
@@ -37,7 +40,7 @@ impl Subject {
     pub fn rule_id(&self) -> &RuleId {
         match self {
             Subject::Cache(rule) => &rule.id,
-            Subject::Build(rule, _) => &rule.id,
+            Subject::Build(rule, _) | Subject::Part(rule, _) => &rule.id,
         }
     }
 }
@@ -161,14 +164,14 @@ pub fn build(survey: &Survey, chosen: &[RuleId], removal: Removal) -> Plan {
     }
 }
 
-/// One step for each folder, in the order they are given and each once. A held one is left out,
-/// and so would be one that nothing makes again.
+/// One step for each folder, or for each of its parts when only these go, in the order they are
+/// given and each once. A held one is left out, and so would be one that nothing makes again.
 pub fn build_for_projects(chosen: &[&BuildFolder], removal: Removal) -> Plan {
     let mut steps: Vec<Step> = Vec::new();
     // Merged before it is added up, as in `build`.
     let mut usage = Usage::default();
     let free = chosen.iter().filter(|folder| folder.hold.is_none());
-    for (subject, target) in free.filter_map(|folder| removable(folder)) {
+    for (subject, target) in free.flat_map(|folder| removable(folder)) {
         let is_same = |step: &Step| step.target.as_path() == target.path.as_path();
         if steps.iter().any(is_same) {
             continue;
@@ -188,11 +191,20 @@ pub fn build_for_projects(chosen: &[&BuildFolder], removal: Removal) -> Plan {
     }
 }
 
-/// What a step needs to know of a build folder. `None` when a part of it is not known.
-fn removable(folder: &BuildFolder) -> Option<(Subject, &Target)> {
-    let shown = folder.recipe.clone()?;
-    let target = folder.target.as_ref()?;
-    Some((Subject::Build(folder.rule.clone(), shown), target))
+/// What the steps for a build folder need to know. Nothing when it is not known how to make the
+/// folder again.
+fn removable(folder: &BuildFolder) -> Vec<(Subject, &Target)> {
+    let Some(shown) = &folder.recipe else {
+        return Vec::new();
+    };
+    let subject = if folder.foreign.is_some() {
+        Subject::Part
+    } else {
+        Subject::Build
+    };
+    let subject = subject(folder.rule.clone(), shown.clone());
+    let targets = folder.targets.iter();
+    targets.map(|target| (subject.clone(), target)).collect()
 }
 
 /// The item of `planned` that cleans all of this folder, of which `item` cleans only a part.

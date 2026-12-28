@@ -52,6 +52,17 @@ source = "https://example.com/"
 verified = "Tool 1, macOS 27.3, 2026-12-27"
 "#;
 
+    /// The same, of which each folder with a `.lock` can go alone.
+    fn rule_with_parts() -> String {
+        let parts = r#"
+[parts]
+with = [".lock"]
+source = "https://example.com/"
+verified = "Tool 1, macOS 27.3, 2026-12-27"
+"#;
+        format!("{RULE}{parts}")
+    }
+
     /// The files of a project. Each holds its own name here.
     const PROJECT: [&str; 4] = ["tool.toml", "source", "build/.tool", "build/out/built"];
 
@@ -146,26 +157,32 @@ verified = "Tool 1, macOS 27.3, 2026-12-27"
         }
 
         fn remove_with(&self, removal: Removal, remover: &dyn Remover) -> Outcome {
+            let mut outcomes = self.outcomes(RULE, removal, remover);
+            assert_eq!(outcomes.len(), 1);
+            outcomes.remove(0)
+        }
+
+        /// One for each step of the plan for the build folder of `app`.
+        fn outcomes(&self, rule: &str, removal: Removal, remover: &dyn Remover) -> Vec<Outcome> {
             let platform = MacPlatform::new(&self.0, OsString::new()).unwrap();
             let platform = platform.with_apps(Box::new(NothingRuns));
             let named = [self.0.join("code")];
             let policy = platform.policy_with_projects(&named).unwrap();
-            let rules = [parse_project("tool", RULE).unwrap()];
+            let rules = [parse_project("tool", rule).unwrap()];
             let read = platform.read_ports();
             let found = survey(&rules, &policy, &read).unwrap();
             assert_eq!(found.folders.len(), 2, "{:?}", found.folders);
             let is_chosen = |folder: &&BuildFolder| folder.path == self.build();
             let chosen: Vec<&BuildFolder> = found.folders.iter().filter(is_chosen).collect();
             let plan = build_for_projects(&chosen, removal);
-            assert_eq!(plan.steps().len(), 1, "{chosen:?}");
+            assert!(!plan.steps().is_empty(), "{chosen:?}");
             let roots = &policy.project_roots;
             let writers = platform.open_project_writers(roots).unwrap();
             let write = WritePorts {
                 remover,
                 ..writers.ports()
             };
-            let mut outcomes = execute(plan, writers.policy(), &read, &write);
-            outcomes.remove(0)
+            execute(plan, writers.policy(), &read, &write)
         }
 
         fn delete(&self) -> Status {
@@ -229,6 +246,34 @@ verified = "Tool 1, macOS 27.3, 2026-12-27"
         assert_eq!(home.delete(), Status::Done);
 
         home.assert_the_rest_stays();
+    }
+
+    #[test]
+    fn delete_removes_only_the_parts_beside_something_foreign() {
+        let (_temp, home) = home();
+        let parts = ["debug/.lock", "debug/deps/app", "release/.lock"];
+        // The last is called like a part, and nothing in it shows that the tool made it.
+        let stays = ["samples/one.txt", "samples/.git/HEAD", "notes", "fast/app"];
+        for name in parts.iter().chain(&stays) {
+            home.file(&format!("code/app/build/{name}"), name);
+        }
+        home.link(&home.build().join("debug"), "latest");
+        let remover = Meanwhile(|| {});
+
+        let outcomes = home.outcomes(&rule_with_parts(), Removal::Permanent, &remover);
+
+        let removed: Vec<_> = outcomes.iter().map(|one| one.target.as_path()).collect();
+        assert_eq!(
+            removed,
+            ["debug", "release"].map(|name| home.build().join(name))
+        );
+        assert!(outcomes.iter().all(|one| one.status == Status::Done));
+        let left = [".tool", "fast", "latest", "notes", "out", "samples"];
+        assert_eq!(names_in(&home.build()), left);
+        assert_whole(&home.build());
+        for name in stays {
+            assert_is_file(&home.build().join(name), name);
+        }
     }
 
     #[test]

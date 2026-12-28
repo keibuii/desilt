@@ -36,12 +36,12 @@ desilt/
 │   │   ├── rule/               kiểu của luật, phép kiểm tra, đọc TOML
 │   │   ├── guard.rs            chốt chặn an toàn
 │   │   ├── evidence.rs         thư mục build có đủ bằng chứng không, và `Proof`
-│   │   ├── evidence/           lockfile của công cụ khác ở các thư mục phía trên dự án
+│   │   ├── evidence/           lockfile của công cụ khác ở phía trên dự án, và phần nào của một thư mục build được đi riêng
 │   │   ├── usage.rs            tính "at least" và "likely"
 │   │   ├── checks.rs           các câu hỏi quyết định có được xoá không, dùng chung cho survey và clean
 │   │   ├── survey.rs           use case: khảo sát cache
 │   │   ├── projects.rs         use case: tìm thư mục build trong dự án
-│   │   ├── projects/           đi qua các thư mục được chỉ định
+│   │   ├── projects/           đi qua các thư mục được chỉ định, và đề nghị từng phần khi có thứ lạ
 │   │   ├── plan.rs             biến lựa chọn thành kế hoạch
 │   │   ├── clean.rs            use case: thực hiện kế hoạch
 │   │   ├── clean/              kiểm tra lại và xoá một thư mục build
@@ -94,7 +94,7 @@ pub fn clear_build_folder(approved: &ApprovedPath, fresh: PathFacts, proof: Proo
     -> Result<ClearedFolder, Refusal>
 ```
 
-Một thư mục build còn cần `evidence::Proof`: bằng chứng vừa được hỏi lại đầy đủ cho đúng thư mục đó. Chỉ bước kiểm tra ngay trước khi xoá trong `core` tạo ra được nó, `cli` và `platform` thì không. `clear_build_folder` lấy luôn `Proof`, và từ chối nếu nó là của thư mục khác.
+Một thư mục build còn cần `evidence::Proof`: bằng chứng vừa được hỏi lại đầy đủ cho đúng thư mục đó. Chỉ bước kiểm tra ngay trước khi xoá trong `core` tạo ra được nó, `cli` và `platform` thì không. `clear_build_folder` lấy luôn `Proof`, và từ chối nếu nó là của thư mục khác. Khi chỉ một phần của thư mục build được xoá (`Subject::Part`), `Proof` nói về đúng phần đó, nên không dùng được cho cả thư mục hay cho phần khác.
 
 Không đường dẫn nào được duyệt theo cả hai kiểu: thứ `approve` coi là cache thì `approve_build_folder` từ chối, và ngược lại.
 

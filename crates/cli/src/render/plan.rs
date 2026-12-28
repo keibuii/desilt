@@ -8,7 +8,7 @@ use desilt_core::plan::{Operation, Plan, Step};
 use desilt_core::rule::OwnerCommand;
 use desilt_core::usage::Usage;
 
-use super::{Found, NOT_IN_GIT, printable};
+use super::{Found, NOT_IN_GIT, only_parts, printable};
 
 /// What the lines of a plan are written from.
 pub struct PlanView<'a> {
@@ -153,16 +153,32 @@ fn planned_folders(out: &mut dyn Write, folders: &[&Found<'_>], dry_run: bool) -
 }
 
 fn planned_folder(out: &mut dyn Write, folder: &Found<'_>) -> io::Result<()> {
-    for target in folder.targets() {
-        let path = target.path.as_path().display().to_string();
-        writeln!(out, "    {}", printable(&path))?;
+    for place in places(folder) {
+        writeln!(out, "    {}", printable(&place))?;
     }
+    let stays = folder.goes_in_part();
+    let stays = stays.then(|| "everything else in it stays".to_owned());
     let size = folder.size();
     let size = size.map(|size| format!("at least {}", size.at_least));
     let outside = folder.is_outside_git().then(|| NOT_IN_GIT.to_owned());
-    let notes = size.into_iter().chain(outside).chain(folder.afterwards());
+    let notes = size.into_iter().chain(stays).chain(outside);
+    let notes = notes.chain(folder.afterwards());
     let notes: Vec<String> = notes.collect();
     writeln!(out, "      {}", printable(&notes.join("; ")))
+}
+
+/// The folders that go. Of parts it is the folder they are in, with their names, so that nobody
+/// takes a few long paths for all of it.
+fn places(found: &Found<'_>) -> Vec<String> {
+    if let Found::Build(folder) = found
+        && let Some(only) = only_parts(folder)
+    {
+        return vec![format!("{}, {only}", folder.path.display())];
+    }
+    let targets = found.targets().iter();
+    targets
+        .map(|target| target.path.as_path().display().to_string())
+        .collect()
 }
 
 fn planned_cache(

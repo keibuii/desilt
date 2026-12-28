@@ -5,7 +5,12 @@
 //! reported, and what is held is asked nothing further: the guard, the size, the names in and
 //! around the folder, those above its project, Git, the running programs. Only what the measuring
 //! saw inside is told last, when nothing else holds the folder.
+//!
+//! Something foreign in a folder keeps it from going whole. Where the rule can tell what the tool
+//! surely made in it, those parts are offered instead, and only they are measured. Git and the
+//! programs are still asked about the whole folder.
 
+mod parts;
 mod roots;
 
 use std::cmp::Reverse;
@@ -14,21 +19,27 @@ use std::path::{Path, PathBuf};
 use std::slice;
 use std::time::SystemTime;
 
+use self::parts::{Offer, find_offer, inspect_parts};
 use crate::checks::{git_answer, inside_hold, project_hold, project_of, use_hold};
 use crate::evidence::{Above, Judged, judge, rule_about};
 use crate::guard::{ApprovedPath, Policy, approve_build_folder};
 use crate::ports::{InRepository, Measurement, Measuring, PortError, ReadPorts};
 use crate::rule::{ProjectRule, Recipe};
 use crate::survey::{Hold, Target};
-use crate::usage::Bytes;
+use crate::usage::{Bytes, Usage};
 
 /// A folder that a tool built in a project.
 #[derive(Debug, Clone)]
 pub struct BuildFolder {
     pub rule: ProjectRule,
     pub path: PathBuf,
-    /// `None` when the guard refused it, or it could not be measured.
-    pub target: Option<Target>,
+    /// What would be removed: the folder itself, or only parts of it when there is something
+    /// [`foreign`](Self::foreign). Empty when the guard refused the folder, or it could not be
+    /// measured.
+    pub targets: Vec<Target>,
+    /// Something in the folder that its tool is not known to make. It is why only `targets` go
+    /// and all else in the folder stays. `None` when the folder goes whole or not at all.
+    pub foreign: Option<String>,
     /// How to make it again. A held folder may have one, for display: only `hold` decides
     /// whether the folder may be selected.
     pub recipe: Option<Recipe>,
@@ -40,9 +51,24 @@ pub struct BuildFolder {
 }
 
 impl BuildFolder {
+    /// What all targets take together. Merged, as they can share data that only removing all of
+    /// them frees.
+    pub fn usage(&self) -> Usage {
+        let mut usage = Usage::default();
+        let targets = self.targets.iter();
+        targets.for_each(|target| usage.merge(&target.usage));
+        usage
+    }
+
+    /// The parts that would go. `None` when it is not only parts.
+    pub fn parts(&self) -> Option<Vec<&Path>> {
+        self.foreign.as_ref()?;
+        let targets = self.targets.iter();
+        Some(targets.map(|target| target.path.as_path()).collect())
+    }
+
     fn at_least(&self) -> Bytes {
-        let target = self.target.as_ref();
-        target.map_or(Bytes(0), |target| target.usage.reclaimable().at_least)
+        self.usage().reclaimable().at_least
     }
 }
 
@@ -127,21 +153,73 @@ fn inspect_all(
     policy: &Policy,
     read: &ReadPorts<'_>,
 ) -> Vec<Inspected> {
-    let approve = |path: &PathBuf| Some((path.clone(), approve(path, policy, read).transpose()?));
-    let approved: Vec<_> = folders.iter().filter_map(approve).collect();
-    let to_measure = approved.iter().filter_map(|(_, path)| path.as_ref().ok());
+    let approve = |path: &PathBuf| {
+        let approved = approve(path, policy, read).transpose()?;
+        let offer = approved.as_ref().ok();
+        let offer = offer.and_then(|path| find_offer(path.as_path(), rules, policy, read));
+        Some(Candidate {
+            path: path.clone(),
+            approved,
+            offer,
+        })
+    };
+    let candidates: Vec<_> = folders.iter().filter_map(approve).collect();
+    let to_measure = candidates.iter().flat_map(Candidate::to_measure);
     let mut sizes = read.meter.measure_together(to_measure.cloned().collect());
-    let inspect = |(path, approved): (PathBuf, Result<ApprovedPath, Hold>)| {
-        let measured = approved.and_then(|path| measure(path, sizes.as_mut()));
+    let inspect = |candidate: Candidate| candidate.inspect(rules, sizes.as_mut(), read);
+    candidates.into_iter().filter_map(inspect).collect()
+}
+
+/// A folder that was found and is not looked into yet.
+struct Candidate {
+    /// As the search spells it.
+    path: PathBuf,
+    approved: Result<ApprovedPath, Hold>,
+    offer: Option<Offer>,
+}
+
+impl Candidate {
+    /// The parts of it when only these may go, or else the whole folder.
+    fn to_measure(&self) -> &[ApprovedPath] {
+        match (&self.offer, &self.approved) {
+            (Some(offer), _) => &offer.parts,
+            (None, Ok(path)) => slice::from_ref(path),
+            (None, Err(_)) => &[],
+        }
+    }
+
+    /// `None` when the folder is gone, or no rule is about it any more.
+    fn inspect(
+        self,
+        rules: &[ProjectRule],
+        sizes: &mut dyn Measuring,
+        read: &ReadPorts<'_>,
+    ) -> Option<Inspected> {
+        let mut after_all;
+        let sizes = match (self.offer, &self.approved) {
+            (Some(offer), Ok(path)) => {
+                let parts = inspect_parts(path.as_path(), offer, sizes);
+                if parts.is_some() {
+                    return parts;
+                }
+                // No part is left, so only now the whole folder is measured, to be shown.
+                after_all = read.meter.measure_together(vec![path.clone()]);
+                after_all.as_mut()
+            }
+            _ => sizes,
+        };
+        let measured = self.approved.and_then(|path| measure(path, sizes));
         match measured {
             Ok(found) => {
                 let (path, found) = found?;
                 inspect(path, found, rules, read)
             }
-            Err(hold) => Some(unmeasured(rule_about(rules, &path, read)?, &path, hold)),
+            Err(hold) => {
+                let rule = rule_about(rules, &self.path, read)?;
+                Some(unmeasured(rule, &self.path, hold))
+            }
         }
-    };
-    approved.into_iter().filter_map(inspect).collect()
+    }
 }
 
 fn inspect(
@@ -155,11 +233,12 @@ fn inspect(
     let folder = BuildFolder {
         rule: judged.rule.clone(),
         path: path.as_path().to_owned(),
-        target: Some(Target {
+        targets: vec![Target {
             path,
             usage: found.usage,
             unreadable: found.unreadable,
-        }),
+        }],
+        foreign: None,
         recipe: judged.recipe.cloned(),
         repository: Repository::Unknown,
         last_changed: found.last_changed,
@@ -198,7 +277,8 @@ fn unmeasured(rule: &ProjectRule, path: &Path, hold: Hold) -> Inspected {
     let folder = BuildFolder {
         rule: rule.clone(),
         path: path.to_owned(),
-        target: None,
+        targets: Vec::new(),
+        foreign: None,
         recipe: None,
         repository: Repository::Unknown,
         last_changed: None,

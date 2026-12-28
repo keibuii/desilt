@@ -77,6 +77,9 @@ pub fn untried(mut rule: ProjectRule) -> ProjectRule {
     for way in &mut rule.again {
         way.evidence.verified = Verified::Pending;
     }
+    if let Some(parts) = &mut rule.parts {
+        parts.evidence.verified = Verified::Pending;
+    }
     rule
 }
 

@@ -68,7 +68,7 @@ struct Run<'a> {
 enum Checked {
     /// The folder of a cache that has to be read once more.
     Cache(PathBuf),
-    /// That a build folder can be made again and holds nothing else.
+    /// That a build folder, or a part of one, can be made again and holds nothing else.
     Build(Proof),
 }
 
@@ -94,6 +94,10 @@ impl Run<'_> {
             Subject::Cache(rule) => self.check_cache(rule, &step.target).map(Checked::Cache),
             Subject::Build(rule, shown) => {
                 let proof = self.check_build_folder(rule, shown, &step.target);
+                proof.map(Checked::Build)
+            }
+            Subject::Part(rule, shown) => {
+                let proof = self.check_part(rule, shown, &step.target);
                 proof.map(Checked::Build)
             }
         };

@@ -75,12 +75,15 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
         let found = site.only();
 
         assert_eq!(found.hold, None);
+        assert_eq!((&found.foreign, found.parts()), (&None, None));
         assert_eq!(found.rule, tool());
         assert_eq!(found.path, build());
         assert_eq!(found.recipe.unwrap().command, "tool install");
         assert_eq!(found.repository, Repository::At(app()));
         assert_eq!(found.last_changed, Some(changed));
-        let target = found.target.unwrap();
+        let [target] = &found.targets[..] else {
+            panic!("{} targets", found.targets.len());
+        };
         assert_eq!(target.path.as_path(), build());
         assert_eq!(target.usage.reclaimable().at_least, Bytes(1_000_000));
     }
@@ -189,7 +192,7 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
             let mut site = Site::ready();
             (piece.lose)(&mut site);
 
-            let is_measured = site.only().target.is_some();
+            let is_measured = !site.only().targets.is_empty();
 
             assert_eq!(is_measured, piece.step >= Step::Evidence, "piece {number}");
         }
@@ -212,7 +215,7 @@ known = ["pyvenv.cfg", "bin/", "lib/"]
         let only = site.only();
 
         assert_eq!((&only.path, only.hold), (&approved, None));
-        assert_eq!(only.target.unwrap().path.as_path(), approved);
+        assert_eq!(only.targets[0].path.as_path(), approved);
         let (project, just_it) = (code("real"), vec![approved.clone()]);
         let expected = [
             Call::Entries(ROOT.into()),

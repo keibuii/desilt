@@ -84,6 +84,45 @@ kind() {
   shows offered "$PWD/target"
 }
 
+# Somebody's own folders beside what Cargo made keep `target` from going whole. Only the folders of
+# the two profiles may go then, and all else has to stay as it is.
+goes_in_part() {
+  cd "$APP"
+  say "two folders in it are somebody's own"
+  cargo build --release
+  mkdir target/samples target/bench
+  echo measured > target/samples/x
+  # Called like a profile, but nothing in it shows that Cargo made it.
+  echo measured > target/bench/x
+  is_held_by_git
+  # It stays, so it holds nothing.
+  git init --quiet "$APP/target/samples/repository"
+  held_in_while "$APP" project_in_use cargo cargo_waits
+  only_the_profiles_go
+  rm -rf "$APP/target/samples" "$APP/target/bench"
+  is_offered_in "$APP"
+}
+
+only_the_profiles_go() {
+  # What is said about CACHE is said about these two, as everything that is called here sees it.
+  local CACHE=("$APP/target/debug" "$APP/target/release")
+  through_the_trash profiles_are_offered
+  for_good enough profiles_are_offered
+  say "made again with: $AGAIN"
+  cd "$APP"
+  bash -c "$AGAIN"
+  works
+}
+
+profiles_are_offered() {
+  local parts
+  shows offered "$APP/target"
+  parts=$(jq -r '.parts[]' <<< "$FOUND")
+  [ "$parts" = "$(printf '%s\n' "${CACHE[@]}")" ] || fail "these would go: $parts"
+  PROMISED=$(jq '.at_least' <<< "$FOUND")
+  AGAIN=$(jq -r '.make_again' <<< "$FOUND")
+}
+
 every_kind_of_build() {
   cd "$COPY"
   kind build
@@ -166,7 +205,8 @@ if grep Compiling "$WORK/build.log"; then fail "Cargo builds what was put back a
 for_good
 made_again
 
-is_held_for_its_content
+is_held_by_git
+goes_in_part
 held_in_while "$APP" project_in_use cargo cargo_waits
 held_in_while "$APP" project_in_use rustc until_released rustc -
 held_in_while "$APP" project_in_use rust-analyzer until_released rust-analyzer

@@ -1,15 +1,15 @@
-//! Checks one build folder again, and removes it whole.
+//! Checks one build folder again, or one part of it, and removes that whole.
 //!
 //! The survey asked about many folders together, and maybe long ago. Here everything is asked
 //! about this one alone. The slow walk comes first, so that the answers that decide are as fresh
 //! as they can be.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::slice;
 
 use super::{Run, Status, refused, unreadable};
 use crate::checks::{inside_hold, project_hold, project_of, use_hold};
-use crate::evidence::{Proof, prove};
+use crate::evidence::{Proof, prove, prove_part};
 use crate::guard::{ApprovedPath, clear_build_folder};
 use crate::plan::{Operation, Removal, Step};
 use crate::rule::{ProjectRule, Recipe};
@@ -24,20 +24,44 @@ impl Run<'_> {
         shown: &Recipe,
         target: &ApprovedPath,
     ) -> Result<Proof, Hold> {
-        let found = self.read.meter.measure(target).map_err(unreadable)?;
-        let hold = inside_hold(&found).or_else(|| self.hold_by_programs(rule, target));
-        if let Some(hold) = hold {
-            return Err(hold);
-        }
-        let proof = prove(rule, shown, target.as_path(), self.read)?;
+        let folder = target.as_path();
+        self.measure_again(target)?;
+        self.ask_programs(rule, folder)?;
+        let proof = prove(rule, shown, folder, self.read)?;
         // Once more: Git can take seconds, and a build may have been started meanwhile. The first
         // time only tells quickly that a project is busy.
-        self.hold_by_programs(rule, target).map_or(Ok(proof), Err)
+        self.ask_programs(rule, folder).map(|()| proof)
+    }
+
+    /// The same for a part of a build folder. Only its size and its own names are about the part:
+    /// Git and the programs are asked about the whole folder that it is in.
+    pub(super) fn check_part(
+        &self,
+        rule: &ProjectRule,
+        shown: &Recipe,
+        target: &ApprovedPath,
+    ) -> Result<Proof, Hold> {
+        let part = target.as_path();
+        // Without one it is no part, which the proof tells.
+        let folder = part.parent().unwrap_or(part);
+        self.measure_again(target)?;
+        self.ask_programs(rule, folder)?;
+        let proof = prove_part(rule, shown, part, self.read)?;
+        self.ask_programs(rule, folder).map(|()| proof)
+    }
+
+    fn measure_again(&self, target: &ApprovedPath) -> Result<(), Hold> {
+        let found = self.read.meter.measure(target).map_err(unreadable)?;
+        inside_hold(&found).map_or(Ok(()), Err)
+    }
+
+    fn ask_programs(&self, rule: &ProjectRule, folder: &Path) -> Result<(), Hold> {
+        self.hold_by_programs(rule, folder).map_or(Ok(()), Err)
     }
 
     /// Whether a program uses the folder, or works in its project.
-    fn hold_by_programs(&self, rule: &ProjectRule, target: &ApprovedPath) -> Option<Hold> {
-        let folder = target.as_path().to_owned();
+    fn hold_by_programs(&self, rule: &ProjectRule, folder: &Path) -> Option<Hold> {
+        let folder = folder.to_owned();
         let repository = match self.read.git.repository_of(&folder) {
             Ok(repository) => repository,
             Err(error) => return Some(Hold::GitUnknown(error)),
@@ -47,8 +71,8 @@ impl Run<'_> {
         use_hold(slice::from_ref(&folder), self.read).or_else(works_there)
     }
 
-    /// Reads the folder, clears it with the proof and removes it. Nothing may come between the
-    /// last two. Returns where it lies in the Trash now, if the system says so.
+    /// Reads the folder or the part, clears it with the proof and removes it. Nothing may come
+    /// between the last two. Returns where it lies in the Trash now, if the system says so.
     pub(super) fn remove_build_folder(
         &self,
         step: &Step,

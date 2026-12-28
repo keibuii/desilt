@@ -21,6 +21,13 @@ made_by = "Cargo"
 recreated_by = "Cargo builds it again"
 cost = "The next build takes much longer. Programs you built are in it too, such as target/release/<name>"
 
+# Cargo locks the folder of each profile with this file, and `cargo clean --release` or
+# `--profile <name>` removes such a folder whole.
+[parts]
+with = [".cargo-lock"]
+source = "https://doc.rust-lang.org/cargo/commands/cargo-clean.html"
+verified = "pending"
+
 [[again]]
 command = "cargo build"
 source = "https://doc.rust-lang.org/cargo/commands/cargo-clean.html"

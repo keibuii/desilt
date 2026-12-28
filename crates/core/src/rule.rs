@@ -10,7 +10,9 @@ mod types;
 pub use check::RuleError;
 pub use file::parse;
 pub use pattern::level_matches;
-pub use project::{FolderSigns, Known, ProjectRule, ProjectText, Recipe, Sign, SignKind};
+pub use project::{
+    FolderSigns, Known, PartSigns, ProjectRule, ProjectText, Recipe, Sign, SignKind,
+};
 pub use project_file::parse_project;
 pub use types::{
     Action, Evidence, Location, OWNER_TOOLS, OwnerCommand, OwnerTool, Precheck, Rule, RuleId,

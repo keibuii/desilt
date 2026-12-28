@@ -47,7 +47,7 @@ Read before you change the structure: [architecture](docs/architecture.md), [cal
 ## Rules
 
 - Every rule needs an official source, and a fixture with what must go and what must stay.
-- A new rule has `verified = "pending"`, so it is shown but cannot be cleaned. Only a real trial on a throwaway machine changes that. A rule about build folders says it for each way to make the folder again.
+- A new rule has `verified = "pending"`, so it is shown but cannot be cleaned. Only a real trial on a throwaway machine changes that. A rule about build folders says it for each way to make the folder again, and for its `[parts]`.
 - Update the table in both `README.md` and `README.vi.md`.
 - Do not copy code from Mole (GPL-3.0) or rules from winapp2 (CC-BY-SA-4.0).
 

@@ -18,7 +18,8 @@ use desilt_platform::RootError;
 use super::clean::nothing_now;
 use super::lines::size_notes;
 use super::{
-    Found, NOT_IN_GIT, hold_message, printable, refusal_reason, shown, steers, unread_count,
+    Found, NOT_IN_GIT, hold_message, only_parts, printable, refusal_reason, shown, steers,
+    unread_count,
 };
 
 /// The narrowest column of paths.
@@ -177,7 +178,9 @@ pub fn build_folder_choice(folder: &BuildFolder, search: &Search<'_>) -> String 
         Some(changed) => format!("last changed {}", ago(changed, search.now)),
         None => "last change unknown".to_owned(),
     };
-    format!("{name}, at least {size}, {when}")
+    let only = only_parts(folder);
+    let only = only.map_or(String::new(), |only| format!(", {only}"));
+    format!("{name}{only}, at least {size}, {when}")
 }
 
 /// Why there is nothing to clean. `named` are the folders of the kinds that were asked for, all
@@ -252,8 +255,7 @@ fn line_about_parts(parts: &[&BuildFolder]) -> Option<Line> {
     };
     // Merged and not added up: they can share data with one another.
     let mut usage = Usage::default();
-    let measured = parts.iter().filter_map(|folder| folder.target.as_ref());
-    measured.for_each(|target| usage.merge(&target.usage));
+    parts.iter().for_each(|folder| usage.merge(&folder.usage()));
     Some(Line {
         name: format!("{} more {NODE_MODULES}", parts.len()),
         size: usage.reclaimable().at_least.to_string(),
@@ -262,10 +264,8 @@ fn line_about_parts(parts: &[&BuildFolder]) -> Option<Line> {
 }
 
 fn line(folder: &BuildFolder, search: &Search<'_>) -> Line {
-    let size = folder.target.as_ref().map(|target| {
-        let size = target.usage.reclaimable();
-        size.at_least.to_string()
-    });
+    let size = Found::Build(folder).size();
+    let size = size.map(|size| size.at_least.to_string());
     Line {
         name: search.name(&folder.path),
         size: size.unwrap_or_else(|| "unknown".to_owned()),
@@ -281,9 +281,8 @@ fn notes(folder: &BuildFolder, search: &Search<'_>) -> Vec<String> {
         None => changed(folder.last_changed, search.now),
     };
     let mut notes = vec![first];
-    if let Some(target) = &folder.target {
-        notes.extend(size_notes(&target.usage, search.snapshots));
-    }
+    notes.extend(parts_and_why(folder));
+    notes.extend(size_notes(&folder.usage(), search.snapshots));
     // A hold for what could not be read has said it already.
     if !matches!(folder.hold, Some(Hold::Unreadable(_))) {
         notes.extend(unread_count(found.unreadable()));
@@ -292,6 +291,15 @@ fn notes(folder: &BuildFolder, search: &Search<'_>) -> Vec<String> {
         notes.push(NOT_IN_GIT.to_owned());
     }
     notes
+}
+
+/// Which parts would go, and what keeps the rest. `None` when it is not only parts.
+fn parts_and_why(folder: &BuildFolder) -> Option<String> {
+    let (only, foreign) = (only_parts(folder)?, folder.foreign.as_ref()?);
+    let (foreign, maker) = (printable(foreign), &folder.rule.text.made_by);
+    Some(format!(
+        "{only}, as `{foreign}` is not known as something {maker} makes"
+    ))
 }
 
 fn changed(changed: Option<SystemTime>, now: SystemTime) -> String {
@@ -411,7 +419,7 @@ mod tests {
     use desilt_core::projects::Repository;
     use desilt_core::usage::{Bytes, CloneInfo, FileRecord};
 
-    use super::super::samples::{HOME, ROOT, alone, folder};
+    use super::super::samples::{HOME, ROOT, alone, folder, in_parts};
     use super::*;
 
     const MB: u64 = 1_000_000;
@@ -489,6 +497,51 @@ mod tests {
     }
 
     #[test]
+    fn says_which_parts_of_a_folder_would_go_and_why_not_all_of_it() {
+        let mut target = in_parts("engine/target", &[("debug", 5 * MB), ("release", MB)]);
+        target.last_changed = Some(now() - DAY * 3);
+
+        let expected = "  [ ] engine/target              6 MB       3 days ago; only `debug` and \
+                        `release`, as `samples` is not known as something Cargo makes\n";
+        let printed = printed(vec![target.clone()]);
+        assert!(printed.contains(expected), "{printed}");
+
+        let why = "as `samples` is not known as something Cargo makes";
+        for (names, only) in [
+            (&["debug"][..], "only `debug`"),
+            (&["a", "b", "c"], "only `a`, `b` and `c`"),
+        ] {
+            let parts: Vec<_> = names.iter().map(|name| (*name, MB)).collect();
+            let notes = notes_of(in_parts("engine/target", &parts));
+            assert_eq!(notes, format!("unknown; {only}, {why}"));
+        }
+        for (hold, first) in [
+            (
+                Hold::SeenByGit,
+                "skipped: Git does not ignore everything in it",
+            ),
+            (
+                Hold::NotVerified,
+                "shown only: removing a part of it has not been tested yet",
+            ),
+        ] {
+            target.hold = Some(hold);
+            let expected = format!("{first}; only `debug` and `release`, {why}");
+            assert_eq!(notes_of(target.clone()), expected);
+        }
+    }
+
+    #[test]
+    fn a_name_in_a_folder_cannot_steer_the_terminal() {
+        let mut target = in_parts("engine/target", &[("a\u{1b}[2J", MB)]);
+        target.foreign = Some("b\u{1b}[2J".to_owned());
+
+        let expected = "unknown; only `a\\u{1b}[2J`, as `b\\u{1b}[2J` is not known as something \
+                        Cargo makes";
+        assert_eq!(notes_of(target), expected);
+    }
+
+    #[test]
     fn says_not_in_git_only_when_that_is_known() {
         let mut target = folder("engine/target", alone(MB));
         for (repository, expected) in [
@@ -542,7 +595,7 @@ mod tests {
     fn says_once_how_much_could_not_be_read() {
         let unread = |hold| {
             let mut target = held("engine/target", MB, hold);
-            target.target.as_mut().unwrap().unreadable = 2;
+            target.targets[0].unreadable = 2;
             notes_of(target)
         };
 
@@ -556,7 +609,7 @@ mod tests {
     #[test]
     fn does_not_know_the_size_of_what_was_not_measured() {
         let mut target = held("engine/target", MB, Hold::Refused(Refusal::NotOwned));
-        target.target = None;
+        target.targets.clear();
 
         let expected = "  [ ] engine/target              unknown    \
                         skipped: it belongs to another user\n";

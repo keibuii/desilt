@@ -198,11 +198,16 @@ is_logged_as() {
   is_logged
 }
 
-# Moves the build folders into the Trash, each as one item, and takes them out again.
+app_is_offered() {
+  is_offered_in "$APP"
+}
+
+# through_the_trash [command]: moves what CACHE names into the Trash, each as one item, and takes it
+# out again. The command proves that a scan offers just that, and notes what is PROMISED.
 through_the_trash() {
   local at
   say "clean --only $RULE --yes, and back"
-  is_offered_in "$APP"
+  "${1:-app_is_offered}"
   cache > "$WORK/cache.before"
   around > "$WORK/around.before"
   for at in "${!CACHE[@]}"; do content_of "${CACHE[at]}" > "$WORK/content.$at"; done
@@ -243,16 +248,16 @@ moved_to() {
   jq -r --arg path "$1" 'select(.event == "finished" and .path == $path).moved_to' "$WORK/logged"
 }
 
-# for_good [little|nothing]: removes the build folders for good, and proves that they gave what was
-# promised and that nothing else is gone or changed. `little` is for a tool that shares its files
-# with other projects, so that desilt promises next to nothing on purpose, and `nothing` for one that
-# shares all of them.
+# for_good [enough|little|nothing] [command]: removes the build folders for good, and proves that
+# they gave what was promised and that nothing else is gone or changed. `little` is for a tool that
+# shares its files with other projects, so that desilt promises next to nothing on purpose, and
+# `nothing` for one that shares all of them. The command is as for through_the_trash.
 for_good() {
   say "clean --only $RULE --yes --permanent"
   around > "$WORK/around.before"
   names > "$WORK/names.before"
   # As late as can be, as in lib.sh.
-  is_offered_in "$APP"
+  "${2:-app_is_offered}"
   "promises_${1:-enough}"
   BEFORE=$(settled_free_space)
   : > "$START"

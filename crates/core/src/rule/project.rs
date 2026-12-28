@@ -10,6 +10,8 @@ pub struct ProjectRule {
     /// Programs that must not be working in the project.
     pub running: Vec<String>,
     pub text: ProjectText,
+    /// `None` when the folder goes whole or not at all.
+    pub parts: Option<PartSigns>,
     /// The ways to make the folder again, at least one.
     pub again: Vec<Recipe>,
 }
@@ -45,6 +47,16 @@ pub struct Known {
     pub parts: Vec<Sign>,
     /// A folder that directly holds one of these is known too, whatever its name.
     pub folders_with: Vec<Sign>,
+}
+
+/// How to tell which folders directly in the build folder the tool surely made. These can go alone
+/// when something foreign is beside them, which then stays.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartSigns {
+    /// Each part directly holds one of these, whatever its name.
+    pub with: Vec<Sign>,
+    /// That the tool works again when only its parts were removed.
+    pub evidence: Evidence,
 }
 
 /// A file or folder that a rule looks for.

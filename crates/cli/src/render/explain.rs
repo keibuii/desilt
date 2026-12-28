@@ -4,8 +4,8 @@ use std::io::{self, Write};
 
 use desilt_core::evidence::LEFT_BY_FINDER;
 use desilt_core::rule::{
-    Action, FolderSigns, Known, Location, OwnerCommand, Precheck, ProjectRule, Recipe, Rule, Sign,
-    SignKind, Verified,
+    Action, FolderSigns, Known, Location, OwnerCommand, PartSigns, Precheck, ProjectRule, Recipe,
+    Rule, Sign, SignKind, Verified,
 };
 
 use super::{app_names, group};
@@ -25,7 +25,8 @@ pub fn project_rule(out: &mut dyn Write, rule: &ProjectRule) -> io::Result<()> {
     writeln!(out, "{} ({})", rule.text.name, rule.id.0)?;
     writeln!(out, "IN YOUR PROJECTS: never selected for you")?;
     let ways = rule.again.iter().map(again);
-    for facts in [project_facts(rule)].into_iter().chain(ways) {
+    let parts = rule.parts.iter().map(in_part);
+    for facts in [project_facts(rule)].into_iter().chain(parts).chain(ways) {
         writeln!(out)?;
         for (label, value) in facts {
             writeln!(out, "{label:<22}{value}")?;
@@ -60,6 +61,19 @@ fn project_facts(rule: &ProjectRule) -> Vec<(&'static str, String)> {
         facts.push(("Skipped while", working));
     }
     facts
+}
+
+fn in_part(parts: &PartSigns) -> Vec<(&'static str, String)> {
+    let holders = signs(&parts.with, " or ");
+    let when = "when something else is in it";
+    vec![
+        (
+            "Goes in part",
+            format!("{when}: only each folder with {holders} in it"),
+        ),
+        ("Tested", tested(&parts.evidence.verified)),
+        ("Source", parts.evidence.source.clone()),
+    ]
 }
 
 fn expected(known: &Known) -> String {

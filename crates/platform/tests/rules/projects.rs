@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::slice;
 
 use desilt_core::projects::{BuildFolder, survey};
-use desilt_core::rule::{self, ProjectRule, Recipe, Sign, SignKind, Verified};
+use desilt_core::rule::{self, Evidence, PartSigns, ProjectRule, Recipe, Sign, SignKind, Verified};
 use desilt_core::survey::Hold;
 use desilt_platform::MacPlatform;
 use tempfile::TempDir;
@@ -86,17 +86,23 @@ fn project(below: &str) -> &str {
     below.split('/').nth(1).unwrap()
 }
 
-/// The shipped rules as if removing had been tried with every one of their recipes.
+/// The shipped rules as if removing had been tried with every one of their recipes, and with
+/// parts alone.
 fn tried() -> Vec<Case> {
     let mut cases = shipped();
-    for recipe in cases.iter_mut().flat_map(|(rule, _)| &mut rule.again) {
-        try_it(recipe);
+    for (rule, _) in &mut cases {
+        rule.again
+            .iter_mut()
+            .for_each(|way| try_it(&mut way.evidence));
+        rule.parts
+            .iter_mut()
+            .for_each(|parts| try_it(&mut parts.evidence));
     }
     cases
 }
 
-fn try_it(recipe: &mut Recipe) {
-    recipe.evidence.verified = Verified::On("only in this test".to_owned());
+fn try_it(evidence: &mut Evidence) {
+    evidence.verified = Verified::On("only in this test".to_owned());
 }
 
 /// The ways to make a folder again that removing was tried with on a throwaway machine, and that
@@ -128,6 +134,14 @@ const UNLOCKED: &[[&str; 4]] = &[
     ["python-venv", "uv.lock", ".venv", ""],
     ["sbt-target", "", "", ""],
 ];
+
+/// The rules of which parts alone were removed on a throwaway machine, and that are therefore
+/// unlocked for that as well. As with [`UNLOCKED`], a change has to be made here too.
+const UNLOCKED_PARTS: &[&str] = &[];
+
+fn may_go_in_part(rule: &ProjectRule) -> bool {
+    UNLOCKED_PARTS.contains(&rule.id.0.as_str())
+}
 
 /// `recipe` as [`UNLOCKED`] names it.
 fn way<'r>(rule: &'r ProjectRule, recipe: &'r Recipe) -> [String; 4] {
@@ -236,10 +250,19 @@ impl Home {
         let free = found.filter(|folder| folder.hold.is_none());
         let offers = free.map(|folder| Offer {
             rule: folder.rule.id.0,
-            folder: folder.path.strip_prefix(&self.path).unwrap().to_owned(),
+            folder: self.below(&folder.path),
+            targets: folder
+                .targets
+                .iter()
+                .map(|target| self.below(target.path.as_path()))
+                .collect(),
             command: folder.recipe.unwrap().command,
         });
         offers.collect()
+    }
+
+    fn below(&self, path: &Path) -> PathBuf {
+        path.strip_prefix(&self.path).unwrap().to_owned()
     }
 
     fn offers(&self, rule: &ProjectRule) -> usize {
@@ -254,12 +277,16 @@ struct Offer {
     rule: String,
     /// From home on.
     folder: PathBuf,
+    /// What would go: the folder, or parts of it.
+    targets: Vec<PathBuf>,
     command: String,
 }
 
 impl Offer {
+    /// Whether `below` would go.
     fn holds(&self, below: &str) -> bool {
-        Path::new(below).starts_with(&self.folder)
+        let mut targets = self.targets.iter();
+        targets.any(|target| Path::new(below).starts_with(target))
     }
 
     /// What the fixture says makes it again.
@@ -289,8 +316,12 @@ fn check_exactly(cases: &[Case]) {
     }
     // A folder that no `must_go` speaks for is one nobody meant.
     let must_go: Vec<&String> = cases.iter().flat_map(|(_, one)| &one.must_go).collect();
-    for offer in &offers {
-        assert!(must_go.iter().any(|below| offer.holds(below)), "{offer:?}");
+    for target in offers.iter().flat_map(|offer| &offer.targets) {
+        let mut must_go = must_go.iter();
+        assert!(
+            must_go.any(|below| Path::new(below).starts_with(target)),
+            "{target:?}"
+        );
     }
 }
 
@@ -316,6 +347,11 @@ fn exactly_the_ways_that_were_tried_are_unlocked_as_shipped() {
     expected.sort();
 
     assert_eq!(tried, expected);
+    for (rule, _) in &cases {
+        let verified = rule.parts.as_ref().map(|parts| &parts.evidence.verified);
+        let was_tried = verified.is_some_and(|verified| *verified != Verified::Pending);
+        assert_eq!(was_tried, may_go_in_part(rule), "{}", rule.id.0);
+    }
 }
 
 #[test]
@@ -332,7 +368,8 @@ fn only_what_an_unlocked_way_makes_can_be_selected_as_shipped() {
             let one = same.next().unwrap_or_else(|| panic!("{folder}"));
             // Also of a folder that is held because nobody tried it, this is the way it would be.
             let way = way(rule, one.recipe.as_ref().unwrap());
-            let hold = (!is_unlocked(&way)).then_some(Hold::NotVerified);
+            let is_unlocked = is_unlocked(&way) && (one.foreign.is_none() || may_go_in_part(rule));
+            let hold = (!is_unlocked).then_some(Hold::NotVerified);
             assert_eq!(one.hold, hold, "{folder}: {way:?}");
         }
     }
@@ -349,7 +386,7 @@ fn with_one_tried(rule: &ProjectRule, at: usize) -> ProjectRule {
     for recipe in &mut rule.again {
         recipe.evidence.verified = Verified::Pending;
     }
-    try_it(&mut rule.again[at]);
+    try_it(&mut rule.again[at].evidence);
     rule
 }
 
@@ -403,7 +440,8 @@ fn with_one_sign_each(rule: &ProjectRule) -> Vec<ProjectRule> {
     narrowed
 }
 
-/// The rule without one of the names it knows. Each has to be missed.
+/// The rule without one of the names it knows, and as if its folder went whole or not at all.
+/// Each has to be missed.
 fn with_one_name_less(rule: &ProjectRule) -> Vec<ProjectRule> {
     let Some(known) = &rule.folder.known else {
         return Vec::new();
@@ -426,6 +464,7 @@ fn with_one_name_less(rule: &ProjectRule) -> Vec<ProjectRule> {
     let with = |less| {
         let mut one = rule.clone();
         one.folder.known = Some(less);
+        one.parts = None;
         one
     };
     entries.chain(parts).chain(folders_with).map(with).collect()
@@ -441,9 +480,34 @@ fn every_sign_of_a_rule_is_met_by_its_fixture() {
         for one in with_one_sign_each(rule) {
             assert_ne!(home.offers(&one), 0, "{}: {:?}", rule.id.0, one.folder);
         }
-        let all = home.offers(rule);
+        let mut whole = rule.clone();
+        whole.parts = None;
+        let all = home.offers(&whole);
         for one in with_one_name_less(rule) {
             assert!(home.offers(&one) < all, "{}: {:?}", rule.id.0, one.folder);
+        }
+    }
+}
+
+/// Each has to be enough to open the folder that something foreign keeps from going whole, and
+/// without any of them that folder is held.
+#[test]
+fn every_sign_of_a_part_is_met_by_its_fixture() {
+    for case in tried() {
+        let (rule, _) = &case;
+        let Some(parts) = &rule.parts else {
+            continue;
+        };
+        let home = Home::of(slice::from_ref(&case));
+        let mut one = rule.clone();
+        one.parts = None;
+        let whole = home.offers(&one);
+        for sign in &parts.with {
+            one.parts = Some(PartSigns {
+                with: vec![sign.clone()],
+                evidence: parts.evidence.clone(),
+            });
+            assert!(home.offers(&one) > whole, "{}: {sign:?}", rule.id.0);
         }
     }
 }
@@ -498,11 +562,25 @@ fn a_folder_with_something_unknown_in_it_is_held() {
         let found = home.surveyed(slice::from_ref(rule));
 
         let mine = found.iter().filter(|folder| built.contains(&folder.path));
-        let holds: Vec<_> = mine.map(|folder| folder.hold.clone()).collect();
-        assert!(!holds.is_empty());
-        let foreign = Some(Hold::Foreign("samples".to_owned()));
-        assert!(holds.iter().all(|hold| *hold == foreign), "{holds:?}");
-        assert_eq!(home.selectable(slice::from_ref(rule)), []);
+        let mine: Vec<&BuildFolder> = mine.collect();
+        assert!(!mine.is_empty());
+        for folder in mine {
+            // What goes in part names what is foreign, and that stays.
+            let is_whole = folder
+                .targets
+                .iter()
+                .any(|one| one.path.as_path() == folder.path);
+            let foreign = match (&folder.hold, &folder.foreign) {
+                (Some(Hold::Foreign(name)), None) => name,
+                (None, Some(name)) if rule.parts.is_some() && !is_whole => name,
+                other => panic!("{}: {other:?}", folder.path.display()),
+            };
+            assert_eq!(foreign, "samples");
+        }
+        for offer in home.selectable(slice::from_ref(rule)) {
+            let samples = offer.folder.join("samples/x");
+            assert!(!offer.holds(samples.to_str().unwrap()), "{offer:?}");
+        }
     }
 }
 

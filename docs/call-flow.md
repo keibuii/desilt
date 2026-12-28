@@ -141,8 +141,13 @@ sequenceDiagram
     R-->>S: các thư mục mang tên và file ở cạnh của một luật
     loop từng thư mục: approve
         S->>G: approve_build_folder(facts, policy)
+        opt luật có `[parts]`, và trong thư mục có thứ lạ
+            S->>E: find_parts: thư mục con nào chắc chắn của công cụ
+            E->>R: projects.entries
+            S->>G: approve_build_folder từng phần
+        end
     end
-    S->>R: meter.measure_together(mọi thư mục được duyệt)
+    S->>R: meter.measure_together(mọi thư mục được duyệt, hoặc chỉ các phần của nó)
     loop từng thư mục
         alt được duyệt
             S->>R: measuring.finish
@@ -169,7 +174,7 @@ sequenceDiagram
     C->>C: render::projects
 ```
 
-Thư mục đã có lý do giữ lại thì không bị hỏi thêm. Thư mục bị chốt chặn từ chối thì không được đo. Thư mục qua được chốt chặn thì được đo để hiện dung lượng, kể cả khi bị giữ vì lý do khác. Git được hỏi một lần cho mọi thư mục trong cùng repo, và `any_running_from` một lần cho mọi thư mục. Câu trả lời gộp không sạch thì hỏi lại từng thư mục, để chỉ giữ đúng thư mục có lỗi. Riêng khi Git không trả lời kịp thì không hỏi lại: mọi thư mục trong câu hỏi đó đều bị giữ với lý do này, vì mỗi câu hỏi nữa có thể phải chờ lâu như vậy. `any_working_in` thì hỏi riêng cho từng thư mục.
+Thư mục đã có lý do giữ lại thì không bị hỏi thêm. Thư mục bị chốt chặn từ chối thì không được đo. Thư mục qua được chốt chặn thì được đo để hiện dung lượng, kể cả khi bị giữ vì lý do khác. Khi chỉ một phần có thể đi, chỉ phần đó được đo, nên không thư mục nào bị đi qua hai lần. Git được hỏi một lần cho mọi thư mục trong cùng repo, và `any_running_from` một lần cho mọi thư mục. Câu trả lời gộp không sạch thì hỏi lại từng thư mục, để chỉ giữ đúng thư mục có lỗi. Riêng khi Git không trả lời kịp thì không hỏi lại: mọi thư mục trong câu hỏi đó đều bị giữ với lý do này, vì mỗi câu hỏi nữa có thể phải chờ lâu như vậy. `any_working_in` thì hỏi riêng cho từng thư mục.
 
 ## Xoá một thư mục build: `clean <thư mục>`
 
@@ -199,6 +204,8 @@ sequenceDiagram
     W-->>K: chỗ của thư mục trong Thùng rác, nếu hệ thống có nói
     K->>W: journal.finished
 ```
+
+**Khi chỉ một phần được xoá** (`Subject::Part`), mỗi phần là một bước và đi qua đúng các bước trên, với `prove_part` thay cho `prove`. Phần đó được đo, đọc lại và xoá. Git và các chương trình thì được hỏi về cả thư mục chứa nó. Bước "cả thư mục" không bao giờ tự thu lại thành từng phần: thứ lạ xuất hiện sau khi quét thì cả thư mục bị bỏ qua. Xem [thiết kế](2026-12-28-parts-of-target-design.md).
 
 `shown` là cách tạo lại mà người dùng đã đọc trong kế hoạch. Nếu nay một lệnh khác mới tạo lại được thư mục, nó bị giữ với lý do `WayBackChanged`.
 
