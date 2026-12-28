@@ -37,12 +37,20 @@ impl Fate {
         }
     }
 
-    fn heading(self, dry_run: bool) -> String {
+    /// `emptied` when the folders stay and only what is in them goes.
+    fn heading(self, dry_run: bool, emptied: bool) -> String {
         let will = if dry_run { "Would" } else { "Will" };
+        let inside = if emptied {
+            " what is in these folders"
+        } else {
+            ""
+        };
         let what = match self {
-            Fate::Trashed => "move to the Trash (space is freed only once the Trash is emptied)",
-            Fate::Deleted => "delete for good",
-            Fate::Cleaned => "clean with its own tool (for good, not through the Trash)",
+            Fate::Trashed => {
+                format!("move{inside} to the Trash (space is freed only once the Trash is emptied)")
+            }
+            Fate::Deleted => format!("delete for good{inside}"),
+            Fate::Cleaned => "clean with its own tool (for good, not through the Trash)".to_owned(),
         };
         format!("{will} {what}")
     }
@@ -56,8 +64,10 @@ pub fn plan(out: &mut dyn Write, view: &PlanView<'_>) -> io::Result<()> {
         if steps.is_empty() {
             continue;
         }
-        writeln!(out, "\n{}", fate.heading(view.dry_run))?;
-        for group in groups(view.found, &steps) {
+        let groups = groups(view.found, &steps);
+        let emptied = groups.iter().flatten().any(|found| found.is_emptied());
+        writeln!(out, "\n{}", fate.heading(view.dry_run, emptied))?;
+        for group in groups {
             planned(out, &group, &steps, view)?;
         }
     }

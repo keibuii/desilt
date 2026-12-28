@@ -73,7 +73,7 @@ cargo install --locked --path crates/cli
 
 Trong danh sách: phím mũi tên để di chuyển, Space để chọn hoặc bỏ chọn, `a` để chọn hoặc bỏ chọn tất cả, Enter để xem kế hoạch, Esc để huỷ. Chưa có gì bị xoá trước khi bạn trả lời `y`.
 
-**Thùng rác:** file được đưa vào Thùng rác, nên dọn Thùng rác xong mới có thêm chỗ trống. Những gì uv, npm, pip, pnpm và Go dọn bằng lệnh của chính chúng thì mất hẳn. Kế hoạch liệt kê riêng hai loại này.
+**Thùng rác:** file được đưa vào Thùng rác, nên dọn Thùng rác xong mới có thêm chỗ trống. Với cache, chỉ những gì bên trong thư mục được đưa vào đó, nên thư mục vẫn còn và sẽ đầy lại khi chương trình của nó chạy. Những gì uv, npm, pip, pnpm và Go dọn bằng lệnh của chính chúng thì mất hẳn. Kế hoạch liệt kê riêng hai loại này.
 
 **Mã thoát:** `0` là xong hoặc đã huỷ, `1` là thất bại, `2` là gõ sai lệnh, `3` là có mục bị bỏ qua hoặc không dọn được. Với `--projects`, thư mục chỉ được liệt kê là đang bị giữ thì không tính.
 

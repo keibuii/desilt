@@ -19,7 +19,7 @@ use desilt_core::APP_NAME;
 use desilt_core::guard::{ApprovedPath, Refusal};
 use desilt_core::ports::PortError;
 use desilt_core::projects::{BuildFolder, Repository};
-use desilt_core::rule::{Precheck, Rule, RuleId, Tier};
+use desilt_core::rule::{Action, Precheck, Rule, RuleId, Tier};
 use desilt_core::survey::{Hold, Item, Target};
 use desilt_core::usage::Reclaimable;
 
@@ -149,6 +149,15 @@ impl Found<'_> {
     fn keeps_a_part(&self) -> bool {
         match self {
             Found::Cache(item, _) => item.keeps_a_part(),
+            Found::Build(_) => false,
+        }
+    }
+
+    /// Whether only what is in its folders is removed, and they stay. A build folder goes whole,
+    /// and what a tool leaves of its cache is not known.
+    fn is_emptied(&self) -> bool {
+        match self {
+            Found::Cache(item, _) => item.rule.action == Action::Trash,
             Found::Build(_) => false,
         }
     }

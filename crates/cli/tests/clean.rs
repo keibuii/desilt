@@ -92,7 +92,7 @@ mod tests {
 
         ran.exits_with(0);
         ran.says("    Covers: uv unused cache entries\n");
-        ran.says("Cleaned 1 of 1 folders.\n");
+        ran.says("Cleaned 1 of 1 folders.\nExpected to be freed");
         ran.says("Expected to be freed by deleting and cleaning: at least 1 MB\n");
         ran.never_says("not counting");
         ran.never_says("Not done");
@@ -140,7 +140,7 @@ mod tests {
 
         ran.exits_with(0);
         ran.says("Looking for caches");
-        ran.says("Would move to the Trash");
+        ran.says("Would move what is in these folders to the Trash (");
         for folder in ["cache", "src"] {
             let path = fake.home.join(".cargo/registry").join(folder);
             ran.says(path.to_str().unwrap());
@@ -152,7 +152,7 @@ mod tests {
             ran.printed
         );
         let permanent = unasked(&fake, vec![cargo_rule()], &["--dry-run", "--permanent"]);
-        permanent.says("Would delete for good");
+        permanent.says("Would delete for good what is in these folders\n");
         permanent.never_says("Trash");
         snapshot(&fake.home, &mut after);
         assert_eq!(before, after);
@@ -626,6 +626,8 @@ mod tests {
         );
     }
 
+    const EMPTIED: &str = "The emptied folders stay, and fill up again as their programs run.\n";
+
     const NOTHING_NOW: &str = "Nothing to clean now. `desilt scan` shows what was found \
                                and why it is left alone.\n";
 
@@ -704,7 +706,10 @@ mod tests {
             2
         );
         let dry = unasked(&fake, rules, &["--dry-run"]);
-        dry.says("Would move to the Trash (space is freed only once the Trash is emptied)\n");
+        dry.says(
+            "Would move what is in these folders to the Trash \
+             (space is freed only once the Trash is emptied)\n",
+        );
         dry.says("The alpha cache: would free at least 1 MB\n");
         dry.says("In all: would free at least 1 MB\n");
     }
@@ -739,6 +744,41 @@ mod tests {
         unasked(&fake, vec![pnpm_rule()], &arguments).exits_with(0);
         let told = fs::read_to_string(fake.home.join("told")).unwrap();
         assert_eq!(told, "store prune\n");
+    }
+
+    #[test]
+    fn says_that_an_emptied_folder_stays() {
+        let fake = with_registry();
+        let arguments = ["--only", "cargo-registry", "--yes", "--permanent"];
+
+        let ran = unasked(&fake, vec![cargo_rule()], &arguments);
+
+        ran.exits_with(0);
+        ran.says("Will delete for good what is in these folders\n");
+        ran.says(&format!("Cleaned 2 of 2 folders.\n{EMPTIED}"));
+        let left = fs::read_dir(fake.home.join(".cargo/registry/cache")).unwrap();
+        assert_eq!(left.count(), 0);
+    }
+
+    #[test]
+    fn says_nothing_about_emptied_folders_when_none_was_emptied() {
+        let fake = with_registry();
+        let link = fake.home.join("Documents");
+        // After the yes, the folders of both steps become protected.
+        let mut script = Script {
+            confirm: Some(Box::new(|| {
+                symlink(fake.home.join(".cargo/registry"), &link)?;
+                Ok(Some(true))
+            })),
+            ..Script::default()
+        };
+        let arguments = ["--only", "cargo-registry", "--permanent"];
+
+        let ran = clean(&fake, vec![cargo_rule()], &arguments, &mut script);
+        drop(script);
+
+        ran.says("Cleaned 0 of 2 folders.\n");
+        ran.never_says(EMPTIED);
     }
 
     #[test]

@@ -156,9 +156,26 @@ pub fn outcomes(out: &mut dyn Write, report: &Report<'_>) -> io::Result<()> {
     let done = done.filter(|o| o.status == Status::Done).count();
     let all = report.cleaned.outcomes.len();
     writeln!(out, "Cleaned {done} of {all} folders.")?;
+    emptied(out, report)?;
     in_the_trash(out, report)?;
     freed(out, report)?;
     space(out, report)
+}
+
+/// A folder that is still there, or has files again soon after, looks as if nothing was done.
+fn emptied(out: &mut dyn Write, report: &Report<'_>) -> io::Result<()> {
+    let is_emptied = |outcome: &Outcome| {
+        let mut found = report.found.iter().filter(|found| found.is_emptied());
+        found.any(|found| found.is_at(&outcome.rule, &outcome.target))
+    };
+    let mut done = report.cleaned.outcomes.iter();
+    if !done.any(|outcome| outcome.status == Status::Done && is_emptied(outcome)) {
+        return Ok(());
+    }
+    writeln!(
+        out,
+        "The emptied folders stay, and fill up again as their programs run."
+    )
 }
 
 /// The steps that move to the Trash and ended as `wanted` says.

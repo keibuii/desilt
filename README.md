@@ -73,7 +73,7 @@ cargo install --locked --path crates/cli
 
 In the list, the arrow keys move, Space turns a line on or off, `a` turns all on or off, Enter shows the plan, and Esc cancels. Nothing is removed before you answer `y`.
 
-**The Trash:** files go to the Trash, so the space comes back only when you empty it. What uv, npm, pip, pnpm and Go clean with their own command is gone for good. The plan lists the two apart.
+**The Trash:** files go to the Trash, so the space comes back only when you empty it. Of a cache, only what is in the folder goes there, so the folder stays and fills up again as its program runs. What uv, npm, pip, pnpm and Go clean with their own command is gone for good. The plan lists the two apart.
 
 **Exit codes:** `0` done or cancelled, `1` failed, `2` wrong usage, `3` something was skipped or could not be cleaned. With `--projects`, a folder that is only listed as held does not count.
 
