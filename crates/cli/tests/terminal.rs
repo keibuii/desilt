@@ -461,7 +461,7 @@ mod tests {
     /// A session that looks for the build folders in `~/code`.
     fn searching(fake: Fake, size: [usize; 2]) -> Session {
         let code = fake.home.join("code");
-        let arguments = ["--projects", code.to_str().unwrap()];
+        let arguments = [code.to_str().unwrap()];
         let session = Session::start_on(size, fake, &arguments);
         session.go();
         session

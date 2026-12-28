@@ -65,17 +65,19 @@ cargo install --locked --path crates/cli
 | `desilt clean --only <id>,<id>` | Chỉ làm với các luật này. |
 | `desilt clean --yes` | Không hỏi. Không kèm `--only` thì dọn những mục `scan` đánh dấu `[x]`. |
 | `desilt clean --permanent` | Xoá thẳng thay vì đưa vào Thùng rác. Không hoàn tác được. |
-| `desilt scan --projects <thư mục>` | Xem [thư mục build](#thư-mục-build-trong-dự-án) bên dưới một thư mục, không xem cache. Chỉ đọc. Viết nhiều lần để tìm ở nhiều thư mục. Dùng được với `--json`. |
-| `desilt clean --projects <thư mục>` | Cho chọn trong số đó, không chọn sẵn mục nào, hiện kế hoạch, hỏi lại, rồi mới dọn. |
-| `desilt clean --projects <thư mục> --dry-run` | Hiện kế hoạch cho mọi thư mục chọn được, không thay đổi gì. |
-| `desilt clean --projects <thư mục> --only <id>,<id>` | Chỉ đưa ra thư mục của các luật này. Bạn vẫn phải chọn. |
-| `desilt clean --projects <thư mục> --only <id> --yes` | Lấy mọi thư mục chọn được của các luật này mà không hỏi. `--yes` mà không có `--only` thì không xoá gì. |
+| `desilt scan <thư mục>` | Xem [thư mục build](#thư-mục-build-trong-dự-án) bên dưới một thư mục, không xem cache. Chỉ đọc. `.` là thư mục bạn đang đứng. Ghi nhiều thư mục để tìm ở tất cả. Dùng được với `--json`. |
+| `desilt clean <thư mục>` | Cho chọn trong số đó, không chọn sẵn mục nào, hiện kế hoạch, hỏi lại, rồi mới dọn. |
+| `desilt clean <thư mục> --dry-run` | Hiện kế hoạch cho mọi thư mục chọn được, không thay đổi gì. |
+| `desilt clean <thư mục> --only <id>,<id>` | Chỉ đưa ra thư mục của các luật này. Bạn vẫn phải chọn. |
+| `desilt clean <thư mục> --only <id> --yes` | Lấy mọi thư mục chọn được của các luật này mà không hỏi. `--yes` mà không có `--only` thì không xoá gì. |
+
+**Có hay không có thư mục:** `desilt clean` dọn cache trong cả home của bạn, dù bạn đang đứng ở đâu. `desilt clean .` dọn thư mục build bên dưới thư mục bạn đang đứng, và không đụng tới cache nào.
 
 Trong danh sách: phím mũi tên để di chuyển, Space để chọn hoặc bỏ chọn, `a` để chọn hoặc bỏ chọn tất cả, Enter để xem kế hoạch, Esc để huỷ. Chưa có gì bị xoá trước khi bạn trả lời `y`.
 
 **Thùng rác:** file được đưa vào Thùng rác, nên dọn Thùng rác xong mới có thêm chỗ trống. Với cache, chỉ những gì bên trong thư mục được đưa vào đó, nên thư mục vẫn còn và sẽ đầy lại khi chương trình của nó chạy. Những gì uv, npm, pip, pnpm và Go dọn bằng lệnh của chính chúng thì mất hẳn. Kế hoạch liệt kê riêng hai loại này.
 
-**Mã thoát:** `0` là xong hoặc đã huỷ, `1` là thất bại, `2` là gõ sai lệnh, `3` là có mục bị bỏ qua hoặc không dọn được. Với `--projects`, thư mục chỉ được liệt kê là đang bị giữ thì không tính.
+**Mã thoát:** `0` là xong hoặc đã huỷ, `1` là thất bại, `2` là gõ sai lệnh, `3` là có mục bị bỏ qua hoặc không dọn được. Khi bạn chỉ định thư mục để tìm, thư mục build chỉ được liệt kê là đang bị giữ thì không tính.
 
 ## Dọn được những gì
 
@@ -103,16 +105,16 @@ Nhóm **SAFE** tự quay lại và được chọn sẵn. Nhóm **REBUILD** có 
 
 ## Thư mục build trong dự án
 
-Với lập trình viên, thư mục build trong các dự án thường chiếm nhiều chỗ hơn cache: `target`, `node_modules`, `.venv` và `.next`. `desilt` chỉ tìm chúng bên dưới thư mục mà bạn chỉ định bằng `--projects`, và khi đó không xem cache nào.
+Với lập trình viên, thư mục build trong các dự án thường chiếm nhiều chỗ hơn cache: `target`, `node_modules`, `.venv` và `.next`. `desilt` chỉ tìm chúng bên dưới thư mục mà bạn chỉ định, và khi đó không xem cache nào.
 
-`scan --projects` chỉ xem. `clean --projects` cho bạn chọn, hiện kế hoạch và hỏi lại, rồi đưa những gì bạn chọn vào Thùng rác. **Nó thật sự xoá thư mục khỏi dự án của bạn**, và mới chỉ được [thử trên các dự án nhỏ](#giới-hạn), nên hãy đọc kế hoạch trước khi trả lời `y`.
+`scan <thư mục>` chỉ xem. `clean <thư mục>` cho bạn chọn, hiện kế hoạch và hỏi lại, rồi đưa những gì bạn chọn vào Thùng rác. **Nó thật sự xoá thư mục khỏi dự án của bạn**, và mới chỉ được [thử trên các dự án nhỏ](#giới-hạn), nên hãy đọc kế hoạch trước khi trả lời `y`.
 
 Đây là kết quả quét các dự án giả của [bản dùng thử](#thử-mà-không-sợ-mất-gì):
 
 ```
-$ desilt scan --projects ~/code
+$ desilt scan ~/code
 
-Looking for build folders, which can take a while...
+Looking for build folders in ~/code, which can take a while...
 
 IN YOUR PROJECTS                 at least   last changed
   [ ] engine/target              6 MB       3 days ago
@@ -122,12 +124,12 @@ IN YOUR PROJECTS                 at least   last changed
   [ ] shop/.next                 2 MB       8 months ago
   [ ] api/.venv                  1 MB       skipped: nothing here says which packages to install again
 
-Nothing is selected for you.     Next: desilt clean --projects ~/code
+Nothing is selected for you.     Next: desilt clean ~/code
 ```
 
 `last changed` là lần gần nhất có gì đó được ghi vào thư mục, tức lần build hoặc cài gần nhất. Đó không phải lần gần nhất bạn dùng nó.
 
-**Không bao giờ có mục nào được chọn sẵn.** `clean --projects` hiện danh sách với mọi dòng đều chưa chọn.
+**Không bao giờ có mục nào được chọn sẵn.** `clean <thư mục>` hiện danh sách với mọi dòng đều chưa chọn.
 
 Một thư mục được liệt kê khi nó mang tên mà công cụ dùng, và có file của công cụ đó ở cạnh (`Cargo.toml`, `package.json`, `pom.xml`, v.v.). Môi trường Python không cần file nào ở cạnh, nhưng bên trong phải có `pyvenv.cfg`. Nó chỉ chọn được khi đúng cả bốn điều sau:
 
@@ -169,7 +171,7 @@ Với thư mục build, những điều chưa làm được:
 
 ## Dữ liệu của bạn được bảo vệ thế nào
 
-- Chỉ dọn trong các thư mục cache đã biết, và với `--projects` thì chỉ dọn thư mục build bên dưới thư mục bạn chỉ định. Documents, Desktop, Downloads, Pictures, iCloud Drive, Mail, Messages, keychain, `.ssh` và `Library/Application Support` (nơi trình duyệt lưu bookmark và mật khẩu) luôn bị từ chối, dù luật có ghi gì.
+- Chỉ dọn trong các thư mục cache đã biết, và khi bạn chỉ định thư mục thì chỉ dọn thư mục build bên dưới nó. Documents, Desktop, Downloads, Pictures, iCloud Drive, Mail, Messages, keychain, `.ssh` và `Library/Application Support` (nơi trình duyệt lưu bookmark và mật khẩu) luôn bị từ chối, dù luật có ghi gì.
 - Để yên một thư mục nếu nó được trỏ tới qua liên kết, nằm ở ổ đĩa khác, hoặc thuộc về người dùng khác. Thư mục sắp đưa vào Thùng rác mà chứa một repo hay một bản checkout ngoài dự tính của luật cũng được để yên.
 - Bỏ qua cache của ứng dụng đang chạy. Microsoft Edge có thể còn chạy ngầm khoảng một phút sau khi bạn thoát, và trong lúc đó cache của nó vẫn bị bỏ qua.
 - Ngay trước khi xoá, mọi thứ được kiểm tra lại. Thư mục đã bị thay bằng thư mục khác kể từ lúc quét thì bị bỏ qua.
@@ -198,8 +200,8 @@ scripts/demo.sh clean    # chọn, xem kế hoạch, dọn
 scripts/demo.sh check    # cái gì đã mất, file riêng còn đủ không
 scripts/demo.sh reset    # đặt lại các file giả
 
-scripts/demo.sh scan --projects target/demo/home/code     # thư mục build của các dự án giả
-scripts/demo.sh clean --projects target/demo/home/code    # chọn trong số đó, dọn
+scripts/demo.sh scan target/demo/home/code     # thư mục build của các dự án giả
+scripts/demo.sh clean target/demo/home/code    # chọn trong số đó, dọn
 ```
 
 Bản thử chiếm khoảng 210 MB trong `target/demo`. Đừng đặt file thật vào đó. [Xem thêm về bản dùng thử](docs/demo.md).

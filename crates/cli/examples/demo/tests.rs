@@ -120,7 +120,7 @@ fn nothing_goes_to_the_trash() {
         &["clean"][..],
         &["clean", "--yes"],
         &["clean", "--dry-run"],
-        &["clean", "--projects", "code"],
+        &["clean", "code"],
     ] {
         match parsed(words).unwrap().command {
             Some(Command::Clean(clean)) => assert!(clean.permanent, "{words:?}"),

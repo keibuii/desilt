@@ -65,17 +65,19 @@ cargo install --locked --path crates/cli
 | `desilt clean --only <id>,<id>` | Takes only these rules. |
 | `desilt clean --yes` | Does not ask. Without `--only`, takes what `scan` marks with `[x]`. |
 | `desilt clean --permanent` | Deletes instead of moving to the Trash. This cannot be undone. |
-| `desilt scan --projects <folder>` | Shows the [build folders](#build-folders-in-your-projects) below a folder, and no caches. Only reads. Give it more than once to search more folders. `--json` works here too. |
-| `desilt clean --projects <folder>` | Lets you choose among them, with nothing selected, shows the plan, asks, then cleans. |
-| `desilt clean --projects <folder> --dry-run` | Shows the plan for every folder that can be selected, and changes nothing. |
-| `desilt clean --projects <folder> --only <id>,<id>` | Offers only folders of these rules. You still choose. |
-| `desilt clean --projects <folder> --only <id> --yes` | Takes every folder of these rules that can be selected, without asking. `--yes` without `--only` removes nothing. |
+| `desilt scan <folder>` | Shows the [build folders](#build-folders-in-your-projects) below a folder, and no caches. Only reads. `.` is the folder you are in. Name several to search them all. `--json` works here too. |
+| `desilt clean <folder>` | Lets you choose among them, with nothing selected, shows the plan, asks, then cleans. |
+| `desilt clean <folder> --dry-run` | Shows the plan for every folder that can be selected, and changes nothing. |
+| `desilt clean <folder> --only <id>,<id>` | Offers only folders of these rules. You still choose. |
+| `desilt clean <folder> --only <id> --yes` | Takes every folder of these rules that can be selected, without asking. `--yes` without `--only` removes nothing. |
+
+**With a folder or without:** `desilt clean` is about the caches of your whole home, wherever you are. `desilt clean .` is about the build folders below the folder you are in, and about no cache.
 
 In the list, the arrow keys move, Space turns a line on or off, `a` turns all on or off, Enter shows the plan, and Esc cancels. Nothing is removed before you answer `y`.
 
 **The Trash:** files go to the Trash, so the space comes back only when you empty it. Of a cache, only what is in the folder goes there, so the folder stays and fills up again as its program runs. What uv, npm, pip, pnpm and Go clean with their own command is gone for good. The plan lists the two apart.
 
-**Exit codes:** `0` done or cancelled, `1` failed, `2` wrong usage, `3` something was skipped or could not be cleaned. With `--projects`, a folder that is only listed as held does not count.
+**Exit codes:** `0` done or cancelled, `1` failed, `2` wrong usage, `3` something was skipped or could not be cleaned. When you name a folder to search, a build folder that is only listed as held does not count.
 
 ## What it can clean
 
@@ -103,16 +105,16 @@ In the list, the arrow keys move, Space turns a line on or off, `a` turns all on
 
 ## Build folders in your projects
 
-A developer often has more in the build folders of the projects than in caches: `target`, `node_modules`, `.venv` and `.next`. `desilt` looks for them only below a folder that you name with `--projects`, and then it looks at no cache.
+A developer often has more in the build folders of the projects than in caches: `target`, `node_modules`, `.venv` and `.next`. `desilt` looks for them only below a folder that you name, and then it looks at no cache.
 
-`scan --projects` only looks. `clean --projects` lets you choose, shows the plan and asks, and then moves what you chose to the Trash. **It really removes folders from your projects**, and it was [tried on small ones only](#limits), so read the plan before you answer `y`.
+`scan <folder>` only looks. `clean <folder>` lets you choose, shows the plan and asks, and then moves what you chose to the Trash. **It really removes folders from your projects**, and it was [tried on small ones only](#limits), so read the plan before you answer `y`.
 
 This is what a scan prints for the made-up projects of the [demo](#try-it-without-risk):
 
 ```
-$ desilt scan --projects ~/code
+$ desilt scan ~/code
 
-Looking for build folders, which can take a while...
+Looking for build folders in ~/code, which can take a while...
 
 IN YOUR PROJECTS                 at least   last changed
   [ ] engine/target              6 MB       3 days ago
@@ -122,12 +124,12 @@ IN YOUR PROJECTS                 at least   last changed
   [ ] shop/.next                 2 MB       8 months ago
   [ ] api/.venv                  1 MB       skipped: nothing here says which packages to install again
 
-Nothing is selected for you.     Next: desilt clean --projects ~/code
+Nothing is selected for you.     Next: desilt clean ~/code
 ```
 
 `last changed` is when something in the folder was last written, which is the last build or install. It is not the last time you used it.
 
-**Nothing is ever selected for you.** `clean --projects` shows the list with every line off.
+**Nothing is ever selected for you.** `clean <folder>` shows the list with every line off.
 
 A folder is listed when it has the name that a tool uses, with that tool's file beside it (`Cargo.toml`, `package.json`, `pom.xml` and so on). A Python environment needs no file beside it, but has to have `pyvenv.cfg` in it. It can be selected only when all four of these are true:
 
@@ -169,7 +171,7 @@ What it cannot do with build folders:
 
 ## What protects your files
 
-- Only known cache folders can be cleaned, and with `--projects` only build folders below the folders you name. Documents, Desktop, Downloads, Pictures, iCloud Drive, Mail, Messages, keychains, `.ssh` and `Library/Application Support`, where browsers keep bookmarks and passwords, are refused whatever a rule says.
+- Only known cache folders can be cleaned, and when you name folders, only build folders below them. Documents, Desktop, Downloads, Pictures, iCloud Drive, Mail, Messages, keychains, `.ssh` and `Library/Application Support`, where browsers keep bookmarks and passwords, are refused whatever a rule says.
 - A folder is left alone when it is reached through a link, is on another disk, or belongs to another user. So is one that would go to the Trash but holds a repository or a checkout that the rule does not expect.
 - A cache is skipped while its application runs. Microsoft Edge can go on running in the background for about a minute after it was quit, and its cache is skipped for that long.
 - Right before removal everything is checked again. A folder that was replaced since the scan is skipped.
@@ -198,8 +200,8 @@ scripts/demo.sh clean    # choose, see the plan, clean
 scripts/demo.sh check    # what is gone, and whether your files were kept
 scripts/demo.sh reset    # put the made-up files back
 
-scripts/demo.sh scan --projects target/demo/home/code     # build folders of made-up projects
-scripts/demo.sh clean --projects target/demo/home/code    # choose among them, clean
+scripts/demo.sh scan target/demo/home/code     # build folders of made-up projects
+scripts/demo.sh clean target/demo/home/code    # choose among them, clean
 ```
 
 It takes about 210 MB in `target/demo`. Do not put real files there. [More about the demo](docs/demo.md) (in Vietnamese).

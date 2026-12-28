@@ -65,7 +65,7 @@ sequenceDiagram
     participant G as core::guard
     participant R as ReadPorts
     participant W as WritePorts
-    Note over C: Sai id, hoặc không có terminal mà thiếu --yes và --dry-run: mã 2, chưa quét gì.<br/>Với --projects, --yes thiếu --only cũng vậy.
+    Note over C: Sai id, hoặc không có terminal mà thiếu --yes và --dry-run: mã 2, chưa quét gì.<br/>Khi có thư mục được chỉ định, --yes thiếu --only cũng vậy.
     C->>K: survey::survey, giống hệt scan, luôn đủ mọi luật
     K-->>C: Survey
     C->>U: render::about_named, luật được nêu tên mà bị giữ hoặc không có trên máy
@@ -122,7 +122,9 @@ Hai câu hỏi đọc phím theo hai cách:
 - **Chọn mục** đọc từng phím. Trong lúc đó `terminal::InterruptIgnored` bỏ qua `SIGINT`, nên Ctrl-C là huỷ (mã `0`) và con trỏ được hiện lại. Tín hiệu được trả về như cũ ngay sau câu hỏi, trước khi chạy bất kỳ công cụ nào.
 - **Xác nhận** đọc trọn một dòng. Chỉ `y` hoặc `yes` rồi Enter mới là đồng ý, mọi thứ khác là không. Ctrl-C ở đây kết thúc chương trình như bình thường, chưa xoá gì.
 
-## Tìm thư mục build: `scan --projects`
+## Tìm thư mục build: `scan <thư mục>`
+
+Thư mục được gõ thẳng sau lệnh. `--projects <thư mục>` là cách viết cũ, vẫn chạy nhưng không hiện trong `--help`. `Folders::typed` gộp hai cách lại.
 
 Một lỗi ở thư mục được chỉ định (không có, nằm ngoài home, được bảo vệ, là hoặc nằm trong thư mục build) dừng cả lệnh với mã `2`.
 
@@ -169,7 +171,7 @@ sequenceDiagram
 
 Thư mục đã có lý do giữ lại thì không bị hỏi thêm. Thư mục bị chốt chặn từ chối thì không được đo. Thư mục qua được chốt chặn thì được đo để hiện dung lượng, kể cả khi bị giữ vì lý do khác. Git được hỏi một lần cho mọi thư mục trong cùng repo, và `any_running_from` một lần cho mọi thư mục. Câu trả lời gộp không sạch thì hỏi lại từng thư mục, để chỉ giữ đúng thư mục có lỗi. Riêng khi Git không trả lời kịp thì không hỏi lại: mọi thư mục trong câu hỏi đó đều bị giữ với lý do này, vì mỗi câu hỏi nữa có thể phải chờ lâu như vậy. `any_working_in` thì hỏi riêng cho từng thư mục.
 
-## Xoá một thư mục build: `clean --projects`
+## Xoá một thư mục build: `clean <thư mục>`
 
 Phần trước câu hỏi giống `clean` ở trên, khác bốn điểm: khảo sát bằng `projects::survey`, không mục nào được chọn sẵn, `--only` không kèm `--yes` hay `--dry-run` vẫn để người dùng chọn (trong các thư mục của luật được nêu), và kế hoạch lập bằng `plan::build_for_projects` theo từng thư mục. Quyền ghi lấy bằng `platform.open_project_writers`. Trong `clean::execute`, mỗi thư mục đi qua các bước sau.
 
@@ -224,7 +226,7 @@ flowchart LR
 | Một bước xoá lỗi | `Failed`, các bước sau vẫn chạy |
 | Lỗi khiến cả lệnh không chạy được | `Err` đi thẳng lên `main` |
 
-Chỉ `main` đổi lỗi thành mã thoát: `0` là xong, `1` là cả lệnh thất bại, `2` là sai tham số, `3` là có bước bị bỏ qua hoặc lỗi, hoặc một luật cache được nêu tên bằng `--only` đang bị giữ. Với `--projects`, thư mục bị giữ không làm mã thành `3`. Người dùng huỷ là `0`. Với `clean`, đầu ra bị đóng trước khi xoá là `1`, còn sau khi xoá thì giữ nguyên mã của kết quả.
+Chỉ `main` đổi lỗi thành mã thoát: `0` là xong, `1` là cả lệnh thất bại, `2` là sai tham số, `3` là có bước bị bỏ qua hoặc lỗi, hoặc một luật cache được nêu tên bằng `--only` đang bị giữ. Khi có thư mục được chỉ định, thư mục build bị giữ không làm mã thành `3`. Người dùng huỷ là `0`. Với `clean`, đầu ra bị đóng trước khi xoá là `1`, còn sau khi xoá thì giữ nguyên mã của kết quả.
 
 ## Quy tắc gọi hàm
 

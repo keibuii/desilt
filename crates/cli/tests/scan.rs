@@ -45,9 +45,9 @@ mod tests {
         assert!(!printed.contains(fake.home.to_str().unwrap()), "{printed}");
     }
 
-    // Written before there was `--projects`, which must change nothing here.
+    // Written before a folder could be named, which must change nothing here.
     #[test]
-    fn scan_without_projects_prints_to_the_letter_what_it_always_did() {
+    fn scan_without_a_folder_prints_to_the_letter_what_it_always_did() {
         let fake = Fake::new();
         fake.file("Library/Caches/alpha/data", 2_000_000);
         fake.file("Library/Caches/beta/data", 3_000_000);

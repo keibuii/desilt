@@ -156,7 +156,7 @@ impl Demo {
         BUILT.iter().try_for_each(|built| self.build(built))
     }
 
-    /// The `git` of this Mac among the made-up tools, as `--projects` asks it about folders.
+    /// The `git` of this Mac among the made-up tools, as a search for build folders asks it.
     fn link_git(&self) -> io::Result<()> {
         let link = self.bin.join("git");
         match fs::read_link(&link) {

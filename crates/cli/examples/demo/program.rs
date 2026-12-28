@@ -126,8 +126,8 @@ fn banner(demo: &Demo, args: &Args) -> String {
 
 fn is_about_projects(args: &Args) -> bool {
     match &args.command {
-        Some(Command::Scan(scan)) => !scan.projects.is_empty(),
-        Some(Command::Clean(clean)) => !clean.projects.is_empty(),
+        Some(Command::Scan(scan)) => !scan.folders.is_empty(),
+        Some(Command::Clean(clean)) => !clean.folders.is_empty(),
         Some(Command::Explain(_)) | None => false,
     }
 }

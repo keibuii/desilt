@@ -91,15 +91,15 @@ pub fn needs_a_terminal(yes: &str) -> String {
 
 /// Why `--yes` alone takes no build folder.
 pub fn needs_only() -> String {
-    "with --projects, --yes needs --only: name what to remove".to_owned()
+    "with a folder, --yes needs --only: name what to remove".to_owned()
 }
 
 /// Why the id of a rule for build folders cannot be cleaned by itself.
 pub fn needs_projects(id: &str) -> String {
-    format!("`{id}` needs --projects <FOLDER>")
+    format!("`{id}` is about projects: name the folder to look in")
 }
 
-/// Why the id of a rule for caches does not go with `--projects`, and which ones do.
+/// Why the id of a rule for caches does not go with a folder, and which ones do.
 pub fn not_about_projects<'a>(id: &str, known: impl Iterator<Item = &'a RuleId>) -> String {
     format!(
         "`{id}` is not about projects. For projects: {}",

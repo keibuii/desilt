@@ -1,6 +1,6 @@
 # Thiết kế: dọn thư mục build trong dự án
 
-Bổ sung cho [thiết kế desilt](2026-12-26-desilt-design.md). **Trạng thái:** đã làm xong ngày 2026-12-27. Cách làm: [kế hoạch](2026-12-27-project-folders-plan.md).
+Bổ sung cho [thiết kế desilt](2026-12-26-desilt-design.md). **Trạng thái:** đã làm xong ngày 2026-12-27. Cách làm: [kế hoạch](2026-12-27-project-folders-plan.md). Từ ngày 2026-12-28, thư mục được gõ thẳng (`desilt clean ~/code`). `--projects` trong tài liệu này là cách viết cũ, vẫn chạy.
 
 ## 1. Làm gì và vì sao
 

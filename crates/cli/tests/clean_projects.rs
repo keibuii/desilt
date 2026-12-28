@@ -1,4 +1,4 @@
-//! `clean --projects`, on a made-up home and with the Git of this Mac. Nothing of the user's is
+//! `clean <FOLDER>`, on a made-up home and with the Git of this Mac. Nothing of the user's is
 //! read or written, and every run that may remove something deletes it for good: moved folders
 //! would end up in the user's Trash.
 
@@ -33,7 +33,7 @@ mod tests {
     use crate::common::{Fake, snapshot, text, trash_rule};
     use crate::person::{Ran, Screen, Script};
     use crate::projects::{
-        LOOKING, below, date, days_ago, like_the_design, project_rule, refused, repository, rules,
+        below, date, days_ago, like_the_design, looking, project_rule, refused, repository, rules,
         scan, untried,
     };
 
@@ -64,7 +64,7 @@ mod tests {
     /// Runs `clean` for `~/code`.
     fn clean(fake: &Fake, more: &[&str], script: &mut Script<'_>) -> Ran {
         let code = below(fake, "code");
-        script.clean(&app(fake), &[&["--projects", &code], more].concat())
+        script.clean(&app(fake), &[&[code.as_str()], more].concat())
     }
 
     /// Runs `clean` with exactly these arguments, where nobody is asked anything.
@@ -192,7 +192,7 @@ mod tests {
         let question = "Clean these now, for good where the plan says so?";
         assert_eq!(script.question, question);
         let expected = format!(
-            "{LOOKING}
+            "{}
 IN YOUR PROJECTS                 at least   last changed
   [ ] one/target                 3 MB       3 days ago
   [ ] two/target                 2 MB       3 days ago
@@ -211,6 +211,7 @@ Cleaning...
 Cleaned 1 of 1 folders.
 Expected to be freed by deleting and cleaning: at least 2 MB
 Free space ",
+            looking(&["code"]),
             below(&fake, "code/two/target")
         );
         assert!(ran.printed.starts_with(&expected), "{}", ran.printed);
@@ -257,10 +258,7 @@ Free space ",
         let (fake, rules) = six_folders();
         let code = below(&fake, "code");
 
-        let ran = run(
-            &fake.app(Vec::new(), rules),
-            &["--projects", &code, "--dry-run"],
-        );
+        let ran = run(&fake.app(Vec::new(), rules), &[&code, "--dry-run"]);
 
         ran.exits_with(0);
         let expected = format!(
@@ -385,12 +383,13 @@ In all: would free at least 21 MB
         ];
         let expected = |plans: &str, mb| {
             format!(
-                "{LOOKING}
+                "{}
 Would move to the Trash (space is freed only once the Trash is emptied)
 {plans}
 In all: would free at least {mb} MB
 Nothing was changed.
-"
+",
+                looking(&["code"])
             )
         };
         assert_eq!(ran.printed, expected(&all.concat(), 12));
@@ -455,19 +454,18 @@ Nothing was changed.
         // Something of another kind is held in this one.
         let [code, parser, more] = ["code", "code/parser", "more"].map(|path| below(&fake, path));
         let held = "Left alone: Python folder: none that was found can be chosen.\n\
-                    Nothing to clean now. `desilt scan --projects ~/code` shows what was found \
+                    Nothing to clean now. `desilt scan ~/code` shows what was found \
                     and why it is left alone.\n";
         let absent = "Not found there: Python folder.\n\
-                      Nothing to clean now. `desilt scan --projects ~/code/parser --projects \
-                      ~/more` shows what was found.\n";
+                      Nothing to clean now. `desilt scan ~/code/parser ~/more` shows what was found.\n";
         for (mode, last) in [
             (&["--dry-run"][..], "Nothing was changed.\n"),
             (&["--yes", "--permanent"], ""),
             (&["--permanent"], ""),
         ] {
             let only = [&["--only", "python-venv"], mode].concat();
-            let kept = run(&app(&fake), &[&["--projects", &code], &only[..]].concat());
-            let roots = ["--projects", &parser, "--projects", &more];
+            let kept = run(&app(&fake), &[&[code.as_str()], &only[..]].concat());
+            let roots = [parser.as_str(), &more];
             let nothing = run(&app(&fake), &[&roots, &only[..]].concat());
 
             kept.exits_with(0);
@@ -477,7 +475,8 @@ Nothing was changed.
                 "{}",
                 kept.printed
             );
-            assert_eq!(nothing.printed, format!("{LOOKING}{absent}{last}"));
+            let looking = looking(&["code/parser", "more"]);
+            assert_eq!(nothing.printed, format!("{looking}{absent}{last}"));
             // Only the person who could choose sees the list.
             let is_listed = kept.printed.contains("[ ] api/.venv");
             assert_eq!(is_listed, mode == ["--permanent"]);
@@ -497,17 +496,17 @@ Nothing was changed.
             &["--dry-run"],
             &["--only", "python-venv", "--yes", "--permanent"],
         ] {
-            let kept = run(&app(&fake), &[&["--projects", &held], more].concat());
-            let nothing = run(&app(&fake), &[&["--projects", &empty], more].concat());
+            let kept = run(&app(&fake), &[&[held.as_str()], more].concat());
+            let nothing = run(&app(&fake), &[&[empty.as_str()], more].concat());
 
             kept.exits_with(0);
             nothing.exits_with(0);
             kept.says(
-                "Nothing to clean now. `desilt scan --projects ~/held` shows what was found and \
+                "Nothing to clean now. `desilt scan ~/held` shows what was found and \
                  why it is left alone.\n",
             );
             let expected =
-                format!("{LOOKING}No build folders that desilt knows were found there.\n");
+                looking(&["empty"]) + "No build folders that desilt knows were found there.\n";
             let printed = nothing.printed.replace("Nothing was changed.\n", "");
             assert_eq!(printed, expected);
         }
@@ -562,7 +561,7 @@ Nothing was changed.
         let arguments = ["--only", "other-target", "--yes", "--permanent"];
         let app = fake.app(Vec::new(), rules);
 
-        let ran = Script::default().clean(&app, &[&["--projects", &code], &arguments[..]].concat());
+        let ran = Script::default().clean(&app, &[&[code.as_str()], &arguments[..]].concat());
 
         ran.exits_with(0);
         ran.says("Not found there: Another folder.\n");
@@ -673,7 +672,7 @@ Nothing was changed.
             lose(&fake, "code/api/requirements.txt");
             fake.file("code/api/uv.lock", 1);
         });
-        let arguments = ["--projects", &below(&fake, "code"), "--permanent"];
+        let arguments = [&below(&fake, "code"), "--permanent"];
 
         let ran = script.clean(&fake.app(Vec::new(), vec![rule]), &arguments);
         drop(script);
@@ -713,7 +712,7 @@ Nothing was changed.
         let mut script = choosing(&[0], || started.store(true, Ordering::Relaxed));
         let code = below(&fake, "code");
 
-        let ran = script.clean(&app, &["--projects", &code, "--permanent"]);
+        let ran = script.clean(&app, &[&code, "--permanent"]);
 
         ran.exits_with(3);
         ran.says("skipped while cargo-target-tool is working in this project\n");
@@ -838,16 +837,31 @@ Nothing was changed.
         }
     }
 
+    // How a folder had to be named at first. Taken for nothing, it would clean the caches.
+    #[test]
+    fn a_folder_after_projects_is_cleaned_like_one_that_is_named_alone() {
+        let fake = two_targets();
+        let code = below(&fake, "code");
+        let expected = run(&app(&fake), &[&code, "--dry-run"]);
+
+        let ran = run(&app(&fake), &["--projects", &code, "--dry-run"]);
+
+        assert_eq!(ran.printed, expected.printed);
+        ran.says("one/target");
+        ran.never_says("alpha");
+    }
+
     #[test]
     fn refuses_what_does_not_go_together_before_anything_is_looked_for() {
         let fake = Fake::new();
         fake.file("code/Cargo.toml", 1);
         fake.file("code/target/CACHEDIR.TAG", 1);
         let [code, gone] = ["code", "gone"].map(|path| below(&fake, path));
-        let projects = ["--projects", &code];
+        let projects = [code.as_str()];
+        let flagged = ["--projects", &code];
         // A folder that is not there would be the next thing to be told.
-        let nowhere = ["--projects", &gone];
-        let needs_only = "with --projects, --yes needs --only: name what to remove";
+        let nowhere = [gone.as_str()];
+        let needs_only = "with a folder, --yes needs --only: name what to remove";
         let ids: Vec<String> = rule::embedded_projects()
             .into_iter()
             .map(|rule| rule.id.0)
@@ -858,6 +872,7 @@ Nothing was changed.
         for (named, more, why) in [
             (&projects[..], &["--yes"][..], needs_only),
             (&nowhere, &["--yes"], needs_only),
+            (&flagged, &["--yes"], needs_only),
             (&projects, &["--yes", "--dry-run"], needs_only),
             (&projects, &["--only", "npm-cache"], &not_a_project),
             (
@@ -869,7 +884,7 @@ Nothing was changed.
             (
                 &[],
                 &["--only", "npm-cache,cargo-target", "--yes"],
-                "`cargo-target` needs --projects <FOLDER>",
+                "`cargo-target` is about projects: name the folder to look in",
             ),
         ] {
             let arguments = [&["clean", "--permanent"], named, more].concat();
@@ -896,7 +911,7 @@ Nothing was changed.
         fake.folder("code");
         let code = below(&fake, "code");
         for more in [&[][..], &["--only", "cargo-target"]] {
-            let arguments = [&["clean", "--permanent", "--projects", &code], more].concat();
+            let arguments = [&["clean", "--permanent", &code], more].concat();
             let mut command = fake.binary(&arguments);
 
             let output = command.stdin(Stdio::null()).output().unwrap();
@@ -918,8 +933,8 @@ Nothing was changed.
         for typed in ["Documents/code", "gone", "code/target"] {
             let typed = below(&fake, typed);
 
-            let (_, cleaned) = refused(&fake, &["clean", "--dry-run", "--projects", &typed]);
-            let (_, scanned) = refused(&fake, &["scan", "--projects", &typed]);
+            let (_, cleaned) = refused(&fake, &["clean", "--dry-run", &typed]);
+            let (_, scanned) = refused(&fake, &["scan", &typed]);
 
             assert!(
                 cleaned.starts_with("desilt: cannot look in `~/"),
@@ -938,15 +953,16 @@ Nothing was changed.
         let before = contents(&fake);
         let app = fake.app(Vec::new(), rules().into_iter().map(untried).collect());
         let code = below(&fake, "code");
-        let mut arguments = vec!["--projects", &code, "--permanent"];
+        let mut arguments = vec![code.as_str(), "--permanent"];
         arguments.extend(["--only", "cargo-target", "--yes"]);
 
         let ran = run(&app, &arguments);
 
         let expected = format!(
-            "{LOOKING}Left alone: Cargo folder: none that was found can be chosen.\n\
-             Nothing to clean now. `desilt scan --projects ~/code` shows what was found and why \
-             it is left alone.\n"
+            "{}Left alone: Cargo folder: none that was found can be chosen.\n\
+             Nothing to clean now. `desilt scan ~/code` shows what was found and why \
+             it is left alone.\n",
+            looking(&["code"])
         );
         assert_eq!(ran.printed, expected);
         ran.exits_with(0);
@@ -961,7 +977,7 @@ Nothing was changed.
         for part in [
             "Remove caches, or build folders in your projects, after showing the plan",
             "goes to the Trash",
-            "With --projects, --only is needed",
+            "With a folder, --only is needed",
             "None is chosen for you",
         ] {
             assert!(help.contains(part), "{part}:\n{help}");

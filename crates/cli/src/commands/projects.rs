@@ -1,4 +1,4 @@
-//! `scan` and `clean` with `--projects`: looks for build folders in the folders that the user
+//! `scan` and `clean` with a folder: looks for build folders in the folders that the user
 //! names, and prints them or lets the person choose among them. Only reads: what follows a
 //! choice is the same as for caches, in [`clean`](super::clean).
 
@@ -17,12 +17,13 @@ use crate::render::{self, Search};
 use crate::{App, AppError, Console};
 
 pub fn scan(args: &ScanArgs, app: &App, console: &mut Console<'_>) -> Result<(), AppError> {
-    let policy = policy(&args.projects, app)?;
+    let typed = args.folders.typed();
+    let policy = policy(&typed, app)?;
     if !args.json {
-        say_searching(console)?;
+        say_searching(console, &policy)?;
     }
     let search = search(&policy, app);
-    let found = find(&args.projects, &policy, app)?;
+    let found = find(&typed, &policy, app)?;
     if args.json {
         render::json_projects(console.out, &found, search.snapshots)?;
     } else {
@@ -38,10 +39,11 @@ pub(super) fn settle(
     app: &App,
     console: &mut Console<'_>,
 ) -> Result<Option<Settled>, AppError> {
-    let policy = policy(&args.projects, app)?;
-    say_searching(console)?;
+    let typed = args.folders.typed();
+    let policy = policy(&typed, app)?;
+    say_searching(console, &policy)?;
     let search = search(&policy, app);
-    let found = find(&args.projects, &policy, app)?;
+    let found = find(&typed, &policy, app)?;
     let named = named(&found, &args.only);
     if !found.folders.is_empty() {
         let listed: &[_] = if lets_the_person_choose(args) {
@@ -76,9 +78,10 @@ fn policy(typed: &[PathBuf], app: &App) -> Result<Policy, AppError> {
     policy.map_err(|error| AppError::Usage(render::root_error(&error, home)))
 }
 
-/// The search can take long, so this has to be seen before it.
-fn say_searching(console: &mut Console<'_>) -> io::Result<()> {
-    render::searching(console.out)?;
+/// The search can take long, and so can the question about snapshots in [`search`], so this has
+/// to be seen before both.
+fn say_searching(console: &mut Console<'_>, policy: &Policy) -> io::Result<()> {
+    render::searching(console.out, &policy.project_roots, &policy.home)?;
     console.out.flush()
 }
 

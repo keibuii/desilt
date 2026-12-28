@@ -1,4 +1,4 @@
-//! `scan --projects` and `explain` for build folders, on a made-up home and with the Git of this
+//! `scan <FOLDER>` and `explain` for build folders, on a made-up home and with the Git of this
 //! Mac. Nothing of the user's is read or written.
 
 #![cfg(target_os = "macos")]
@@ -29,7 +29,7 @@ mod tests {
 
     use crate::common::{Fake, printed, snapshot, text};
     use crate::projects::{
-        LOOKING, below, like_the_design, refused, repository, rules, scan, untried,
+        below, like_the_design, looking, refused, repository, rules, scan, untried,
     };
 
     fn seconds(time: SystemTime) -> u64 {
@@ -45,7 +45,7 @@ mod tests {
         let printed = scan(&like_the_design(), &["code"], &[]);
 
         let expected = "\
-Looking for build folders, which can take a while...
+Looking for build folders in ~/code, which can take a while...
 
 IN YOUR PROJECTS                 at least   last changed
   [ ] engine/target              6 MB       3 days ago
@@ -55,7 +55,7 @@ IN YOUR PROJECTS                 at least   last changed
   [ ] shop/.next                 2 MB       8 months ago
   [ ] api/.venv                  1 MB       skipped: nothing here says which packages to install again
 
-Nothing is selected for you.     Next: desilt clean --projects ~/code
+Nothing is selected for you.     Next: desilt clean ~/code
 ";
         assert_eq!(printed, expected);
     }
@@ -149,7 +149,7 @@ Nothing is selected for you.     Next: desilt clean --projects ~/code
         let package = "code/mono/apps/shop/node_modules/left-pad/index.js";
         fake.file(package, 1_000_000);
         let code = below(&fake, "code");
-        let arguments = ["scan", "--projects", &code, "--json"];
+        let arguments = ["scan", &code, "--json"];
         let printed = printed(&fake.app(Vec::new(), rule), &arguments);
         let document = serde_json::from_str(&printed).unwrap();
         let told = told(&document, "/apps/shop/node_modules");
@@ -262,9 +262,27 @@ IN YOUR PROJECTS                 at least   last changed
   [ ] ~/code/shop/.next          2 MB       8 months ago
 
 Nothing is selected for you.     \
-Next: desilt clean --projects ~/code/shop --projects ~/code/engine
+Next: desilt clean ~/code/shop ~/code/engine
 ";
-        assert_eq!(printed, format!("{LOOKING}{expected}"));
+        let looking = looking(&["code/shop", "code/engine"]);
+        assert_eq!(printed, format!("{looking}{expected}"));
+    }
+
+    // How a folder had to be named at first.
+    #[test]
+    fn a_folder_after_projects_is_searched_like_one_that_is_named_alone() {
+        let fake = like_the_design();
+        let [shop, engine] = ["code/shop", "code/engine"].map(|path| below(&fake, path));
+        let app = fake.app(Vec::new(), rules());
+
+        let expected = scan(&fake, &["code/shop", "code/engine"], &[]);
+
+        for named in [
+            &["scan", "--projects", &shop, "--projects", &engine][..],
+            &["scan", &shop, "--projects", &engine],
+        ] {
+            assert_eq!(printed(&app, named), expected, "{named:?}");
+        }
     }
 
     #[test]
@@ -309,7 +327,7 @@ Next: desilt clean --projects ~/code/shop --projects ~/code/engine
         for name in names {
             fake.file(&format!("{name}/Cargo.toml"), 1);
             fake.file(&format!("{name}/target/CACHEDIR.TAG"), 1);
-            expected.extend(["--projects".to_owned(), below(&fake, name)]);
+            expected.push(below(&fake, name));
         }
 
         let printed = scan(&fake, &names, &[]);
@@ -317,15 +335,15 @@ Next: desilt clean --projects ~/code/shop --projects ~/code/engine
         for shell in ["/bin/zsh", "/bin/bash", "/bin/sh"] {
             assert_eq!(pasted(&fake, shell, &printed), expected, "{shell}");
         }
-        assert!(printed.contains(" --projects ~/plain-1.0_x "), "{printed}");
-        assert!(printed.contains(" --projects ~/'my code' "), "{printed}");
+        assert!(printed.contains(" ~/plain-1.0_x "), "{printed}");
+        assert!(printed.contains(" ~/'my code' "), "{printed}");
     }
 
     #[test]
     fn says_when_nothing_was_found_or_could_be_looked_into() {
         let fake = Fake::new();
         fake.folder("code/empty");
-        let nothing = format!("{LOOKING}No build folders that desilt knows were found there.\n");
+        let nothing = looking(&["code"]) + "No build folders that desilt knows were found there.\n";
         assert_eq!(scan(&fake, &["code"], &[]), nothing);
 
         let closed = fake.folder("code/closed");
@@ -389,7 +407,7 @@ Next: desilt clean --projects ~/code/shop --projects ~/code/engine
             interactive: false,
             prompt: &mut Terminal,
         };
-        let args = Args::parse_from(["desilt", "scan", "--projects", &below(&fake, "code")]);
+        let args = Args::parse_from(["desilt", "scan", &below(&fake, "code")]);
 
         let _ = desilt::run(args, &app, &mut console).unwrap();
 
@@ -420,7 +438,7 @@ Next: desilt clean --projects ~/code/shop --projects ~/code/engine
         ] {
             // One that can be searched comes first.
             let [code, typed] = ["code", typed].map(|path| below(&fake, path));
-            let named = ["scan", "--projects", &code, "--projects", &typed];
+            let named = ["scan", &code, &typed];
             for more in [&[][..], &["--json"]] {
                 let (printed, why) = refused(&fake, &[&named[..], more].concat());
 
@@ -435,8 +453,12 @@ Next: desilt clean --projects ~/code/shop --projects ~/code/engine
     fn says_of_a_tilde_that_reaches_it_that_the_shell_left_it() {
         let fake = Fake::new();
         fake.folder("code");
-        for typed in ["~/code", "~"] {
-            let (printed, why) = refused(&fake, &["scan", &format!("--projects={typed}")]);
+        for (typed, named) in [
+            ("~/code", "~/code"),
+            ("~/code", "--projects=~/code"),
+            ("~", "--projects=~"),
+        ] {
+            let (printed, why) = refused(&fake, &["scan", named]);
 
             let expected = format!(
                 "desilt: cannot look in `{typed}`: the shell did not replace the `~`. Write it \
@@ -473,29 +495,41 @@ Next: desilt clean --projects ~/code/shop --projects ~/code/engine
         let build = "it is a build folder, or lies in one";
         fs::set_permissions(&closed, Permissions::from_mode(0o000)).unwrap();
         let told = [
-            ("code/target", build),
-            ("code/target/debug", build),
-            ("closed", "permission denied"),
-            // Named as it was typed, not as the disk spells what it leads to.
-            ("link", "permission denied"),
+            ("code/target", "code/target", build),
+            ("code/target/debug", "code/target/debug", build),
+            ("closed", "closed", "permission denied"),
+            // Refused as it was typed, not as the disk spells what it leads to.
+            ("link", "closed", "permission denied"),
         ]
-        .map(|(typed, reason)| {
+        .map(|(typed, real, reason)| {
             let expected = format!("desilt: cannot look in `~/{typed}`: {reason}\n");
             // Beside another folder, and in one that is named as well.
             let outputs = ["more", "code"].map(|other| {
+                let printed = looking(&[other, real]);
                 let [other, typed] = [other, typed].map(|path| below(&fake, path));
-                fake.output(&["scan", "--projects", &other, "--projects", &typed])
+                (printed, fake.output(&["scan", &other, &typed]))
             });
             (outputs, expected)
         });
         fs::set_permissions(&closed, Permissions::from_mode(0o755)).unwrap();
 
         for (outputs, expected) in told {
-            for output in outputs {
+            for (printed, output) in outputs {
                 assert_eq!(text(&output.stderr), expected);
-                assert_eq!(text(&output.stdout), LOOKING);
+                assert_eq!(text(&output.stdout), printed);
                 assert_eq!(output.status.code(), Some(2));
             }
+        }
+    }
+
+    #[test]
+    fn help_names_a_folder_and_not_the_option_that_was_needed_before() {
+        for command in ["scan", "clean"] {
+            let output = Fake::new().output(&[command, "--help"]);
+
+            let help = text(&output.stdout);
+            assert!(help.contains("[FOLDER]..."), "{help}");
+            assert!(!help.contains("--projects"), "{help}");
         }
     }
 
@@ -504,11 +538,14 @@ Next: desilt clean --projects ~/code/shop --projects ~/code/engine
         let fake = Fake::new();
         let code = fake.folder("code");
 
-        let named = ["--projects", code.to_str().unwrap(), "--personal"];
-        let (printed, why) = refused(&fake, &[&["scan"], &named[..]].concat());
+        let code = code.to_str().unwrap();
+        for named in [&[code][..], &["--projects", code]] {
+            let arguments = [&["scan", "--personal"], named].concat();
+            let (printed, why) = refused(&fake, &arguments);
 
-        assert_eq!(printed, "");
-        assert!(why.contains("cannot be used with"), "{why}");
+            assert_eq!(printed, "");
+            assert!(why.contains("cannot be used with"), "{why}");
+        }
     }
 
     #[test]
@@ -519,16 +556,17 @@ Next: desilt clean --projects ~/code/shop --projects ~/code/engine
         fake.file("code/target/CACHEDIR.TAG", 1);
         let app = fake.app(Vec::new(), rules().into_iter().map(untried).collect());
 
-        let printed = printed(&app, &["scan", "--projects", &below(&fake, "code")]);
+        let printed = printed(&app, &["scan", &below(&fake, "code")]);
 
         let expected = format!(
-            "{LOOKING}
+            "{}
 IN YOUR PROJECTS                 at least   last changed
   [ ] target                     4 KB       \
 shown only: removing it has not been tested yet
 
 Nothing is selected for you.
-"
+",
+            looking(&["code"])
         );
         assert_eq!(printed, expected);
     }

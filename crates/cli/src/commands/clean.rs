@@ -1,5 +1,5 @@
 //! `clean`: scans, lets the person choose, shows the plan, asks once, removes and reports. What
-//! is looked for and chosen with `--projects` is left to [`projects`].
+//! is looked for and chosen in folders that are named is left to [`projects`].
 //!
 //! Nothing that can change the disk is made before the answer to that question is yes, or
 //! `--yes` was given.
@@ -94,7 +94,7 @@ fn unshown(args: &CleanArgs, error: AppError) -> AppError {
 
 /// Everything before the removal: nothing here can change the disk.
 fn until_yes(args: &CleanArgs, app: &App, console: &mut Console<'_>) -> Result<Next, AppError> {
-    let settled = if args.projects.is_empty() {
+    let settled = if args.folders.is_empty() {
         settle(args, app, console)?
     } else {
         projects::settle(args, app, console)?
@@ -149,7 +149,7 @@ fn settle(
 
 /// Refuses, before the scan, arguments that cannot work.
 fn check(args: &CleanArgs, app: &App, interactive: bool) -> Result<(), AppError> {
-    let for_projects = !args.projects.is_empty();
+    let for_projects = !args.folders.is_empty();
     let mut named = args.only.iter();
     if let Some(mistake) = named.find_map(|id| wrong_id(id, args, app)) {
         return Err(AppError::Usage(mistake));
@@ -171,7 +171,7 @@ fn check(args: &CleanArgs, app: &App, interactive: bool) -> Result<(), AppError>
 
 /// What is wrong with a named id, unless it is one of the kind that was asked for.
 fn wrong_id(id: &str, args: &CleanArgs, app: &App) -> Option<String> {
-    let for_projects = !args.projects.is_empty();
+    let for_projects = !args.folders.is_empty();
     let caches = app.rules.iter().map(|rule| &rule.id);
     let projects = app.project_rules.iter().map(|rule| &rule.id);
     let is_cache = rule::find(&app.rules, id).is_some();

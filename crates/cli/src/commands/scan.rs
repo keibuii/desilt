@@ -1,5 +1,5 @@
-//! `scan`: looks for every cache and prints what it finds. Only reads. With `--projects` it
-//! leaves that to [`projects`].
+//! `scan`: looks for every cache and prints what it finds. Only reads. When a
+//! folder is named it leaves that to [`projects`].
 
 use std::io;
 use std::path::PathBuf;
@@ -26,7 +26,7 @@ pub struct PersonalFolder {
 
 /// Prints each item as soon as it is found, or all of it as JSON at the end.
 pub fn run(args: &ScanArgs, app: &App, console: &mut Console<'_>) -> Result<ExitCode, AppError> {
-    if !args.projects.is_empty() {
+    if !args.folders.is_empty() {
         projects::scan(args, app, console)?;
         return Ok(ExitCode::SUCCESS);
     }

@@ -1,4 +1,4 @@
-//! The made-up projects in `~/code`, and what the commands with `--projects` do to them.
+//! The made-up projects in `~/code`, and what the commands do to them when they are named.
 
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use crate::program::check;
 use crate::tests::{filled, output};
 
-/// What `--projects` takes to name the made-up `~/code`.
+/// What names the made-up `~/code`.
 fn code(demo: &crate::home::Demo) -> String {
     demo.home.join("code").display().to_string()
 }
@@ -33,7 +33,7 @@ fn line_of<'p>(printed: &'p str, folder: &str) -> &'p str {
 fn shows_the_six_states_of_the_design() {
     let (_temp, demo) = filled();
 
-    let (printed, status) = output(&demo, &["scan", "--projects", &code(&demo)]);
+    let (printed, status) = output(&demo, &["scan", &code(&demo)]);
 
     assert_eq!(status, ExitCode::SUCCESS);
     for (folder, note) in [
@@ -60,14 +60,7 @@ fn shows_the_six_states_of_the_design() {
 fn cleaning_the_projects_takes_only_what_can_be_selected() {
     let (_temp, demo) = filled();
 
-    let words = [
-        "clean",
-        "--yes",
-        "--only",
-        KINDS,
-        "--projects",
-        &code(&demo),
-    ];
+    let words = ["clean", "--yes", "--only", KINDS, &code(&demo)];
     let (printed, status) = output(&demo, &words);
 
     assert_eq!(status, ExitCode::SUCCESS, "{printed}");
@@ -88,7 +81,7 @@ fn cleaning_the_projects_takes_only_what_can_be_selected() {
 
     let (report, _) = checked(&demo);
     assert!(!report.contains("removed"), "{report}");
-    let (again, _) = output(&demo, &["scan", "--projects", &code(&demo)]);
+    let (again, _) = output(&demo, &["scan", &code(&demo)]);
     assert!(
         line_of(&again, "engine/target").ends_with("3 days ago"),
         "{again}"

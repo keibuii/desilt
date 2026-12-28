@@ -1,5 +1,5 @@
-//! Rules and projects on a made-up home, shared by the tests of `scan --projects` and of
-//! `clean --projects`.
+//! Rules and projects on a made-up home, shared by the tests of `scan <FOLDER>` and of
+//! `clean <FOLDER>`.
 
 use std::fs::{self, File};
 use std::path::Path;
@@ -11,8 +11,12 @@ use desilt_core::rule::{self, ProjectRule, Verified};
 use crate::common::{Fake, printed, snapshot, text};
 
 const DAY: u64 = 24 * 60 * 60;
-/// What is printed before the search.
-pub const LOOKING: &str = "Looking for build folders, which can take a while...\n";
+/// What is printed before the search in the folders at `roots` in home.
+pub fn looking(roots: &[&str]) -> String {
+    let roots: Vec<String> = roots.iter().map(|root| format!("~/{root}")).collect();
+    let roots = roots.join(", ");
+    format!("Looking for build folders in {roots}, which can take a while...\n")
+}
 
 /// A rule as if it had been tried. `again` are the lines about how to make the folder again.
 pub fn project_rule(id: &str, folder: &str, made_by: &str, again: &str) -> ProjectRule {
@@ -149,7 +153,7 @@ pub fn like_the_design() -> Fake {
 /// What `scan` prints for the folders at `roots` in home, with `more` after them.
 pub fn scan(fake: &Fake, roots: &[&str], more: &[&str]) -> String {
     let roots: Vec<String> = roots.iter().map(|root| below(fake, root)).collect();
-    let named = roots.iter().flat_map(|root| ["--projects", root]);
+    let named = roots.iter().map(String::as_str);
     let arguments: Vec<&str> = ["scan"].into_iter().chain(named).collect();
     printed(&fake.app(Vec::new(), rules()), &[&arguments, more].concat())
 }

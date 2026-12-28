@@ -39,16 +39,9 @@ pub struct Search<'a> {
 }
 
 impl Search<'_> {
-    /// The searched folders without the repeated ones, in their order.
-    fn distinct_roots(&self) -> Vec<&Path> {
-        let mut seen = HashSet::new();
-        let roots = self.roots.iter().map(PathBuf::as_path);
-        roots.filter(|&root| seen.insert(root)).collect()
-    }
-
     /// A path from the folder that was searched, or from home when there are several.
     fn name(&self, path: &Path) -> String {
-        if let [only] = self.distinct_roots()[..]
+        if let [only] = distinct(self.roots)[..]
             && let Ok(below) = path.strip_prefix(only)
         {
             return printable(&below.display().to_string());
@@ -57,14 +50,28 @@ impl Search<'_> {
     }
 }
 
+/// The searched folders without the repeated ones, in their order.
+fn distinct(roots: &[PathBuf]) -> Vec<&Path> {
+    let mut seen = HashSet::new();
+    let roots = roots.iter().map(PathBuf::as_path);
+    roots.filter(|&root| seen.insert(root)).collect()
+}
+
 struct Line {
     name: String,
     size: String,
     notes: String,
 }
 
-pub fn searching(out: &mut dyn Write) -> io::Result<()> {
-    writeln!(out, "Looking for build folders, which can take a while...")
+/// Says where, so that a search is not taken for one that looks for caches.
+pub fn searching(out: &mut dyn Write, roots: &[PathBuf], home: &Path) -> io::Result<()> {
+    let roots = distinct(roots).into_iter();
+    let roots: Vec<_> = roots.map(|root| shown(root, home)).collect();
+    writeln!(
+        out,
+        "Looking for build folders in {}, which can take a while...",
+        roots.join(", ")
+    )
 }
 
 /// Everything that a search has found, and what to do next.
@@ -116,8 +123,8 @@ pub fn build_folders(
 
 /// What to type to `scan` or `clean` the same folders.
 fn command(name: &str, search: &Search<'_>) -> String {
-    let roots = search.distinct_roots().into_iter();
-    let named = roots.map(|root| format!(" --projects {}", for_the_shell(root, search.home)));
+    let roots = distinct(search.roots).into_iter();
+    let named = roots.map(|root| format!(" {}", for_the_shell(root, search.home)));
     format!("{APP_NAME} {name}{}", named.collect::<String>())
 }
 
@@ -552,7 +559,7 @@ mod tests {
 
     #[test]
     fn points_to_clean_only_when_something_can_be_selected() {
-        let next = "Nothing is selected for you.     Next: desilt clean --projects ~/code\n";
+        let next = "Nothing is selected for you.     Next: desilt clean ~/code\n";
         let nothing = "\n\nNothing is selected for you.\n";
         let free = || folder("a/target", alone(1));
         let kept = || held("b/target", 2, Hold::NotVerified);

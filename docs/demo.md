@@ -33,8 +33,8 @@ Vài thứ đáng thử:
 Home giả có `~/code` với năm dự án, mỗi dự án là một repo Git, và sáu thư mục build đủ sáu trạng thái. Gõ từ thư mục gốc của mã nguồn:
 
 ```bash
-scripts/demo.sh scan --projects target/demo/home/code
-scripts/demo.sh clean --projects target/demo/home/code    # chọn, xem kế hoạch, xác nhận, dọn
+scripts/demo.sh scan target/demo/home/code
+scripts/demo.sh clean target/demo/home/code    # chọn, xem kế hoạch, xác nhận, dọn
 scripts/demo.sh check
 scripts/demo.sh reset
 ```
