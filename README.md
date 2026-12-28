@@ -118,7 +118,7 @@ Looking for build folders in ~/code, which can take a while...
 
 IN YOUR PROJECTS                 at least   last changed
   [ ] engine/target              6 MB       3 days ago
-  [ ] parser/target              5 MB       skipped: it also holds `samples`, which desilt does not know as something Cargo makes
+  [ ] parser/target              5 MB       12 days ago; only `debug`, as `samples` is not known as something Cargo makes
   [ ] shop/node_modules          4 MB       8 months ago
   [ ] old-tool/node_modules      3 MB       skipped: Git does not ignore everything in it
   [ ] shop/.next                 2 MB       8 months ago
@@ -133,7 +133,7 @@ Nothing is selected for you.     Next: desilt clean ~/code
 
 A folder is listed when it has the name that a tool uses, with that tool's file beside it (`Cargo.toml`, `package.json`, `pom.xml` and so on). A Python environment needs no file beside it, but has to have `pyvenv.cfg` in it. It can be selected only when all four of these are true:
 
-1. **By its names, the tool made it, and nothing foreign is in it.** The folder has a sign of the tool inside (`node_modules` needs none, as the name is Node's own). In a `target` or a Python environment, everything at the first level has to have a name that the tool is known to use. Only names are looked at, so your own files under such a name, such as `target/doc`, `.venv/lib` or `.venv/share/man`, pass as the tool's. `node_modules` and `.next` are not checked entry by entry.
+1. **By its names, the tool made it, and nothing foreign is in it.** The folder has a sign of the tool inside (`node_modules` needs none, as the name is Node's own). In a `target` or a Python environment, everything at the first level has to have a name that the tool is known to use. Only names are looked at, so your own files under such a name, such as `target/doc`, `.venv/lib` or `.venv/share/man`, pass as the tool's. `node_modules` and `.next` are not checked entry by entry. When something foreign is in the `target` of Cargo, only the folders in it that have a `.cargo-lock`, such as `debug` and `release`, can go, and everything else in it stays.
 2. **There is something to make it again from.** Installed packages need a list right beside the folder: a lockfile, or `requirements.txt` for Python. `desilt` only sees that the file is there. It does not read it, so an empty or outdated one passes. For `node_modules`, what is inside also has to show that the tool of that lockfile installed it, except with Bun, which leaves such a sign only with isolated installs, the default for new workspaces: beside its lockfile there may be none of another tool. When the files beside the folder, or in a folder above it in the same Git repository, are of more than one tool and any of these could have installed it, it is held, as the command of the wrong one may fail. What a build made needs only the project's own file.
 3. **Git sees nothing in it.** Nothing in it is committed or staged, and nothing in it is new without being ignored. When Git cannot answer, the folder is held. A project that does not use Git passes, and its line says `not in Git`.
 4. **It is not in use.** No program runs from the folder or was started with its path, and no tool of its kind, such as `cargo` or `node`, is working in the project or was given a path in it. A terminal that is open there does not count.
@@ -142,7 +142,7 @@ A folder is also held when it holds a repository or a checkout (of Git, Subversi
 
 No code of your projects is run. The only program that is asked about them is Git, which may not write or use the network.
 
-**Right before a folder is removed, everything is asked again** about that one folder. When something changed, it is skipped. The whole folder goes to the Trash as one item, so that you can put it back. As many of them have the same name there, the log `~/Library/Logs/desilt/operations.jsonl` says of each where it lies (`moved_to`). With `--permanent` it is deleted.
+**Right before a folder is removed, everything is asked again** about that one folder. When something changed, it is skipped. The whole folder goes to the Trash as one item, so that you can put it back. Where only parts of a `target` go, each part is an item of its own. As many of them have the same name there, the log `~/Library/Logs/desilt/operations.jsonl` says of each where it lies (`moved_to`). With `--permanent` it is deleted.
 
 | Item | Id | Folder | What it costs you |
 |---|---|---|---|
@@ -162,7 +162,7 @@ What it cannot do with build folders:
 - What Deno, PDM, Poetry or Pipenv installed is recognised when the lockfile of that tool is beside it, and so is what Bun installed with its older `bun.lockb`. Removing these has not been tried, so they are held.
 - A Python environment is held when a package put a folder such as `etc` or `share` right in it, as people keep files there too. This was seen with JupyterLab. A `share` that holds only `man`, the folder for manual pages, does not count, and that is all that matplotlib, PyTorch and IPython put there. Pipenv puts a `src` there, so what it made is held for that as well.
 - A foreign file deeper than the first level is not seen, and neither is anything that you added inside `node_modules` or `.next`. This is a reason to leave the Trash on.
-- When a Cargo `target` also holds something foreign, only the folders in it that have a `.cargo-lock`, such as `debug` and `release`, are surely Cargo's. A scan names them (`parts` in the JSON), but removing just these has not been tried yet, so they are shown and cannot be selected.
+- When something foreign is in the `target` of Cargo, `doc`, `tmp` and the folders for other platforms stay too, as nothing in them shows for sure that Cargo made them. A program that reads the JSON has to look at `parts`, which then lists what would go instead of `path`.
 - A build folder that you put somewhere else, or named otherwise (`CARGO_TARGET_DIR`, `distDir`), is not found.
 - A packaged Maven project is held, as `desilt` cannot tell its `.jar` from one that you put there. So is the `target` of an sbt 2 project, but the `target` in its folder `project` can be selected.
 - Git is the only version control that is asked. A project under Subversion, Mercurial or a Jujutsu without `.git`, or a work tree kept apart from its repository, as some do for dotfiles, counts as `not in Git`, so what is committed in the folder is not seen.
@@ -186,7 +186,7 @@ What it cannot do with build folders:
 
 - Removal was tried only on macOS 26.7.3 with Apple silicon, and mostly with one version of each program. Reading was tried on macOS 27.3 too.
 - Of the caches, only the Cargo registry cache was moved to the Trash. The other rules for caches that use the Trash were tried with `--permanent`; they all move files with the same code.
-- Build folders were tried on small projects made for that, once for each way to make them again: with Cargo, Maven, sbt 1, Next.js, npm, pnpm, Yarn 1 and 4, Bun, uv and pip. Each folder was moved to the Trash and put back, then deleted for good, then made again with the command that `desilt` shows, and the project worked again.
+- Build folders were tried on small projects made for that, once for each way to make them again: with Cargo, Maven, sbt 1, Next.js, npm, pnpm, Yarn 1 and 4, Bun, uv and pip. Each folder was moved to the Trash and put back, then deleted for good, then made again with the command that `desilt` shows, and the project worked again. A `target` with folders of somebody else in it was tried too: only `debug` and `release` went, and every other file stayed as it was.
 - The browsers were tried without an account signed in to the browser itself, and without extensions that a user installed. What was checked is that the cleaning changed no file of the profile, and that the login cookie of a test website, the data it had stored and a bookmark were still there afterwards.
 - A cache that you moved to another place is shown, not cleaned.
 - It does not look for Docker images or duplicate files, and does not uninstall applications.

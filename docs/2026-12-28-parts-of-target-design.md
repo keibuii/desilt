@@ -1,6 +1,6 @@
 # Thiết kế: dọn phần của Cargo khi `target` có thứ lạ
 
-Bổ sung cho [thiết kế thư mục build](2026-12-26-project-folders-design.md), và thay một quyết định ở mục 4.2 của nó. **Trạng thái:** đã duyệt. Các bước làm: [kế hoạch](2026-12-28-parts-of-target-plan.md).
+Bổ sung cho [thiết kế thư mục build](2026-12-26-project-folders-design.md), và thay một quyết định ở mục 4.2 của nó. **Trạng thái:** đã làm xong và mở khoá ngày 2026-12-28, sau một [lần thử](https://github.com/keibuii/desilt/actions/runs/52248038992) trên máy dùng một lần. Các bước làm: [kế hoạch](2026-12-28-parts-of-target-plan.md).
 
 ## 1. Vấn đề
 

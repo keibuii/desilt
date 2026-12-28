@@ -17,7 +17,7 @@ use crate::program::unlocked;
 use crate::projects::tried;
 
 /// What the note says once everything is in place.
-const FILLED: &str = "filled, repositories written by hand\n";
+const FILLED: &str = "filled, a target that goes in part\n";
 
 /// The made-up home, the folder with the made-up tools, and the note that both are complete.
 pub(crate) struct Demo {

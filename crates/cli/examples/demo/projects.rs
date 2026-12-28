@@ -14,7 +14,7 @@ use crate::home::{Demo, make_folders, not_made_here};
 
 const PROJECTS: &[&str] = &["engine", "shop", "api", "old-tool", "parser"];
 
-/// The files of the projects that lie in no build folder, and what is in each.
+/// The files of the projects that nothing may remove, and what is in each.
 const SOURCES: &[(&str, &str)] = &[
     ("engine/.gitignore", "target/\n"),
     ("engine/Cargo.toml", OWN_TEXT),
@@ -34,6 +34,9 @@ const SOURCES: &[(&str, &str)] = &[
     ("parser/.gitignore", "target/\n"),
     ("parser/Cargo.toml", OWN_TEXT),
     ("parser/src/main.rs", OWN_TEXT),
+    // Beside what is surely Cargo's: these stay when that goes.
+    ("parser/target/CACHEDIR.TAG", OWN_TEXT),
+    ("parser/target/samples/one.txt", OWN_TEXT),
 ];
 
 /// What Git takes for a repository with nothing in it, as Apple's `git init` writes it on a Mac.
@@ -48,7 +51,7 @@ const GIT_FILES: &[(&str, &str)] = &[
 ];
 const GIT_FOLDERS: &[&str] = &["objects", "refs"];
 
-/// A made-up build folder.
+/// A made-up build folder, or the part of one that goes alone.
 struct Built {
     path: &'static str,
     /// The files in it, and their sizes.
@@ -90,15 +93,11 @@ const BUILT: &[Built] = &[
         is_selectable: false,
     },
     Built {
-        path: "parser/target",
-        // Somebody's own data, which no tool makes again.
-        files: &[
-            ("CACHEDIR.TAG", 1),
-            ("debug/parser", 5 * MB),
-            ("samples/one.txt", 1),
-        ],
+        // Somebody's own data is beside it, which no tool makes again.
+        path: "parser/target/debug",
+        files: &[(".cargo-lock", 1), ("parser", 5 * MB)],
         days_old: 12,
-        is_selectable: false,
+        is_selectable: true,
     },
 ];
 

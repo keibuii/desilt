@@ -137,7 +137,7 @@ const UNLOCKED: &[[&str; 4]] = &[
 
 /// The rules of which parts alone were removed on a throwaway machine, and that are therefore
 /// unlocked for that as well. As with [`UNLOCKED`], a change has to be made here too.
-const UNLOCKED_PARTS: &[&str] = &[];
+const UNLOCKED_PARTS: &[&str] = &["cargo-target"];
 
 fn may_go_in_part(rule: &ProjectRule) -> bool {
     UNLOCKED_PARTS.contains(&rule.id.0.as_str())

@@ -118,7 +118,7 @@ Looking for build folders in ~/code, which can take a while...
 
 IN YOUR PROJECTS                 at least   last changed
   [ ] engine/target              6 MB       3 days ago
-  [ ] parser/target              5 MB       skipped: it also holds `samples`, which desilt does not know as something Cargo makes
+  [ ] parser/target              5 MB       12 days ago; only `debug`, as `samples` is not known as something Cargo makes
   [ ] shop/node_modules          4 MB       8 months ago
   [ ] old-tool/node_modules      3 MB       skipped: Git does not ignore everything in it
   [ ] shop/.next                 2 MB       8 months ago
@@ -133,7 +133,7 @@ Nothing is selected for you.     Next: desilt clean ~/code
 
 Một thư mục được liệt kê khi nó mang tên mà công cụ dùng, và có file của công cụ đó ở cạnh (`Cargo.toml`, `package.json`, `pom.xml`, v.v.). Môi trường Python không cần file nào ở cạnh, nhưng bên trong phải có `pyvenv.cfg`. Nó chỉ chọn được khi đúng cả bốn điều sau:
 
-1. **Xét theo tên thì do công cụ tạo ra, và không có gì lạ bên trong.** Trong thư mục có dấu của công cụ (`node_modules` không cần, vì tên này do Node đặt ra). Với `target` và môi trường Python, mọi thứ ở tầng đầu phải mang tên mà công cụ được biết là dùng. Chỉ tên được xét, nên file của chính bạn nằm dưới một tên như vậy, ví dụ `target/doc`, `.venv/lib` hay `.venv/share/man`, được coi là của công cụ. `node_modules` và `.next` không bị xét từng mục.
+1. **Xét theo tên thì do công cụ tạo ra, và không có gì lạ bên trong.** Trong thư mục có dấu của công cụ (`node_modules` không cần, vì tên này do Node đặt ra). Với `target` và môi trường Python, mọi thứ ở tầng đầu phải mang tên mà công cụ được biết là dùng. Chỉ tên được xét, nên file của chính bạn nằm dưới một tên như vậy, ví dụ `target/doc`, `.venv/lib` hay `.venv/share/man`, được coi là của công cụ. `node_modules` và `.next` không bị xét từng mục. Khi `target` của Cargo có thứ lạ, chỉ những thư mục có `.cargo-lock` bên trong, như `debug` và `release`, được dọn, và mọi thứ khác trong đó ở lại.
 2. **Có thứ để tạo lại nó.** Gói đã cài cần có danh sách ở ngay cạnh thư mục: một lockfile, hoặc `requirements.txt` với Python. `desilt` chỉ thấy là file đó có ở đấy. Nó không đọc file, nên file rỗng hay đã cũ vẫn qua. Với `node_modules`, bên trong còn phải cho thấy chính công cụ của lockfile đó đã cài, trừ Bun vì nó chỉ để lại dấu như vậy khi cài theo kiểu tách riêng (isolated installs), là mặc định cho workspace mới: ở cạnh lockfile của Bun không được có lockfile của công cụ khác. Khi các file ở cạnh, hoặc ở một thư mục phía trên trong cùng repo Git, là của nhiều công cụ, và công cụ nào trong số đó cũng có thể đã cài, thì thư mục bị giữ lại, vì lệnh của nhầm công cụ có thể chạy lỗi. Thứ do build tạo ra thì chỉ cần file của dự án.
 3. **Git không thấy gì trong đó.** Không có gì trong đó đã commit hay đã stage, và không có gì mới mà lại không bị bỏ qua. Git không trả lời được thì thư mục bị giữ lại. Dự án không dùng Git thì qua, và dòng của nó ghi `not in Git`.
 4. **Không đang được dùng.** Không chương trình nào chạy từ trong thư mục hay được gọi kèm đường dẫn của nó, và không công cụ cùng loại, như `cargo` hay `node`, đang làm việc trong dự án hay được gọi kèm một đường dẫn trong đó. Terminal đang mở ở đó thì không tính.
@@ -142,7 +142,7 @@ Thư mục cũng bị giữ lại khi nó chứa một repo hay một bản chec
 
 Không có code nào trong dự án của bạn được chạy. Chương trình duy nhất được hỏi về chúng là Git, và nó không được ghi hay dùng mạng.
 
-**Ngay trước khi xoá một thư mục, mọi điều được hỏi lại** cho riêng thư mục đó. Có gì đã đổi thì nó bị bỏ qua. Cả thư mục vào Thùng rác thành một mục, để bạn kéo ngược ra được. Vì nhiều thư mục trùng tên nhau ở đó, log `~/Library/Logs/desilt/operations.jsonl` ghi mỗi cái nằm ở đâu (`moved_to`). Với `--permanent` thì xoá thẳng.
+**Ngay trước khi xoá một thư mục, mọi điều được hỏi lại** cho riêng thư mục đó. Có gì đã đổi thì nó bị bỏ qua. Cả thư mục vào Thùng rác thành một mục, để bạn kéo ngược ra được. Khi chỉ dọn từng phần của `target` thì mỗi phần là một mục riêng. Vì nhiều thư mục trùng tên nhau ở đó, log `~/Library/Logs/desilt/operations.jsonl` ghi mỗi cái nằm ở đâu (`moved_to`). Với `--permanent` thì xoá thẳng.
 
 | Mục | Id | Thư mục | Bạn mất gì |
 |---|---|---|---|
@@ -162,7 +162,7 @@ Với thư mục build, những điều chưa làm được:
 - Thứ do Deno, PDM, Poetry hay Pipenv cài thì nhận ra được khi lockfile của công cụ đó ở ngay cạnh, và thứ do Bun cài với `bun.lockb` kiểu cũ cũng vậy. Việc xoá chúng chưa được thử, nên chúng bị giữ lại.
 - Môi trường Python bị giữ lại khi một gói đặt một thư mục như `etc` hay `share` ngay ở tầng đầu, vì người dùng cũng để file riêng ở đó. Đã thấy với JupyterLab. `share` mà bên trong chỉ có `man`, thư mục chứa trang hướng dẫn, thì không tính, và matplotlib, PyTorch, IPython chỉ đặt đúng thứ đó. Pipenv đặt `src` ở đó, nên môi trường do nó tạo ra còn bị giữ vì lý do này nữa.
 - File lạ nằm sâu hơn tầng đầu thì không thấy, và thứ bạn tự thêm vào trong `node_modules` hay `.next` cũng vậy. Đây là một lý do để giữ cách đưa vào Thùng rác.
-- Khi `target` của Cargo có cả thứ lạ, chỉ những thư mục có `.cargo-lock` bên trong, như `debug` và `release`, là chắc chắn của Cargo. Lần quét nói tên chúng (`parts` trong JSON), nhưng việc chỉ xoá riêng chúng chưa được thử, nên chúng hiện ra mà chưa chọn được.
+- Khi `target` của Cargo có thứ lạ, `doc`, `tmp` và thư mục của các nền tảng khác cũng ở lại, vì bên trong không có gì cho biết chắc là Cargo tạo ra chúng. Chương trình đọc JSON phải xem `parts`: khi đó nó liệt kê những gì sẽ bị xoá, thay cho `path`.
 - Thư mục build bạn đặt chỗ khác hoặc đặt tên khác (`CARGO_TARGET_DIR`, `distDir`) thì không tìm thấy.
 - Dự án Maven đã đóng gói bị giữ lại, vì `desilt` không phân biệt được file `.jar` của nó với file bạn để vào. `target` của dự án dùng sbt 2 cũng bị giữ lại, còn `target` trong thư mục `project` của nó thì chọn được.
 - Git là hệ quản lý phiên bản duy nhất được hỏi. Dự án dùng Subversion, Mercurial hay Jujutsu không kèm `.git`, hoặc cây làm việc để tách khỏi repo của nó như một số người làm với dotfiles, được coi là `not in Git`, nên thứ đã commit trong thư mục thì không thấy.
@@ -186,7 +186,7 @@ Với thư mục build, những điều chưa làm được:
 
 - Việc xoá mới chỉ được thử trên macOS 26.7.3, máy dùng chip Apple, và phần lớn chỉ với một phiên bản của mỗi chương trình. Việc đọc thì đã thử cả trên macOS 27.3.
 - Trong các cache, chỉ mục Gói Cargo đã tải là đã được thử chuyển vào Thùng rác. Các luật cache khác dùng Thùng rác thì được thử với `--permanent`; tất cả dùng chung một đoạn code để chuyển file.
-- Thư mục build được thử trên các dự án nhỏ tạo ra cho việc đó, mỗi cách tạo lại một lần: với Cargo, Maven, sbt 1, Next.js, npm, pnpm, Yarn 1 và 4, Bun, uv và pip. Mỗi thư mục được đưa vào Thùng rác rồi chuyển về chỗ cũ, sau đó xoá thẳng, rồi tạo lại bằng đúng lệnh mà `desilt` hiện ra, và dự án chạy lại được.
+- Thư mục build được thử trên các dự án nhỏ tạo ra cho việc đó, mỗi cách tạo lại một lần: với Cargo, Maven, sbt 1, Next.js, npm, pnpm, Yarn 1 và 4, Bun, uv và pip. Mỗi thư mục được đưa vào Thùng rác rồi chuyển về chỗ cũ, sau đó xoá thẳng, rồi tạo lại bằng đúng lệnh mà `desilt` hiện ra, và dự án chạy lại được. Một `target` có thư mục của người khác để vào cũng đã được thử: chỉ `debug` và `release` bị dọn, mọi file khác còn y nguyên.
 - Các trình duyệt được thử khi chưa có tài khoản nào đăng nhập vào chính trình duyệt, và không có extension do người dùng cài. Điều đã kiểm tra là việc dọn không làm đổi file nào trong hồ sơ trình duyệt, và sau đó cookie đăng nhập của một trang web thử, dữ liệu mà trang đó đã lưu và một bookmark vẫn còn.
 - Cache mà bạn đã chuyển sang chỗ khác thì chỉ hiện lên, không dọn.
 - Không tìm Docker image hay file trùng, và không gỡ ứng dụng.

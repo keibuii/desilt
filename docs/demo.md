@@ -47,7 +47,7 @@ Chương trình in `~/code` ở đâu thì ở đây gõ `target/demo/home/code`
 | `shop/node_modules`, `shop/.next` | Chọn được |
 | `api/.venv` | Bị giữ: không có danh sách gói để cài lại |
 | `old-tool/node_modules` | Bị giữ: Git không bỏ qua mọi thứ trong đó |
-| `parser/target` | Bị giữ: có `samples`, thứ mà Cargo không được biết là tạo ra |
+| `parser/target` | Chọn được, nhưng chỉ `debug` đi. `samples` ở lại, vì Cargo không được biết là tạo ra nó |
 
 `check` cho biết thư mục build nào đã mất, và mọi file khác của các dự án còn y nguyên không. Nó báo `LOST` và trả mã khác `0` khi một thư mục đáng lẽ bị giữ mà mất, hoặc một file đổi, kể cả file trong `.git`. Home giả do bản dùng thử cũ hơn tạo ra thì `check` không xét, mà yêu cầu chạy `reset` trước.
 

@@ -14,9 +14,20 @@ fn code(demo: &crate::home::Demo) -> String {
 
 /// Every kind that has a folder there.
 const KINDS: &str = "cargo-target,node-modules,next-build,python-venv";
-const SELECTABLE: [&str; 3] = ["engine/target", "shop/node_modules", "shop/.next"];
+/// What goes. Of `parser/target` that is only a part.
+const SELECTABLE: [&str; 4] = [
+    "engine/target",
+    "shop/node_modules",
+    "shop/.next",
+    "parser/target/debug",
+];
 const LOST: &str = "LOST";
-const HELD: [&str; 3] = ["api/.venv", "old-tool/node_modules", "parser/target"];
+const HELD: [&str; 2] = ["api/.venv", "old-tool/node_modules"];
+/// What stays of a folder that goes only in part.
+const LEFT: [&str; 2] = [
+    "parser/target/CACHEDIR.TAG",
+    "parser/target/samples/one.txt",
+];
 
 fn checked(demo: &crate::home::Demo) -> (String, ExitCode) {
     let mut out = Vec::new();
@@ -48,7 +59,10 @@ fn shows_the_six_states_of_the_design() {
             "old-tool/node_modules",
             "Git does not ignore everything in it",
         ),
-        ("parser/target", "it also holds `samples`"),
+        (
+            "parser/target",
+            "12 days ago; only `debug`, as `samples` is not known",
+        ),
     ] {
         let line = line_of(&printed, folder);
         assert!(line.contains(note), "{line}");
@@ -74,6 +88,9 @@ fn cleaning_the_projects_takes_only_what_can_be_selected() {
     }
     for folder in HELD {
         assert!(line_of(&report, folder).contains("there"), "{report}");
+    }
+    for file in LEFT {
+        assert!(line_of(&report, file).contains("kept"), "{report}");
     }
     assert!(!report.contains("LOST"), "{report}");
 
